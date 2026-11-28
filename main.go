@@ -4,6 +4,7 @@ import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/controllers"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/mcpserver"
 	"aunefyren/poenskelisten/middlewares"
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	htmlTemplate "html/template"
 	"io/fs"
 	"net/http"
 	"os"
@@ -123,6 +125,9 @@ func run(serve func(router *gin.Engine, address string) error) error {
 	}
 	if err := config.ValidateMaxImagePixels(config.ConfigFile.MaxImagePixels); err != nil {
 		logger.Log.Warn("ignoring max_image_pixels, using the default: " + err.Error())
+	}
+	if _, err := config.ParseLanguage(config.ConfigFile.PoenskelistenLanguage); err != nil {
+		logger.Log.Warn("ignoring poenskelisten_language, using English: " + err.Error())
 	}
 	if strings.TrimSpace(config.ConfigFile.PoenskelistenExternalURL) == "" {
 		logger.Log.Warn("externalurl is not set, so " + config.OAuthIssuer() + " is used for links, single sign-on and as the main login address. Set externalurl to the address users open Pønskelisten on, and additionalurls for any others.")
@@ -320,6 +325,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.GET("/users/:user_id/image", controllers.APIGetUserProfileImage)
 			auth.GET("/users", controllers.GetUsers)
 			auth.POST("/users/update", controllers.UpdateUser)
+			auth.POST("/users/language", controllers.APIUpdateUserLanguage)
 
 			auth.POST("/users/mfa/disable", mfaCodeLimit, controllers.APIDisableMFA)
 		}
@@ -364,7 +370,9 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 		MaxAge:           12 * time.Hour,
 	}))
 
-	// load HTML blobs
+	// load HTML blobs. Pages translate their static text with
+	// {{t .lang "English text"}}; html/template escapes the result.
+	router.SetFuncMap(htmlTemplate.FuncMap{"t": i18n.T})
 	router.LoadHTMLGlob("./web/*/*.html")
 
 	// Static endpoint for different directories
@@ -406,8 +414,11 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	// same template used for /login; login.js reads the challenge token
 	// back out of sessionStorage.
 	router.GET("/login/mfa", func(c *gin.Context) {
-		c.HTML(http.StatusOK, "login.html", templateData)
+		renderPage(c, "login.html", templateData)
 	})
+
+	// The catalog each page loads before web/js/i18n.js, by language.
+	router.GET("/locales/:file", controllers.APIGetLocaleScript)
 
 	// endpoint handler building for JSON
 	router, err = registerTemplatedStaticFilesForDirectory(router, "/json", true, "./web/json", withAppText(templateData, escapeForJSONString))
@@ -457,6 +468,19 @@ func withAppText(templateData gin.H, escape func(string) string) gin.H {
 		}
 	}
 	return escaped
+}
+
+// renderPage renders an HTML page in the request's language, which comes
+// from a cookie: a shared cache must keep one copy per cookie, hence Vary.
+// templateData itself is shared by every request and never modified.
+func renderPage(c *gin.Context, name string, templateData gin.H) {
+	data := gin.H{}
+	for key, value := range templateData {
+		data[key] = value
+	}
+	data["lang"] = controllers.RequestLanguage(c)
+	c.Header("Vary", "Cookie")
+	c.HTML(http.StatusOK, name, data)
 }
 
 // jsHTMLEscaper turns every character that is special in HTML or in a JS
@@ -526,6 +550,7 @@ func parseFlags(configFile models.ConfigStruct) (models.ConfigStruct, startupAct
 	var testemail = flag.String("testemail", configFile.PoenskelistenTestEmail, "The email all emails are sent to in test mode.")
 	var name = flag.String("name", configFile.PoenskelistenName, "The name of the application. Replaces 'Pønskelisten'.")
 	var description = flag.String("description", configFile.PoenskelistenDescription, "The description of the application.")
+	var language = flag.String("language", configFile.PoenskelistenLanguage, "The default interface language: 'en' or the tag of another available language. Users can choose their own.")
 	var logLevel = flag.String("loglevel", configFile.PoenskelistenLogLevel, "The log level of the application. Default 'info'.")
 
 	// DB values
@@ -651,6 +676,16 @@ func parseFlags(configFile models.ConfigStruct) (models.ConfigStruct, startupAct
 
 	if provided["name"] || provided["description"] {
 		config.CleanAppText(&configFile)
+	}
+
+	// Validated here so a typo stops startup instead of silently showing
+	// every page in English.
+	if provided["language"] {
+		tag, err := config.ParseLanguage(*language)
+		if err != nil {
+			return configFile, actions, flagsProvided, errors.New("invalid -language value: " + err.Error())
+		}
+		configFile.PoenskelistenLanguage = tag
 	}
 
 	if provided["loglevel"] {
@@ -854,7 +889,7 @@ func registerTemplatedStaticFilesForDirectory(
 	urlPrefix string,
 	keepFileExtension bool,
 	fileDirectory string,
-	templateData any,
+	templateData gin.H,
 ) (
 	newRouter *gin.Engine,
 	err error,
@@ -904,7 +939,7 @@ func registerTemplatedStaticFilesForDirectory(
 		switch strings.ToLower(extension) {
 		case ".html":
 			r.GET(path, func(c *gin.Context) {
-				c.HTML(http.StatusOK, file, templateData)
+				renderPage(c, file, templateData)
 			})
 			logger.Log.Debug("registered HTML '" + file + "' to path '" + path + "'")
 		case ".js":

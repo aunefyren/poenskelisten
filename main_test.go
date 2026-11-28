@@ -4,6 +4,7 @@ import (
 	"aunefyren/poenskelisten/auth"
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -179,6 +180,7 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		"-testemail", "test@example.com",
 		"-name", "Wishes",
 		"-description", "A wishlist app",
+		"-language", "EN-GB",
 		"-loglevel", "debug",
 		"-dbport", "5432",
 		"-dbtype", "postgres",
@@ -234,6 +236,7 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		PoenskelistenTestEmail:      "test@example.com",
 		PoenskelistenName:           "Wishes",
 		PoenskelistenDescription:    "A wishlist app",
+		PoenskelistenLanguage:       "en-GB",
 		PoenskelistenLogLevel:       "debug",
 		DBPort:                      5432,
 		DBType:                      "postgres",
@@ -287,6 +290,29 @@ func TestParseFlagsInvalidTrustedProxiesFails(t *testing.T) {
 	_, _, _, err := parseFlags(models.ConfigStruct{PoenskelistenTrustedProxies: "10.0.0.2"})
 	if err == nil || !strings.Contains(err.Error(), "trustedproxies") {
 		t.Errorf("parseFlags error = %v, want an invalid -trustedproxies error", err)
+	}
+}
+
+func TestParseFlagsInvalidLanguageFails(t *testing.T) {
+	withArgs(t, "-language", "klingon")
+
+	_, _, _, err := parseFlags(models.ConfigStruct{PoenskelistenLanguage: "en-GB"})
+	if err == nil || !strings.Contains(err.Error(), "language") {
+		t.Errorf("parseFlags error = %v, want an invalid -language error", err)
+	}
+}
+
+// An empty -language (e.g. an unset variable expanded by a wrapper) puts the
+// default back rather than failing.
+func TestParseFlagsBlankLanguageResetsToDefault(t *testing.T) {
+	withArgs(t, "-language", " ")
+
+	out, _, _, err := parseFlags(models.ConfigStruct{PoenskelistenLanguage: "en-GB"})
+	if err != nil {
+		t.Fatalf("parseFlags returned error: %v", err)
+	}
+	if out.PoenskelistenLanguage != "" {
+		t.Errorf("PoenskelistenLanguage = %q, want empty (the default)", out.PoenskelistenLanguage)
 	}
 }
 
@@ -466,6 +492,250 @@ func TestInitRouterServesTemplatedFrontend(t *testing.T) {
 				t.Errorf("GET %s Content-Type = %q, want prefix %q", c.path, got, c.contentType)
 			}
 		})
+	}
+}
+
+// Pages render in the language their cookie names, falling back to the
+// configured default, and say so to caches.
+func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
+	origConfig := config.ConfigFile
+	t.Cleanup(func() { config.ConfigFile = origConfig })
+	router := initRouter(models.ConfigStruct{})
+
+	cases := []struct {
+		name       string
+		configured string
+		path       string
+		cookie     string
+		lang       string
+		text       string
+	}{
+		{"configured default", "en-GB", "/login", "", "en-GB", "LOG IN"},
+		{"cookie", "", "/login", "en-GB", "en-GB", "LOG IN"},
+		{"cookie over the default", "en-GB", "/login", "en", "en", "Log in"},
+		{"cookie without a catalog", "en-GB", "/register", "de", "en-GB", "LOG IN"},
+		{"MFA step", "", "/login/mfa", "en-GB", "en-GB", "LOG IN"},
+		{"page without a navbar", "", "/enroll", "en-GB", "en-GB", "SET UP TWO-FACTOR AUTHENTICATION"},
+		{"English", "", "/", "en", "en", "My wishlists"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			config.ConfigFile.PoenskelistenLanguage = c.configured
+			request := httptest.NewRequest(http.MethodGet, c.path, nil)
+			if c.cookie != "" {
+				request.AddCookie(&http.Cookie{Name: "poenskelisten_language", Value: c.cookie})
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, request)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d, want 200", c.path, w.Code)
+			}
+			body := w.Body.String()
+			for _, want := range []string{`<html lang="` + c.lang + `">`, `<script src="/locales/` + c.lang + `.js"></script>`, c.text} {
+				if !strings.Contains(body, want) {
+					t.Errorf("GET %s lacks %s", c.path, want)
+				}
+			}
+			if got := w.Header().Get("Vary"); got != "Cookie" {
+				t.Errorf("Vary = %q, want Cookie", got)
+			}
+		})
+	}
+}
+
+func TestInitRouterServesLocaleScripts(t *testing.T) {
+	router := initRouter(models.ConfigStruct{})
+
+	w := serve(router, http.MethodGet, "/locales/en-GB.js")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `var I18N_LANGUAGE = "en-GB";`) {
+		t.Fatalf("GET /locales/en-GB.js = %d; body: %s", w.Code, w.Body.String())
+	}
+	if w := serve(router, http.MethodGet, "/locales/de.js"); w.Code != http.StatusNotFound {
+		t.Errorf("GET /locales/de.js = %d, want 404", w.Code)
+	}
+}
+
+// i18nScriptChecks exercises web/js/i18n.js under node: a page in
+// British English with a small catalog, then a page whose catalog script
+// failed to load. Each check prints a line only when it fails.
+const i18nScriptChecks = `
+var failures = 0;
+function check(name, got, want) {
+    if(got !== want) {
+        failures++;
+        console.log(name + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want));
+    }
+}
+
+var reloads = 0;
+globalThis.window = {location: {reload: function() { reloads++; }}};
+// A cookie jar like a browser's: writing one cookie leaves the others, and
+// max-age=0 deletes it. written keeps each cookie's last assignment.
+var jar = {};
+var written = {};
+globalThis.document = {};
+Object.defineProperty(globalThis.document, "cookie", {
+    get: function() {
+        return Object.keys(jar).map(function(name) { return name + "=" + jar[name]; }).join("; ");
+    },
+    set: function(value) {
+        var pair = value.split(";")[0];
+        var name = pair.substring(0, pair.indexOf("="));
+        written[name] = value;
+        if(/max-age=0(;|$)/.test(value)) {
+            delete jar[name];
+        } else {
+            jar[name] = pair.substring(pair.indexOf("=") + 1);
+        }
+    }
+});
+var stored = {};
+globalThis.sessionStorage = {
+    getItem: function(key) { return Object.prototype.hasOwnProperty.call(stored, key) ? stored[key] : null; },
+    setItem: function(key, value) { stored[key] = String(value); },
+    removeItem: function(key) { delete stored[key]; }
+};
+
+check("translated", t("Log in"), "Sign in");
+check("missing from the catalog", t("Groups"), "Groups");
+check("placeholder", t("Hello {name}!", {name: "Ada"}), "Hi Ada!");
+check("missing parameter", t("Hello {name}!"), "Hi {name}!");
+check("replacement patterns stay literal", t("Price: {price}", {price: "$& $1"}), "Cost: $& $1");
+check("inherited property", t("constructor"), "constructor");
+check("API message", translateAPIMessage("Wish claimed."), "Wish reserved.");
+check("unknown API message", translateAPIMessage("Built from parts: 3"), "Built from parts: 3");
+check("API value that isn't a string", translateAPIMessage(undefined), undefined);
+check("plural, one", tPlural(1, "{count} wish", "{count} wishes"), "1 present");
+check("plural, other", tPlural(3, "{count} wish", "{count} wishes"), "3 presents");
+check("plural, other parameters", tPlural(2, "{count} wish for {name}", "{count} wishes for {name}", {name: "Bob"}), "2 presents for Bob");
+check("language name", languageName("en-US"), "English (US)");
+check("dates in the page's language", dateLocale(), "en-GB");
+check("available language", isAvailableLanguage("en-US"), true);
+check("unavailable language", isAvailableLanguage("de"), false);
+
+check("same language: no reload", applyUserLanguage("en-GB"), false);
+check("unknown language: no reload", applyUserLanguage("de"), false);
+check("no saved language: no reload", applyUserLanguage(""), false);
+check("saved language reloads", applyUserLanguage("en-US"), true);
+check("cookie set", written.poenskelisten_language.indexOf("poenskelisten_language=en-US;") === 0, true);
+check("cookie marked as from the account", jar.poenskelisten_language_from, "account");
+check("reloaded once", reloads, 1);
+check("no second reload for the same language", applyUserLanguage("en-US"), false);
+check("still reloaded once", reloads, 1);
+check("back in step: no reload", applyUserLanguage("en-GB"), false);
+check("a later change reloads again", applyUserLanguage("en-US"), true);
+check("reloaded twice", reloads, 2);
+check("account back to the default reloads", applyUserLanguage(""), true);
+check("cookie from the account dropped", jar.poenskelisten_language, undefined);
+check("its mark dropped", jar.poenskelisten_language_from, undefined);
+check("reloaded three times", reloads, 3);
+setLanguageCookie("en-US");
+check("picked in the browser: not marked", jar.poenskelisten_language_from, undefined);
+check("picked language kept without an account language", applyUserLanguage(""), false);
+check("picked cookie still set", jar.poenskelisten_language, "en-US");
+check("still reloaded three times", reloads, 3);
+setLanguageCookie("");
+check("cookie cleared", written.poenskelisten_language.indexOf("poenskelisten_language=;") === 0, true);
+check("cookie gone", document.cookie, "");
+
+if(failures > 0) {
+    process.exit(1);
+}
+`
+
+const i18nCatalogForChecks = `
+var I18N_LANGUAGE = "en-GB";
+var I18N_DEFAULT_LANGUAGE = "en";
+var I18N_LANGUAGES = [{"tag":"en","name":"English"},{"tag":"en-GB","name":"English (UK)"},{"tag":"en-US","name":"English (US)"}];
+var I18N_MESSAGES = {
+    "Log in": "Sign in",
+    "Hello {name}!": "Hi {name}!",
+    "Price: {price}": "Cost: {price}",
+    "Wish claimed.": "Wish reserved.",
+    "{count} wish": "{count} present",
+    "{count} wishes": "{count} presents",
+    "{count} wishes for {name}": "{count} presents for {name}"
+};
+`
+
+// The fallback checks run i18n.js without its catalog script.
+const i18nFallbackChecks = `
+var failures = 0;
+function check(name, got, want) {
+    if(got !== want) {
+        failures++;
+        console.log(name + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want));
+    }
+}
+check("English without a catalog", t("Log in"), "Log in");
+check("placeholders without a catalog", t("Hello {name}!", {name: "Ada"}), "Hello Ada!");
+check("language without a catalog", I18N_LANGUAGE, "en");
+check("languages without a catalog", I18N_LANGUAGES.length, 1);
+check("plural without a catalog", tPlural(1, "{count} wish", "{count} wishes"), "1 wish");
+check("duration", formatDuration(15, "minute"), "15 minutes");
+check("long duration, digits not grouped", formatDuration(1440, "minute"), "1440 minutes");
+check("English dates follow the browser", dateLocale(), undefined);
+check("date", formatDate(new Date(Date.UTC(2025, 0, 5, 12)), {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"}), "January 5, 2025");
+check("invalid date", formatDate("not a date", {}), "not a date");
+if(failures > 0) {
+    process.exit(1);
+}
+`
+
+// TestI18nScript runs web/js/i18n.js under node, where node is installed (as
+// on the CI runners); the Go toolchain alone can't execute it.
+func TestI18nScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	runtime, err := os.ReadFile("web/js/i18n.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, run := range []struct {
+		name    string
+		program string
+	}{
+		{"with a catalog", i18nCatalogForChecks + string(runtime) + i18nScriptChecks},
+		{"without a catalog", string(runtime) + i18nFallbackChecks},
+	} {
+		t.Run(run.name, func(t *testing.T) {
+			cmd := exec.Command(node, "-")
+			cmd.Stdin = strings.NewReader(run.program)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("i18n.js checks failed: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// Every page script may call t(), so each page loads its catalog and
+// i18n.js before any other script, and declares its language.
+func TestPagesLoadTranslationsFirst(t *testing.T) {
+	pages, err := filepath.Glob("./web/html/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) == 0 {
+		t.Fatal("found no pages")
+	}
+
+	scriptTag := regexp.MustCompile(`<script\s+src="([^"]+)"`)
+	for _, page := range pages {
+		content, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), `<html lang="{{.lang}}">`) {
+			t.Errorf("%s: want <html lang=\"{{.lang}}\">", page)
+		}
+		scripts := scriptTag.FindAllStringSubmatch(string(content), -1)
+		if len(scripts) < 2 || scripts[0][1] != "/locales/{{.lang}}.js" || scripts[1][1] != "/js/i18n.js" {
+			t.Errorf("%s: the first scripts must be /locales/{{.lang}}.js, then /js/i18n.js; got %v", page, scripts)
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{.lang}}">
     <head>
 
         <!-- Required meta tags -->
@@ -11,6 +11,8 @@
         <!-- Custom CSS -->
         <link rel="stylesheet" type="text/css" href="/css/main.css">
         <link rel="manifest" href="/manifest.json" />
+        <script src="/locales/{{.lang}}.js"></script>
+        <script src="/js/i18n.js"></script>
         <script src="/js/actions.js"></script>
         <script src="/js/enroll.js"></script>
         <script src="/js/functions.js"></script>
@@ -28,7 +30,7 @@
                 <div class="col">
                     <div id="response"></div>
                     <div class="card">
-                        <div class="card-header" id="card-header">Set up two-factor authentication</div>
+                        <div class="card-header" id="card-header">{{t .lang "Set up two-factor authentication"}}</div>
                         <div class="card-body" id="content"></div>
                     </div>
                 </div>
@@ -39,7 +41,7 @@
         <script src="/js/enrollInit.js"></script>
 
         <noscript>
-            <h3>You need JavaScript to use this website.</h3>
+            <h3>{{t .lang "You need JavaScript to use this website."}}</h3>
         </noscript>
 
     </body>

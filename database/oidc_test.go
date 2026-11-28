@@ -15,12 +15,12 @@ func TestResolveOIDCUserByExistingLink(t *testing.T) {
 
 	// Auto-create a user, then resolve the same subject again: it must return the
 	// same account without creating a duplicate.
-	created, err := ResolveOIDCUser(testIssuer, "sub-1", "sso@example.com", "Ada", "Lovelace", true, true)
+	created, err := ResolveOIDCUser(testIssuer, "sub-1", "sso@example.com", "Ada", "Lovelace", true, true, "")
 	if err != nil {
 		t.Fatalf("initial ResolveOIDCUser error: %v", err)
 	}
 
-	again, err := ResolveOIDCUser(testIssuer, "sub-1", "sso@example.com", "Ada", "Lovelace", true, true)
+	again, err := ResolveOIDCUser(testIssuer, "sub-1", "sso@example.com", "Ada", "Lovelace", true, true, "")
 	if err != nil {
 		t.Fatalf("second ResolveOIDCUser error: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestResolveOIDCUserLinksVerifiedEmail(t *testing.T) {
 
 	local := createTestUser(t) // enabled, verified, has password
 
-	resolved, err := ResolveOIDCUser(testIssuer, "sub-2", *local.Email, "Test", "User", true, false)
+	resolved, err := ResolveOIDCUser(testIssuer, "sub-2", *local.Email, "Test", "User", true, false, "")
 	if err != nil {
 		t.Fatalf("ResolveOIDCUser error: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestResolveOIDCUserRefusesUnverifiedEmailLink(t *testing.T) {
 
 	local := createTestUser(t)
 
-	_, err := ResolveOIDCUser(testIssuer, "sub-3", *local.Email, "Test", "User", false, false)
+	_, err := ResolveOIDCUser(testIssuer, "sub-3", *local.Email, "Test", "User", false, false, "")
 	if !errors.Is(err, ErrOIDCEmailNotVerified) {
 		t.Errorf("error = %v, want ErrOIDCEmailNotVerified", err)
 	}
@@ -84,7 +84,7 @@ func TestResolveOIDCUserAutoCreateOff(t *testing.T) {
 	// OIDC login with auto-create disabled.
 	_ = createTestUser(t)
 
-	_, err := ResolveOIDCUser(testIssuer, "sub-4", "new@example.com", "New", "Person", true, false)
+	_, err := ResolveOIDCUser(testIssuer, "sub-4", "new@example.com", "New", "Person", true, false, "")
 	if !errors.Is(err, ErrOIDCUserNotFound) {
 		t.Errorf("error = %v, want ErrOIDCUserNotFound", err)
 	}
@@ -95,7 +95,7 @@ func TestResolveOIDCUserAutoCreateOn(t *testing.T) {
 
 	_ = createTestUser(t) // ensure the new account is not the first (not admin)
 
-	created, err := ResolveOIDCUser(testIssuer, "sub-5", "new@example.com", "New", "Person", true, true)
+	created, err := ResolveOIDCUser(testIssuer, "sub-5", "new@example.com", "New", "Person", true, true, "en-GB")
 	if err != nil {
 		t.Fatalf("ResolveOIDCUser error: %v", err)
 	}
@@ -119,12 +119,15 @@ func TestResolveOIDCUserAutoCreateOn(t *testing.T) {
 	if stored.Admin {
 		t.Error("second account should not be admin")
 	}
+	if stored.Language != "en-GB" {
+		t.Errorf("Language = %q, want the browser's en-GB", stored.Language)
+	}
 }
 
 func TestResolveOIDCUserAutoCreateRequiresVerifiedEmail(t *testing.T) {
 	setupTestDB(t)
 
-	_, err := ResolveOIDCUser(testIssuer, "sub-6", "unverified@example.com", "N", "P", false, true)
+	_, err := ResolveOIDCUser(testIssuer, "sub-6", "unverified@example.com", "N", "P", false, true, "")
 	if !errors.Is(err, ErrOIDCEmailNotVerified) {
 		t.Errorf("error = %v, want ErrOIDCEmailNotVerified", err)
 	}
@@ -133,7 +136,7 @@ func TestResolveOIDCUserAutoCreateRequiresVerifiedEmail(t *testing.T) {
 func TestResolveOIDCUserRequiresEmail(t *testing.T) {
 	setupTestDB(t)
 
-	_, err := ResolveOIDCUser(testIssuer, "sub-7", "   ", "N", "P", true, true)
+	_, err := ResolveOIDCUser(testIssuer, "sub-7", "   ", "N", "P", true, true, "")
 	if !errors.Is(err, ErrOIDCNoEmail) {
 		t.Errorf("error = %v, want ErrOIDCNoEmail", err)
 	}
@@ -142,7 +145,7 @@ func TestResolveOIDCUserRequiresEmail(t *testing.T) {
 func TestResolveOIDCUserFirstAccountBecomesAdmin(t *testing.T) {
 	setupTestDB(t)
 
-	created, err := ResolveOIDCUser(testIssuer, "sub-8", "first@example.com", "First", "Admin", true, true)
+	created, err := ResolveOIDCUser(testIssuer, "sub-8", "first@example.com", "First", "Admin", true, true, "")
 	if err != nil {
 		t.Fatalf("ResolveOIDCUser error: %v", err)
 	}
@@ -165,11 +168,11 @@ func TestOidcQueriesFailOnClosedDB(t *testing.T) {
 			return linkUserOIDC(uuid.New(), "x", "x")
 		},
 		"createOIDCUser": func() error {
-			_, err := createOIDCUser("x", "x", "x", "x", "x")
+			_, err := createOIDCUser("x", "x", "x", "x", "x", "")
 			return err
 		},
 		"ResolveOIDCUser": func() error {
-			_, err := ResolveOIDCUser("x", "x", "x", "x", "x", true, true)
+			_, err := ResolveOIDCUser("x", "x", "x", "x", "x", true, true, "")
 			return err
 		},
 	})
@@ -199,7 +202,7 @@ func TestGetEnabledUserByEmailRejectsAmbiguousCase(t *testing.T) {
 
 func TestCreateOIDCUserLowercasesEmail(t *testing.T) {
 	setupTestDB(t)
-	user, err := createOIDCUser("iss", "sub", "Grace@Example.com", "Grace", "Hopper")
+	user, err := createOIDCUser("iss", "sub", "Grace@Example.com", "Grace", "Hopper", "")
 	if err != nil {
 		t.Fatalf("createOIDCUser: %v", err)
 	}
@@ -220,7 +223,7 @@ func TestResolveOIDCUserPropagatesDBFailures(t *testing.T) {
 		setupTestDB(t)
 		// The first users query is the subject lookup; fail the email lookup.
 		injectFault(t, "query", "users", 1)
-		if _, err := ResolveOIDCUser("iss", "sub", "a@example.com", "A", "B", true, true); !errors.Is(err, errInjected) {
+		if _, err := ResolveOIDCUser("iss", "sub", "a@example.com", "A", "B", true, true, ""); !errors.Is(err, errInjected) {
 			t.Fatalf("error = %v, want the injected fault", err)
 		}
 	})
@@ -229,7 +232,7 @@ func TestResolveOIDCUserPropagatesDBFailures(t *testing.T) {
 		setupTestDB(t)
 		user := createTestUser(t)
 		injectFault(t, "update", "users", 0)
-		if _, err := ResolveOIDCUser("iss", "sub", *user.Email, "A", "B", true, false); !errors.Is(err, errInjected) {
+		if _, err := ResolveOIDCUser("iss", "sub", *user.Email, "A", "B", true, false, ""); !errors.Is(err, errInjected) {
 			t.Fatalf("error = %v, want the injected fault", err)
 		}
 	})
@@ -238,7 +241,7 @@ func TestResolveOIDCUserPropagatesDBFailures(t *testing.T) {
 		setupTestDB(t)
 		injectFault(t, "create", "users", 0)
 		// CreateUserInDB replaces the driver error with its own message.
-		user, err := ResolveOIDCUser("iss", "sub", "new@example.com", "A", "B", true, true)
+		user, err := ResolveOIDCUser("iss", "sub", "new@example.com", "A", "B", true, true, "")
 		if err == nil || user.ID != uuid.Nil {
 			t.Fatalf("got (%v, %v), want an error and no user", user.ID, err)
 		}

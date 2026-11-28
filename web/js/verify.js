@@ -48,7 +48,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Welcome to the frontpage!';
+    document.getElementById('card-header').innerHTML = t("Welcome to the frontpage!");
     clearResponse();
 
     if(result !== false) {
@@ -57,7 +57,7 @@ function load_page(result) {
   
     } else {
         showLoggedOutMenu();
-        document.getElementById('main-text').innerHTML = "You need to login.";
+        document.getElementById('main-text').innerHTML = t("You need to login.");
         document.getElementById('log-in-button').style.display = 'inline-block';
     }
 }
@@ -74,7 +74,7 @@ function load_verify_account() {
                         </div>
 
                         <div class="text-body" style="text-align: center;">
-                            You must verify your account by giving us the access code we e-mailed you.
+                            ${t("You must verify your account by giving us the access code we e-mailed you.")}
                         </div>
 
                     </div>
@@ -82,15 +82,15 @@ function load_verify_account() {
                     <div class="module">
 
                         <form action="" class="icon-border" data-on-submit="verify_account">
-                            <label for="email_code">Code:</label><br>
-                            <input type="text" name="email_code" id="email_code" placeholder="Code" autocomplete="off" required />
-                            <button id="verify-button" type="submit" href="/">Verify</button>
+                            <label for="email_code">${t("Code:")}</label><br>
+                            <input type="text" name="email_code" id="email_code" placeholder="${t("Code")}" autocomplete="off" required />
+                            <button id="verify-button" type="submit" href="/">${t("Verify")}</button>
                         </form>
 
                     </div>
 
                     <div class="module">
-                        <a style="font-size:0.75em;cursor:pointer;" data-on-click="new_code">Send me a new code!</i>
+                        <a style="font-size:0.75em;cursor:pointer;" data-on-click="new_code">${t("Send me a new code!")}</i>
                     </div>
 
                 </div>
@@ -98,7 +98,7 @@ function load_verify_account() {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Robot or human?';
+    document.getElementById('card-header').innerHTML = t("Robot or human?");
     clearResponse();
     showLoggedInMenu();
     document.getElementById('navbar').style.display = 'none';
@@ -117,13 +117,13 @@ function verify_account(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -133,7 +133,7 @@ function verify_account(){
             }
 
         } else {
-            info("Verifying account...");
+            info(t("Verifying account..."));
         }
     };
     xhttp.withCredentials = true;
@@ -154,22 +154,22 @@ function new_code(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message)
+                success(translateAPIMessage(result.message))
 
             }
 
         } else {
-            info("Sending new code...");
+            info(t("Sending new code..."));
         }
     };
     xhttp.withCredentials = true;

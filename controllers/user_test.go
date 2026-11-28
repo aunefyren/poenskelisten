@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/models"
 	"aunefyren/poenskelisten/utilities"
@@ -2708,4 +2709,131 @@ func TestAdminSetUserAdminDatabaseErrors(t *testing.T) {
 	runDatabaseErrorCases(t, []dbErrorCase{
 		{name: "APIAdminSetUserAdmin", handler: APIAdminSetUserAdmin, method: "POST", path: "/api/admin/users/00000000-0000-0000-0000-00000000000a/admin", body: `{"admin": true}`, params: gin.Params{{Key: "user_id", Value: "00000000-0000-0000-0000-00000000000a"}}, admin: true},
 	})
+}
+
+func TestAPIUpdateUserLanguage(t *testing.T) {
+	setupControllersDB(t)
+	user := createTestUser(t)
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+
+	cases := []struct {
+		body string
+		want string
+	}{
+		{`{"language":"EN-GB"}`, "en-GB"},
+		{`{"language":"en"}`, "en"},
+		{`{"language":"  "}`, ""},
+	}
+	for _, c := range cases {
+		code, resp, _ := doRequest(APIUpdateUserLanguage, "POST", "/api/auth/users/language", c.body, header, nil)
+		if code != 200 || resp["language"] != c.want {
+			t.Fatalf("%s: status = %d, body = %v; want 200 and language %q", c.body, code, resp, c.want)
+		}
+		stored, err := database.GetAllUserInformation(user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Language != c.want {
+			t.Errorf("%s: stored language = %q, want %q", c.body, stored.Language, c.want)
+		}
+	}
+}
+
+func TestAPIUpdateUserLanguageRefusals(t *testing.T) {
+	setupControllersDB(t)
+	user := createTestUser(t)
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+
+	cases := []struct {
+		name   string
+		body   string
+		header map[string]string
+		want   string
+	}{
+		{"language without a catalog", `{"language":"klingon"}`, header, "There is no translation for this language."},
+		{"malformed body", `{"language":`, header, "Failed to parse request."},
+		{"no token", `{"language":"en-GB"}`, nil, "Failed to get user ID."},
+		{"unknown user", `{"language":"en-GB"}`, map[string]string{"Authorization": authHeader(t, uuid.New(), false)}, "Failed to find user."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code, resp, _ := doRequest(APIUpdateUserLanguage, "POST", "/api/auth/users/language", c.body, c.header, nil)
+			if code != 400 || resp["error"] != c.want {
+				t.Errorf("status = %d, body = %v; want 400 %q", code, resp, c.want)
+			}
+		})
+	}
+
+	stored, err := database.GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Language != "" {
+		t.Errorf("a refused request changed the language to %q", stored.Language)
+	}
+}
+
+func TestAPIUpdateUserLanguageDatabaseFailure(t *testing.T) {
+	setupControllersDB(t)
+	user := createTestUser(t)
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+	failDBOperation(t, "update", "users", 0)
+
+	code, resp, _ := doRequest(APIUpdateUserLanguage, "POST", "/api/auth/users/language", `{"language":"en-GB"}`, header, nil)
+	if code != 500 || resp["error"] != "Failed to update language." {
+		t.Errorf("status = %d, body = %v; want 500", code, resp)
+	}
+}
+
+func TestAPICurrentUserReportsLanguage(t *testing.T) {
+	setupControllersDB(t)
+	user := createTestUser(t)
+	if err := database.SetUserLanguage(user.ID, "en-GB"); err != nil {
+		t.Fatal(err)
+	}
+
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+	code, resp, _ := doRequest(APICurrentUser, "GET", "/api/auth/me", "", header, nil)
+	if code != 200 {
+		t.Fatalf("status = %d, want 200; body=%v", code, resp)
+	}
+	data, _ := resp["data"].(map[string]interface{})
+	if data["language"] != "en-GB" {
+		t.Errorf("language = %v, want en-GB", data["language"])
+	}
+}
+
+// A new account keeps the language its browser registered in, so the
+// verification e-mail can be written in it; without a cookie it follows the
+// server's default.
+func TestRegisterUserStoresTheBrowserLanguage(t *testing.T) {
+	cases := []struct {
+		cookie string
+		want   string
+	}{
+		{"poenskelisten_language=EN-GB", "en-GB"},
+		{"poenskelisten_language=klingon", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		setupControllersDB(t)
+		invite := createTestInvite(t)
+
+		header := map[string]string{}
+		if c.cookie != "" {
+			header["Cookie"] = c.cookie
+		}
+		body := fmt.Sprintf(`{"first_name":"Ada","last_name":"Lovelace","email":"ada@example.com","password":"Sup3rSecret!","password_repeat":"Sup3rSecret!","invite_code":"%s"}`, invite.Code)
+		code, resp, _ := doRequest(RegisterUser, "POST", "/api/open/users/register", body, header, nil)
+		if code != 201 {
+			t.Fatalf("cookie %q: status = %d, want 201; body=%v", c.cookie, code, resp)
+		}
+		user, err := database.GetAllUserInformationByEmail("ada@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if user.Language != c.want {
+			t.Errorf("cookie %q: language = %q, want %q", c.cookie, user.Language, c.want)
+		}
+	}
 }

@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -503,6 +504,38 @@ func TestOIDCCallbackSuccessAutoCreatesUser(t *testing.T) {
 	}
 	if !foundSSOCookie {
 		t.Error("expected an SSO cookie to be set after a successful OIDC login")
+	}
+}
+
+// An account created at single sign-on keeps the language the browser
+// signed in with, as a locally registered one does.
+func TestOIDCCallbackAutoCreatedUserKeepsBrowserLanguage(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	config.ConfigFile.OIDCAutoCreateUsers = true
+	enablePrivateKey(t)
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "Ada", "Lovelace", "")
+
+	w := httptest.NewRecorder()
+	req := callbackRequest("matching-state")
+	req.AddCookie(&http.Cookie{Name: LanguageCookie, Value: "en-GB"})
+	ctxTestHelper(w, req, OIDCCallback)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body=%s", w.Code, w.Body.String())
+	}
+	user, err := database.GetUserInformationByEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("auto-created user not found: %v", err)
+	}
+	full, err := database.GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Language != "en-GB" {
+		t.Errorf("Language = %q, want the browser's en-GB", full.Language)
 	}
 }
 
