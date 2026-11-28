@@ -71,15 +71,15 @@ function load_page(result) {
                                 </div>
                                 <div class="wishlist-url" id="wishlist-url">
                                     <span class="wishlist-url-span" id="wishlist-url-span"></span>
-                                    <img id="share-wishlist-url-button" class="share-wishlist-url-button clickable hover" src="/assets/copy.svg" style="" title="Click to copy the URL" data-on-click="copyPublicLink">
+                                    <img id="share-wishlist-url-button" class="share-wishlist-url-button clickable hover" src="/assets/copy.svg" style="" title="${t("Click to copy the URL")}" data-on-click="copyPublicLink">
                                 </div>
                             </div>
 
                             <div class="bottom-right-button" id="" style="">
-                                <img class="icon-img  clickable" id="collaborators-wishlist" src="/assets/smile.svg" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlist_id), String(user_id))} title="Wishlist collaborators" style="margin: 0.25em;">
-                                <img class="icon-img  clickable" id="groups-wishlist" src="/assets/users.svg" ${onClick('showGroupsInWishlist', String(wishlist_id), String(user_id))} title="Wishlist groups" style="margin: 0.25em; display: none;">
-                                <img class="icon-img  clickable" id="edit-wishlist" src="/assets/edit.svg" ${onClick('editWishlist', String(user_id), String(wishlist_id))} title="Edit wishlist" style="margin: 0.25em; display: none;">
-                                <img class="icon-img  clickable" id="delete-wishlist" src="/assets/trash-2.svg" ${onClick('deleteWishlist', String(wishlist_id), String(user_id))} title="Delete wishlist" style="margin: 0.25em; display: none;">
+                                <img class="icon-img  clickable" id="collaborators-wishlist" src="/assets/smile.svg" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlist_id), String(user_id))} title="${t("Wishlist collaborators")}" style="margin: 0.25em;">
+                                <img class="icon-img  clickable" id="groups-wishlist" src="/assets/users.svg" ${onClick('showGroupsInWishlist', String(wishlist_id), String(user_id))} title="${t("Wishlist groups")}" style="margin: 0.25em; display: none;">
+                                <img class="icon-img  clickable" id="edit-wishlist" src="/assets/edit.svg" ${onClick('editWishlist', String(user_id), String(wishlist_id))} title="${t("Edit wishlist")}" style="margin: 0.25em; display: none;">
+                                <img class="icon-img  clickable" id="delete-wishlist" src="/assets/trash-2.svg" ${onClick('deleteWishlist', String(wishlist_id), String(user_id))} title="${t("Delete wishlist")}" style="margin: 0.25em; display: none;">
                             </div>
 
                         </div>
@@ -89,7 +89,7 @@ function load_page(result) {
                     <div class="module">
 
                         <div id="wishlists-title" class="title">
-                            Wishes:
+                            ${t("Wishes:")}
                         </div>
 
                         <div id="wish-sort-controls" class="wish-sort-controls"></div>
@@ -101,7 +101,7 @@ function load_page(result) {
                         </div>
 
                         <div id="wish-input" class="wish-input">
-                            <button id="register-button" ${onClick('createWish', String(wishlist_id), String(user_id), '{{.currency}}')} type="" href="/">Create wish</button>
+                            <button id="register-button" ${onClick('createWish', String(wishlist_id), String(user_id), '{{.currency}}')} type="" href="/">${t("Create wish")}</button>
                         </div>
 
                     </div>
@@ -110,7 +110,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Lists...';
+    document.getElementById('card-header').innerHTML = t("Lists...");
     clearResponse();
 
     if(result !== false) {
@@ -138,13 +138,13 @@ function get_wishlist(wishlist_id){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -175,7 +175,7 @@ function placeWishlist(wishlist_object, public_url) {
 
     document.getElementById("wishlist-title").innerHTML = wishlist_object.name
     document.getElementById("wishlist-description").innerHTML = wishlist_object.description
-    document.getElementById("wishlist-info").innerHTML = "<br>By: " + wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name + "."
+    document.getElementById("wishlist-info").innerHTML = "<br>" + t("By: {name}.", {name: wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name})
 
     try {
         
@@ -183,9 +183,9 @@ function placeWishlist(wishlist_object, public_url) {
         expiration_string = GetDateString(expiration)
 
         if(wishlist_object.expires) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Expires: " + expiration_string
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Expires: {date}", {date: expiration_string})
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Does not expire."
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Does not expire.")
         }
 
         var box = document.getElementById("wishlist-info-box")
@@ -194,25 +194,25 @@ function placeWishlist(wishlist_object, public_url) {
         document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_expires}', wishlist_object.expires)
 
         if(wishlist_object.claimable) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishes are claimable.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishes are claimable.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_claimable}', "true");
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishes are not claimable.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishes are not claimable.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_claimable}', "false");
         }
 
         if(wishlist_object.public) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishlist is public to users without accounts.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishlist is public to users without accounts.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_public}', "true");
 
             document.getElementById("wishlist-url-wrapper").style.display = "flex";
-            document.getElementById("wishlist-url-title").innerHTML = "Public URL:";
+            document.getElementById("wishlist-url-title").innerHTML = t("Public URL:");
             document.getElementById("wishlist-url-span").innerHTML = public_url + "/wishlists/public/" + wishlist_object.public_hash;
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishlist is private to shared groups.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishlist is private to shared groups.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_public}', "false");
         }
@@ -236,13 +236,13 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
                 clearResponse();
@@ -253,7 +253,7 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
                 currency_padding = result.currency_padding;
                 currency_left = result.currency_left;
                 try {
-                    document.getElementById("wish_price").placeholder = "Wish price in " + currency
+                    document.getElementById("wish_price").placeholder = t("Wish price in {currency}", {currency: currency})
                 } catch(e) {
                     console.log("Failed to update currency help text. Error: " + e)
                 }
@@ -274,7 +274,7 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
             }
 
         } else if(!quiet) {
-            info("Loading wishes...");
+            info(t("Loading wishes..."));
         }
     };
     xhttp.withCredentials = true;
@@ -322,7 +322,7 @@ function placeWishes(wishes_array, wishlist_id, user_id) {
     var html = placeWishesGrouped(wishes_array, renderWishList);
 
     if(wishes_array.length == 0) {
-        info("Looks like this wishlist is empty...");
+        info(t("Looks like this wishlist is empty..."));
 
         try {
             document.getElementById("loading-icon-wrapper").style.display = "none"
@@ -378,7 +378,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     html += '<div class="wish" id="wish_' + wish_object.id + '">'
 
     html += `
-        <div class="unselectable wish-updatedat" title="Updated at">
+        <div class="unselectable wish-updatedat" title="${t("Updated at")}">
             <div class="wish-updatedat-date">
                 ${wishUpdatedAtString}
             </div>
@@ -403,7 +403,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
             }
         }
 
-        html += '<div class="wish-price unselectable" title="Price">'
+        html += '<div class="wish-price unselectable" title="' + t("Price") + '">'
 
         if(currency_left) {
             html += currency_string + wish_object.price
@@ -421,7 +421,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     html += '<div class="profile">'
 
     if(wish_object.note !== "" || wish_object.image) {
-        html += `<div class="profile-icon clickable" ${onClick('toggle_wish', String(wish_object.id))} title="Expandable">`;
+        html += `<div class="profile-icon clickable" ${onClick('toggle_wish', String(wish_object.id))} title="${t("Expandable")}">`;
 
         if(wish_object.image) {
             html += '<img id="wish_' + wish_object.id + '_arrow" class="icon-img " src="/assets/chevron-down.svg">'
@@ -433,7 +433,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     }
 
     if(wish_object.url !== "") {
-        html += `<div class="profile-icon clickable" ${onClick('openURLModal', wish_object.url)} title="Go to webpage">`
+        html += `<div class="profile-icon clickable" ${onClick('openURLModal', wish_object.url)} title="${t("Go to webpage")}">`
         html += '<img class="icon-img " src="/assets/link.svg">'
         html += '</div>'
     }
@@ -442,7 +442,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         // A wish can be on several wishlists its owner manages; the list icon
         // says which and opens the picker that changes them.
         var wishlistCount = wish_object.wishlist_count ? wish_object.wishlist_count : 1;
-        var wishlistsTitle = "Show on other wishlists";
+        var wishlistsTitle = t("Show on other wishlists");
         if(wishlistCount > 1) {
             var otherNames = [];
             for(var k = 0; k < wish_object.wishlists.length; k++) {
@@ -452,9 +452,9 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
             }
             var unnamed = wishlistCount - 1 - otherNames.length;
             if(unnamed > 0) {
-                otherNames.push(unnamed + (unnamed == 1 ? " wishlist" : " wishlists") + " you can't see");
+                otherNames.push(tPlural(unnamed, "{count} wishlist you can't see", "{count} wishlists you can't see"));
             }
-            wishlistsTitle = "Also on: " + otherNames.join(", ");
+            wishlistsTitle = t("Also on: {wishlists}", {wishlists: otherNames.join(", ")});
         }
 
         html += `<div class="profile-icon clickable wish-wishlists-icon" title="${escapeHTML(wishlistsTitle)}" ${onClick('manageWishWishlists', String(wish_object.id), String(wishlist_id), String(user_id))}>`;
@@ -464,11 +464,11 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         }
         html += '</div>'
 
-        html += `<div class="profile-icon clickable" title="Edit wish" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
+        html += `<div class="profile-icon clickable" title="${t("Edit wish")}" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/edit.svg">'
         html += '</div>'
 
-        html += `<div class="profile-icon clickable" title="Delete wish" ${onClick('deleteWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), wishlistCount, wish_object.editable_everywhere !== false)}>`;
+        html += `<div class="profile-icon clickable" title="${t("Delete wish")}" ${onClick('deleteWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), wishlistCount, wish_object.editable_everywhere !== false)}>`;
         html += '<img class="icon-img " src="/assets/trash-2.svg">'
         html += '</div>'
     } else if(wish_object.wish_claimable) {
@@ -480,9 +480,9 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
 
     if(wish_object.image) {
         var imageOnlyClass = wish_object.note === "" ? " image-only" : "";
-        html += '<div class="wish-note expanded' + imageOnlyClass + '" style="display: grid !important;" id="wish_' + wish_object.id + '_note" title="Note">'
+        html += '<div class="wish-note expanded' + imageOnlyClass + '" style="display: grid !important;" id="wish_' + wish_object.id + '_note" title="' + t("Note") + '">'
     } else {
-        html += '<div class="wish-note collapsed" style="display: none !important;" id="wish_' + wish_object.id + '_note" title="Note">'
+        html += '<div class="wish-note collapsed" style="display: none !important;" id="wish_' + wish_object.id + '_note" title="' + t("Note") + '">'
     }
 
     if(wish_object.image) {
@@ -539,13 +539,14 @@ function wishQuantityTagHTML(quantity, claimedQuantity, manages, claimable) {
     if(quantity <= 1) {
         return '';
     }
-    var text = quantity + " wanted";
-    var title = "The owner wants " + quantity + " of this.";
+    // Only shown for more than one, so these counts are always plural.
+    var text = t("{count} wanted", {count: quantity});
+    var title = t("The owner wants {count} of this.", {count: quantity});
     if(manages) {
-        title = "You want " + quantity + " of this.";
+        title = t("You want {count} of this.", {count: quantity});
     } else if(claimable) {
-        text = claimedQuantity + " of " + quantity + " claimed";
-        title = (quantity - claimedQuantity > 0 ? (quantity - claimedQuantity) + " of " + quantity + " can still be claimed." : "All " + quantity + " are claimed.");
+        text = t("{claimed} of {quantity} claimed", {claimed: claimedQuantity, quantity: quantity});
+        title = (quantity - claimedQuantity > 0 ? t("{left} of {quantity} can still be claimed.", {left: quantity - claimedQuantity, quantity: quantity}) : t("All {quantity} are claimed.", {quantity: quantity}));
     }
     return '<div class="wish-price wish-quantity unselectable" title="' + escapeHTML(title) + '">' + escapeHTML(text) + '</div>';
 }
@@ -581,7 +582,8 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
     var left = quantity - claimedQuantity;
     if(mine) {
         var organizer = mine.user.id === user_id;
-        var title = claimSentence(mine, quantity, user_id) + (organizer ? " Click to change or unclaim." : " Click to leave.");
+        var claimed = {claim: claimSentence(mine, quantity, user_id)};
+        var title = organizer ? t("{claim} Click to change or unclaim.", claimed) : t("{claim} Click to leave.", claimed);
         html += `<div class="profile-icon clickable" title="${escapeHTML(title)}" ${onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), mine.quantity, mine.quantity + Math.max(left, 0), quantity, organizer, !!mine.open_to_join, claimPartnerNames(mine, user_id), String(wish_object.name))}>`;
         html += '<img class="icon-img " src="/assets/unlock.svg">'
         html += '</div>'
@@ -592,14 +594,14 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
         if(!others[j].open_to_join) {
             continue;
         }
-        var chipInTitle = claimSentence(others[j], quantity, null) + " Chip in?";
+        var chipInTitle = t("{claim} Chip in?", {claim: claimSentence(others[j], quantity, null)});
         html += `<div class="profile-icon clickable" title="${escapeHTML(chipInTitle)}" ${onClick('join_claim', String(wish_object.id), String(others[j].id), String(wishlist_id), String(user_id), chipInTitle)}>`;
         html += '<img class="icon-img " src="/assets/user-plus.svg">'
         html += '</div>'
     }
 
     if(left > 0) {
-        var claimTitle = quantity > 1 ? left + " of " + quantity + " can still be claimed. Claim this gift" : "Claim this gift";
+        var claimTitle = quantity > 1 ? t("{left} of {quantity} can still be claimed. Claim this gift", {left: left, quantity: quantity}) : t("Claim this gift");
         html += `<div class="profile-icon clickable" title="${escapeHTML(claimTitle)}" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), left, quantity, String(wish_object.name))}>`;
         html += '<img class="icon-img " src="/assets/check.svg">'
         html += '</div>'
@@ -621,8 +623,10 @@ function claimHasUser(claim, user_id) {
     return false;
 }
 
-// The people on a claim, as names: "you" for the viewer, the names shown,
+// The people on a claim other than the viewer, as names: the names shown,
 // and those hidden from the viewer counted as "someone" or "N others".
+// you says whether the viewer is on it; plural whether the names stand for
+// more than one person.
 function claimPeople(claim, viewer_id) {
     var participants = claim.participants && claim.participants.length > 0 ? claim.participants : [claim.user];
     var names = [];
@@ -638,41 +642,48 @@ function claimPeople(claim, viewer_id) {
             names.push(person.first_name + " " + person.last_name);
         }
     }
+    var withOthers = names.length > 0 || you;
     if(hidden == 1) {
-        names.push(names.length > 0 || you ? "someone else" : "Someone");
+        names.push(withOthers ? t("someone else") : t("Someone"));
     } else if(hidden > 1) {
-        names.push(hidden + (names.length > 0 || you ? " others" : " people"));
+        names.push(withOthers ? t("{count} others", {count: hidden}) : t("{count} people", {count: hidden}));
     }
-    if(you) {
-        names.unshift("You");
-    }
-    return names;
+    return {names: names, you: you, plural: names.length > 1 || hidden > 1};
 }
 
-// Joins names as "A", "A and B" or "A, B and C".
+// Joins names the way the page's language lists them: "A", "A and B" or
+// "A, B and C" in English, which keeps the list it had before translation,
+// without a comma before "and".
 function joinNames(names) {
-    if(names.length <= 1) {
-        return names.join("");
+    if(I18N_LANGUAGE === "en") {
+        return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
     }
-    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+    try {
+        return new Intl.ListFormat(I18N_LANGUAGE, {style: "long", type: "conjunction"}).format(names);
+    } catch(e) {
+        return names.join(", ");
+    }
 }
 
 // "X and Y are buying this." for a claim, with the units it covers when the
-// wish wants more than one.
+// wish wants more than one. Each case is a whole sentence, so a language can
+// agree the verb with whoever is buying.
 function claimSentence(claim, quantity, viewer_id) {
-    var names = claimPeople(claim, viewer_id);
-    var plural = names.length > 1 || names[0] === "You" || /^\d+ people$/.test(names[0]);
-    var what = quantity > 1 ? claim.quantity + " of " + quantity : "this";
-    return joinNames(names) + (plural ? " are" : " is") + " buying " + what + ".";
+    var people = claimPeople(claim, viewer_id);
+    var params = {names: joinNames(people.names), count: claim.quantity, quantity: quantity};
+    if(people.you && people.names.length == 0) {
+        return quantity > 1 ? t("You are buying {count} of {quantity}.", params) : t("You are buying this.");
+    } else if(people.you) {
+        return quantity > 1 ? t("You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
+    } else if(people.plural) {
+        return quantity > 1 ? t("{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
+    }
+    return quantity > 1 ? t("{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
 }
 
 // The others on the viewer's claim, joined for the claim dialog, or "".
 function claimPartnerNames(claim, user_id) {
-    var names = claimPeople(claim, user_id);
-    if(names[0] === "You") {
-        names.shift();
-    }
-    return joinNames(names);
+    return joinNames(claimPeople(claim, user_id).names);
 }
 
 // Claims a wish. With more than one left, a dialog asks how many first.
@@ -680,29 +691,29 @@ function claim_wish(wish_id, wishlist_id, group_id, user_id, left, quantity, wis
     if(left > 1) {
         var html = `
             <form action="" ${onSubmit('claim_wish_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>
-                <label for="claim_quantity">${escapeHTML(left + " of " + quantity + " “" + wish_name + "” can still be claimed. How many are you buying?")}</label><br>
+                <label for="claim_quantity">${escapeHTML(t("{left} of {quantity} “{name}” can still be claimed. How many are you buying?", {left: left, quantity: quantity, name: wish_name}))}</label><br>
                 <input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${left}" step="1" value="1" autocomplete="off" required />
-                <button id="register-button" type="submit" href="/">Claim</button>
+                <button id="register-button" type="submit" href="/">${t("Claim")}</button>
             </form>
         `;
         toggleModal(html);
         return false;
     }
 
-    if(!confirm("Are you sure you want to claim this wish? Other users will not be able to gift the recipient this wish.")) {
+    if(!confirm(t("Are you sure you want to claim this wish? Other users will not be able to gift the recipient this wish."))) {
         return;
     }
-    send_claim("post", wish_id, "/claim", {"quantity": 1}, wishlist_id, user_id, "Claiming wish...");
+    send_claim("post", wish_id, "/claim", {"quantity": 1}, wishlist_id, user_id, t("Claiming wish..."));
     return false;
 }
 
 function claim_wish_units(wish_id, wishlist_id, group_id, user_id) {
     var units = parseInt(document.getElementById("claim_quantity").value, 10);
     if(isNaN(units) || units < 1) {
-        alert("Choose how many you are buying.");
+        alert(t("Choose how many you are buying."));
         return;
     }
-    send_claim("post", wish_id, "/claim", {"quantity": units}, wishlist_id, user_id, "Claiming wish...");
+    send_claim("post", wish_id, "/claim", {"quantity": units}, wishlist_id, user_id, t("Claiming wish..."));
 }
 
 // The viewer's claim: its organizer may change how many it covers (when the
@@ -710,22 +721,22 @@ function claim_wish_units(wish_id, wishlist_id, group_id, user_id) {
 // anyone else on it may leave.
 function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quantity, organizer, open_to_join, partners, wish_name) {
     var html = '';
-    var withWhom = partners ? " You're buying it with " + partners + "." : "";
+    var withWhom = partners ? " " + t("You're buying it with {names}.", {names: partners}) : "";
     if(organizer) {
         html += `<form action="" ${onSubmit('change_claim_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id), quantity > 1)}>`;
-        html += `<p class="text-body">${escapeHTML("“" + wish_name + "”." + withWhom)}</p>`;
+        html += `<p class="text-body">${escapeHTML(t("“{name}”.", {name: wish_name}) + withWhom)}</p>`;
         if(quantity > 1) {
-            html += `<label for="claim_quantity">${escapeHTML("How many are you buying? You can claim up to " + most + ".")}</label><br>`;
+            html += `<label for="claim_quantity">${escapeHTML(t("How many are you buying? You can claim up to {count}.", {count: most}))}</label><br>`;
             html += `<input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${most}" step="1" value="${units}" autocomplete="off" required />`;
         }
         html += `<input class="clickable" type="checkbox" id="claim_open_to_join"${open_to_join ? " checked" : ""}>`;
-        html += `<label for="claim_open_to_join" class="clickable">Others can chip in</label><br>`;
-        html += `<button id="register-button" type="submit" href="/">Save</button>`;
+        html += `<label for="claim_open_to_join" class="clickable">${t("Others can chip in")}</label><br>`;
+        html += `<button id="register-button" type="submit" href="/">${t("Save")}</button>`;
         html += `</form>`;
-        html += `<p class="text-body clickable" style="text-align: center; text-decoration: underline;" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>Unclaim instead</p>`;
+        html += `<p class="text-body clickable" style="text-align: center; text-decoration: underline;" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>${t("Unclaim instead")}</p>`;
     } else {
-        html += `<p class="text-body">${escapeHTML("You're chipping in on “" + wish_name + "”." + withWhom)}</p>`;
-        html += `<button id="register-button" type="button" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>Leave this claim</button>`;
+        html += `<p class="text-body">${escapeHTML(t("You're chipping in on “{name}”.", {name: wish_name}) + withWhom)}</p>`;
+        html += `<button id="register-button" type="button" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>${t("Leave this claim")}</button>`;
     }
     toggleModal(html);
     return false;
@@ -736,28 +747,28 @@ function change_claim_units(wish_id, wishlist_id, group_id, user_id, has_units) 
     if(has_units) {
         var units = parseInt(document.getElementById("claim_quantity").value, 10);
         if(isNaN(units) || units < 1) {
-            alert("Choose how many you are buying.");
+            alert(t("Choose how many you are buying."));
             return;
         }
         body.quantity = units;
     }
-    send_claim("PATCH", wish_id, "/claim", body, wishlist_id, user_id, "Updating claim...");
+    send_claim("PATCH", wish_id, "/claim", body, wishlist_id, user_id, t("Updating claim..."));
 }
 
 // Joins another's claim that is open to others.
 function join_claim(wish_id, claim_id, wishlist_id, user_id, question) {
-    if(!confirm(question + " You will be buying it together.")) {
+    if(!confirm(t("{question} You will be buying it together.", {question: question}))) {
         return;
     }
-    send_claim("post", wish_id, "/claim/join", {"claim_id": claim_id}, wishlist_id, user_id, "Joining claim...");
+    send_claim("post", wish_id, "/claim/join", {"claim_id": claim_id}, wishlist_id, user_id, t("Joining claim..."));
     return false;
 }
 
 function unclaim_wish(wish_id, wishlist_id, group_id, user_id) {
-    if(!confirm("Are you sure you want to unclaim this wish?")) {
+    if(!confirm(t("Are you sure you want to unclaim this wish?"))) {
         return;
     }
-    send_claim("post", wish_id, "/claim/leave", {}, wishlist_id, user_id, "Un-claiming wish...");
+    send_claim("post", wish_id, "/claim/leave", {}, wishlist_id, user_id, t("Un-claiming wish..."));
     return false;
 }
 
@@ -774,14 +785,14 @@ function send_claim(method, wish_id, path, body, wishlist_id, user_id, pending) 
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 toggleModal(false);
                 placeWishes(result.wishes, wishlist_id, user_id);
             }
@@ -817,7 +828,7 @@ function reset_wishlist_info_box(user_id, wishlist_id) {
         </div>
         <div class="wishlist-url" id="wishlist-url">
             <span class="wishlist-url-span" id="wishlist-url-span"></span>
-            <img id="share-wishlist-url-button" class="share-wishlist-url-button clickable hover" src="/assets/copy.svg" style="" title="Click to copy the URL" data-on-click="copyPublicLink">
+            <img id="share-wishlist-url-button" class="share-wishlist-url-button clickable hover" src="/assets/copy.svg" style="" title="${t("Click to copy the URL")}" data-on-click="copyPublicLink">
         </div>
     </div>
 
@@ -849,13 +860,13 @@ function GetWishImageThumbail(wishID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -891,7 +902,7 @@ function copyPublicLink() {
     /* Copy the text inside the text field */
     navigator.clipboard.writeText(copyText)
 
-    alert("URL copied to clipboard.")
+    alert(t("URL copied to clipboard."))
 
 }
 

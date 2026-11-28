@@ -6,7 +6,7 @@ var groups;
 var jwt;
 var admin = false;
 var groupOwnerID = 0;
-info('Loading...');
+info(t("Loading..."));
 showLoggedOutMenu();
 jwt = "";
 get_login(jwt);

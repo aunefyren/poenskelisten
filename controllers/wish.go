@@ -3,16 +3,17 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
 	"aunefyren/poenskelisten/utilities"
 	"errors"
-	"fmt"
 	"image"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -246,6 +247,8 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 		}
 		masked := claimer
 		if hide {
+			// The frontend recognizes a hidden claimer by exactly this
+			// name (claimPeople in web/js/wishlist.js): don't translate it.
 			masked = models.UserMinimal{FirstName: "Hidden", LastName: "User"}
 			if requestUserID != nil && claimer.ID == *requestUserID {
 				masked.ID = *requestUserID
@@ -432,7 +435,7 @@ func RegisterWish(context *gin.Context) {
 	quantity := 1
 	if wish.Quantity != nil {
 		if !ValidWishQuantity(*wish.Quantity) {
-			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
+			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError(context)})
 			context.Abort()
 			return
 		}
@@ -743,7 +746,7 @@ func GetWishPlacementOptions(context *gin.Context) {
 		return
 	}
 
-	respondWishPlacementOptions(context, http.StatusOK, "Wishlists retrieved.", userID, *wish, wishlists)
+	respondWishPlacementOptions(context, http.StatusOK, i18n.N("Wishlists retrieved."), userID, *wish, wishlists)
 }
 
 // AddWishToWishlist puts a wish on another wishlist its owner owns or
@@ -835,7 +838,7 @@ func AddWishToWishlist(context *gin.Context) {
 	// Whoever owns or collaborates on the new list now manages the wish.
 	releaseLostClaims(wish.ID)
 
-	respondWishPlacementOptions(context, http.StatusCreated, "Wish added to wishlist.", userID, *wish, append(wishlists, wishlist))
+	respondWishPlacementOptions(context, http.StatusCreated, i18n.N("Wish added to wishlist."), userID, *wish, append(wishlists, wishlist))
 }
 
 // RemoveWishFromWishlist takes a wish off one wishlist, which only takes the
@@ -956,7 +959,7 @@ func RemoveWishFromWishlist(context *gin.Context) {
 	}
 
 	if editsAny {
-		respondWishPlacementOptions(context, http.StatusOK, "Wish removed from wishlist.", userID, *wish, remaining)
+		respondWishPlacementOptions(context, http.StatusOK, i18n.N("Wish removed from wishlist."), userID, *wish, remaining)
 	} else {
 		context.JSON(http.StatusOK, gin.H{"message": "Wish removed from wishlist.", "wish_deleted": false, "wishlists": []models.WishPlacementObject{}, "hidden_wishlists": 0})
 	}
@@ -1541,7 +1544,7 @@ func RegisterWishClaim(context *gin.Context) {
 		context.Abort()
 		return
 	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(err)})
+		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(context, err)})
 		context.Abort()
 		return
 	} else if err != nil {
@@ -1551,7 +1554,7 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	}
 
-	respondToClaimChange(context, http.StatusCreated, "Wish claimed.", wishClaimRequest, wishlistObject.ID, userID)
+	respondToClaimChange(context, http.StatusCreated, i18n.N("Wish claimed."), wishClaimRequest, wishlistObject.ID, userID)
 }
 
 // UpdateWishClaim changes the caller's claim of a wish, through one of the
@@ -1586,7 +1589,7 @@ func UpdateWishClaim(context *gin.Context) {
 		context.Abort()
 		return
 	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(err)})
+		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(context, err)})
 		context.Abort()
 		return
 	} else if err != nil {
@@ -1596,7 +1599,7 @@ func UpdateWishClaim(context *gin.Context) {
 		return
 	}
 
-	respondToClaimChange(context, http.StatusOK, "Claim updated.", wishClaimRequest, wishlistObject.ID, userID)
+	respondToClaimChange(context, http.StatusOK, i18n.N("Claim updated."), wishClaimRequest, wishlistObject.ID, userID)
 }
 
 // JoinWishClaim puts the caller on the open claim named by the body's
@@ -1638,7 +1641,7 @@ func JoinWishClaim(context *gin.Context) {
 	}
 
 	NotifyWishClaimJoined(wishID, *wishClaimRequest.ClaimID, userID)
-	respondToClaimChange(context, http.StatusCreated, "You joined the claim.", wishClaimRequest, wishlistObject.ID, userID)
+	respondToClaimChange(context, http.StatusCreated, i18n.N("You joined the claim."), wishClaimRequest, wishlistObject.ID, userID)
 }
 
 // NotifyWishClaimJoined e-mails, in the background and only when e-mail is
@@ -1727,12 +1730,14 @@ func notifyClaimOrganizerOfJoin(wishID uuid.UUID, claimID uuid.UUID, joinerID uu
 // unitsUnavailableMessage tells a claimer how many units of a wish they could
 // have instead. Only claimers get it: the owner is refused before any claim
 // is looked at.
-func unitsUnavailableMessage(err error) string {
+func unitsUnavailableMessage(context *gin.Context, err error) string {
 	var unavailable *database.UnitsUnavailableError
 	if errors.As(err, &unavailable) && unavailable.Available > 0 {
-		return fmt.Sprintf("Only %d of this wish can still be claimed.", unavailable.Available)
+		// The count is filled in here, so the message is translated here
+		// too: the frontend can't look it up.
+		return i18n.T(RequestLanguage(context), "Only {count} of this wish can still be claimed.", "count", strconv.Itoa(unavailable.Available))
 	}
-	return "Wish is already claimed."
+	return i18n.N("Wish is already claimed.")
 }
 
 // respondToClaimChange answers a claim or a change to one, listing the
@@ -1767,7 +1772,7 @@ func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID
 	}
 	// Zero means the field was left out, which RegisterWishClaim takes as one.
 	if wishClaimRequest.Quantity != 0 && !ValidWishQuantity(wishClaimRequest.Quantity) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
+		context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError(context)})
 		context.Abort()
 		return
 	}
@@ -1863,8 +1868,12 @@ func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID
 // MaxWishQuantity caps how many of a wish its owner may ask for.
 const MaxWishQuantity = 99
 
-// wishQuantityError refuses a quantity outside 1 to MaxWishQuantity.
-var wishQuantityError = fmt.Sprintf("The quantity must be a whole number from 1 to %d.", MaxWishQuantity)
+// wishQuantityError refuses a quantity outside 1 to MaxWishQuantity, in the
+// language of the request: the limit is filled in here, so the frontend
+// can't look the message up.
+func wishQuantityError(context *gin.Context) string {
+	return i18n.T(RequestLanguage(context), "The quantity must be a whole number from 1 to {max}.", "max", strconv.Itoa(MaxWishQuantity))
+}
 
 // ValidWishQuantity reports whether a wish may ask for quantity units, or a
 // claim cover that many.
@@ -2134,7 +2143,7 @@ func APIUpdateWish(context *gin.Context) {
 	previousQuantity := wishOriginal.Quantity
 	if changesQuantity {
 		if !ValidWishQuantity(*wish.Quantity) {
-			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
+			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError(context)})
 			context.Abort()
 			return
 		}

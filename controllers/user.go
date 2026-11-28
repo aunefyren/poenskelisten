@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -54,6 +55,9 @@ func RegisterUser(context *gin.Context) {
 	user.FirstName = userCreationRequest.FirstName
 
 	user.LastName = userCreationRequest.LastName
+	// The language this browser uses, which the verification e-mail is
+	// written in; none keeps the user on the server's default.
+	user.Language = cookieLanguage(context)
 
 	var trueVariable = true
 	var now = time.Now()
@@ -180,7 +184,53 @@ func APICurrentUser(context *gin.Context) {
 		"email":      derefString(user.Email),
 		"admin":      user.Admin,
 		"verified":   user.Verified,
+		"language":   user.Language,
 	}})
+}
+
+// APIUpdateUserLanguage saves the interface language the user chose. It is
+// what the e-mails sent to them use, and what the frontend switches every
+// browser they sign in on to. An empty language goes back to the server's
+// default. Unlike other account changes it asks for no password: a language
+// grants nothing.
+func APIUpdateUserLanguage(context *gin.Context) {
+	var request models.UserLanguageRequest
+	if !bindJSON(context, &request) {
+		return
+	}
+
+	language := ""
+	if request.Language != "" {
+		tag, ok := i18n.Match(request.Language)
+		if !ok {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "There is no translation for this language."})
+			context.Abort()
+			return
+		}
+		language = tag
+	}
+
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	err = database.SetUserLanguage(userID, language)
+	if errors.Is(err, database.ErrUserNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find user."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to update language. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update language."})
+		context.Abort()
+		return
+	}
+
+	context.JSON(http.StatusOK, gin.H{"message": "Language updated.", "language": language})
 }
 
 func GetUser(context *gin.Context) {

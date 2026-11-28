@@ -21,12 +21,12 @@ function createNewWishlist(groupContextID, userID, wishlistObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))}>      
-            <label for="wishlist_name" style="">Create a new wishlist:</label><br>
-            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="Wishlist name" autocomplete="off" required value="${wishlistObject.name}" />
+            <label for="wishlist_name" style="">${t("Create a new wishlist:")}</label><br>
+            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="${t("Wishlist name")}" autocomplete="off" required value="${wishlistObject.name}" />
             
-            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
+            <textarea name="wishlist_description" id="wishlist_description" placeholder="${t("Wishlist description")}" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
             
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -52,7 +52,7 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
             var wishlist_date_object = new Date(wishlistObject.date)
             var wishlistDate = wishlist_date_object.toISOString().split('T')[0];
         } catch(e) {
-            alert("Invalid date selected.");
+            alert(t("Invalid date selected."));
             return;
         }
     } else {
@@ -70,20 +70,20 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
         <form action="" class="" ${onSubmit('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="toggleWishListDate" data-click-args="[&quot;wishlist_date_wrapper_new&quot;]" style="" type="checkbox" id="wishlist_expires" name="wishlist_expires" value="confirm" ${checkedHTML}>
-            <label for="wishlist_expires" style="" class="clickable">Does the wishlist expire?</label><br>
+            <label for="wishlist_expires" style="" class="clickable">${t("Does the wishlist expire?")}</label><br>
             
             <div id="wishlist_date_wrapper_new" class="wishlist-date-wrapper ${extendedHTML}" style="margin-top: 1em;">
-                <label for="wishlist_date">When does your wishlist expire?</label><br>
-                <input type="date" name="wishlist_date" id="wishlist_date" placeholder="Wishlist expiration" autocomplete="off" value="${wishlistDate}" />
+                <label for="wishlist_date">${t("When does your wishlist expire?")}</label><br>
+                <input type="date" name="wishlist_date" id="wishlist_date" placeholder="${t("Wishlist expiration")}" autocomplete="off" value="${wishlistDate}" />
             </div>
 
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -102,7 +102,7 @@ function createNewWishlistThree(groupContextID, userID, wishlistObjectBase64) {
                 var wishlist_date_object = new Date(wishlistDate)
                 var wishlistDate = wishlist_date_object.toISOString();
             } catch(e) {
-                alert("Invalid date selected.");
+                alert(t("Invalid date selected."));
                 return;
             }
         } else {
@@ -136,21 +136,21 @@ function createNewWishlistThree(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
         <form action="" class="" ${onSubmit('createNewWishlistFour', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="ToggleHideClaimersOption" style="" type="checkbox" id="wishlist_claimable" name="wishlist_claimable" value="confirm" ${checkedHTML}>
-            <label for="wishlist_claimable" style="margin-bottom: 1em;" class="clickable">Allow users to claim wishes.</label><br>
+            <label for="wishlist_claimable" style="margin-bottom: 1em;" class="clickable">${t("Allow users to claim wishes.")}</label><br>
 
             <input class="clickable" style="display: ${checkedDisplay};" type="checkbox" id="wishlist_hide_claimers" name="wishlist_hide_claimers" value="confirm" ${checkedThreeHTML}>
-            <label for="wishlist_hide_claimers" id="wishlist_hide_claimers_label" style="margin-bottom: 1em; display: ${checkedDisplay};" class="clickable">Hide claimers from other claimers.</label><br>
+            <label for="wishlist_hide_claimers" id="wishlist_hide_claimers_label" style="margin-bottom: 1em; display: ${checkedDisplay};" class="clickable">${t("Hide claimers from other claimers.")}</label><br>
 
             <input class="clickable" data-on-click="publicWishlistCheck" style="" type="checkbox" id="wishlist_public" name="wishlist_public" value="confirm" ${checkedTwoHTML}>
-            <label for="wishlist_public" style="margin-bottom: 1em;" class="clickable">Make this wishlist public and shareable.</label><br>
+            <label for="wishlist_public" style="margin-bottom: 1em;" class="clickable">${t("Make this wishlist public and shareable.")}</label><br>
             
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -175,16 +175,16 @@ function createNewWishlistFour(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
         <form action="" class="" ${onSubmit('createWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
-            <label for="addToGroups" style="" class="">Add the wishlist to any groups?</label><br>
+            <label for="addToGroups" style="" class="">${t("Add the wishlist to any groups?")}</label><br>
             <div id="addToGroups">
             </div>
 
-            <button id="register-button" type="submit" href="/">Create wishlist</button>
+            <button id="register-button" type="submit" href="/">${t("Create wishlist")}</button>
         </form>
     `;
 
@@ -200,12 +200,12 @@ function getGroupsForWishlist(groupContextID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 placeGroupCheckboxes(result.groups, groupContextID);
             }
@@ -223,7 +223,7 @@ function placeGroupCheckboxes(groupArray, groupContextID) {
     groupOfCheckboxes = document.getElementById("addToGroups");
 
     if(groupArray.length == 0) {
-        groupOfCheckboxes.innerHTML = "You are not a member of any groups :("
+        groupOfCheckboxes.innerHTML = t("You are not a member of any groups :(")
         return;
     }
     groupArray.forEach(group => {
@@ -278,20 +278,20 @@ function createWishlist(groupContextID, userID, wishlistObjectBase64) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 wishlists = result.wishlists;
                 placeWishlists(wishlists, userID, groupContextID);
             }
 
         } else {
-            info("Creating wishlist...");
+            info(t("Creating wishlist..."));
         }
     };
     xhttp.withCredentials = true;
@@ -347,17 +347,17 @@ function add_groups(wishlist_id, user_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 console.log(result);
 
                 wishlists = result.wishlists;
@@ -368,7 +368,7 @@ function add_groups(wishlist_id, user_id) {
             }
 
         } else {
-            info("Adding groups...");
+            info(t("Adding groups..."));
         }
     };
     xhttp.withCredentials = true;
@@ -381,7 +381,7 @@ function add_groups(wishlist_id, user_id) {
 }
 
 function deleteWishlist(wishlistID, userID) {
-    if(!confirm("Are you sure you want to delete this wishlist?")) {
+    if(!confirm(t("Are you sure you want to delete this wishlist?"))) {
         return;
     }
 
@@ -392,12 +392,12 @@ function deleteWishlist(wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 removeWishlist(wishlistID, userID)
             }
@@ -419,12 +419,12 @@ function editWishlist(userID, wishlistID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 editWishlistTwo(userID, wishlistID, toBASE64(JSON.stringify(result.wishlist)))
             }
@@ -444,12 +444,12 @@ function editWishlistTwo(userID, wishlistID, wishlistObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))}>      
-            <label for="wishlist_name" style="">Edit wishlist:</label><br>
-            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="Wishlist name" autocomplete="off" required value="${wishlistObject.name}" />
+            <label for="wishlist_name" style="">${t("Edit wishlist:")}</label><br>
+            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="${t("Wishlist name")}" autocomplete="off" required value="${wishlistObject.name}" />
             
-            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
+            <textarea name="wishlist_description" id="wishlist_description" placeholder="${t("Wishlist description")}" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
 
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -475,7 +475,7 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
             var wishlist_date_object = new Date(wishlistObject.date)
             var wishlistDate = wishlist_date_object.toISOString().split('T')[0];
         } catch(e) {
-            alert("Invalid date selected.");
+            alert(t("Invalid date selected."));
             return;
         }
     } else {
@@ -493,20 +493,20 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistTwo', String(userID), String(wishlistID), String(wishlistObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistTwo', String(userID), String(wishlistID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
         <form action="" class="" ${onSubmit('editWishlistFour', String(wishlistID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="toggleWishListDate" data-click-args="[&quot;wishlist_date_wrapper_new&quot;]" style="" type="checkbox" id="wishlist_expires" name="wishlist_expires" value="confirm" ${checkedHTML}>
-            <label for="wishlist_expires" style="" class="clickable">Does the wishlist expire?</label><br>
+            <label for="wishlist_expires" style="" class="clickable">${t("Does the wishlist expire?")}</label><br>
             
             <div id="wishlist_date_wrapper_new" class="wishlist-date-wrapper ${extendedHTML}" style="margin-top: 1em;">
-                <label for="wishlist_date">When does your wishlist expire?</label><br>
-                <input type="date" name="wishlist_date" id="wishlist_date" placeholder="Wishlist expiration" autocomplete="off" value="${wishlistDate}"/>
+                <label for="wishlist_date">${t("When does your wishlist expire?")}</label><br>
+                <input type="date" name="wishlist_date" id="wishlist_date" placeholder="${t("Wishlist expiration")}" autocomplete="off" value="${wishlistDate}"/>
             </div>
 
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -526,7 +526,7 @@ function editWishlistFour(wishlistID, userID, wishlistObjectBase64) {
                 var wishlist_date_object = new Date(wishlistDate)
                 var wishlistDate = wishlist_date_object.toISOString();
             } catch(e) {
-                alert("Invalid date selected.");
+                alert(t("Invalid date selected."));
                 return;
             }
         } else {
@@ -558,21 +558,21 @@ function editWishlistFour(wishlistID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
         <form action="" class="" ${onSubmit('editWishlistFive', String(wishlistID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="ToggleHideClaimersOption" style="" type="checkbox" id="wishlist_claimable" name="wishlist_claimable" value="confirm" ${claimableHTML}>
-            <label for="wishlist_claimable" style="margin-bottom: 1em;" class="clickable">Allow users to claim wishes.</label><br>
+            <label for="wishlist_claimable" style="margin-bottom: 1em;" class="clickable">${t("Allow users to claim wishes.")}</label><br>
 
             <input class="clickable" style="display: ${checkedDisplay};" type="checkbox" id="wishlist_hide_claimers" name="wishlist_hide_claimers" value="confirm" ${hideClaimersHTML}>
-            <label for="wishlist_hide_claimers" id="wishlist_hide_claimers_label" style="margin-bottom: 1em; display: ${checkedDisplay};" class="clickable">Hide claimers from other claimers.</label><br>
+            <label for="wishlist_hide_claimers" id="wishlist_hide_claimers_label" style="margin-bottom: 1em; display: ${checkedDisplay};" class="clickable">${t("Hide claimers from other claimers.")}</label><br>
 
             <input class="clickable" data-on-click="publicWishlistCheck" style="" type="checkbox" id="wishlist_public" name="wishlist_public" value="confirm" ${publicHTML}>
-            <label for="wishlist_public" style="margin-bottom: 1em;" class="clickable">Make this wishlist public and shareable.</label><br>
+            <label for="wishlist_public" style="margin-bottom: 1em;" class="clickable">${t("Make this wishlist public and shareable.")}</label><br>
             
-            <button id="register-button" type="submit" href="/">Update wishlist</button>
+            <button id="register-button" type="submit" href="/">${t("Update wishlist")}</button>
         </form>
     `;
 
@@ -586,7 +586,7 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
     var wishlistObject = JSON.parse(fromBASE64(wishlistObjectBase64))
 
     if(wishlistPublic && wishlistClaimable) {
-        alert("A wishlist cannot have claimable wishes and be public to users without accounts.")
+        alert(t("A wishlist cannot have claimable wishes and be public to users without accounts."))
         return;
     }
 
@@ -601,7 +601,7 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
     };
     var form_data = JSON.stringify(form_obj);
 
-    if(!confirm("Are you sure you want to update this wishlist?")) {
+    if(!confirm(t("Are you sure you want to update this wishlist?"))) {
         return;
     }
 
@@ -612,14 +612,14 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 placeWishlist(result.wishlist, result.public_url);
             }
         }
@@ -640,12 +640,12 @@ function showGroupsInWishlist(wishlistID, userID, groupContextID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showGroupsInWishlistTwo(result.groups, userID, wishlistID, groupContextID)
             }
@@ -661,12 +661,12 @@ function showGroupsInWishlist(wishlistID, userID, groupContextID){
 
 function showGroupsInWishlistTwo(groupArray, userID, wishlistID, groupContextID) {
     var html = '<div class="group-members" id="group_' + wishlistID + '_members" style="">'
-    html += '<div class="text-body">The wishlist is in these groups:</div>'
+    html += '<div class="text-body">' + t("The wishlist is in these groups:") + '</div>'
 
     if(groupArray.length > 0) {
         for(var j = 0; j < groupArray.length; j++) {
             html += `
-                <div class="group-member hoverable-opacity" title="Wishlist">
+                <div class="group-member hoverable-opacity" title="${t("Wishlist")}">
                     <div class="group-title">
                         <div class="profile-icon" id="group_member_image_${groupArray[j].id}">
                             <img class="icon-img " src="/assets/users.svg">
@@ -677,18 +677,18 @@ function showGroupsInWishlistTwo(groupArray, userID, wishlistID, groupContextID)
                         </div>
                     </div>
 
-                    <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistID), String(groupArray[j].id), String(userID), String(groupContextID))} title="Remove wishlist from group">
+                    <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistID), String(groupArray[j].id), String(userID), String(groupContextID))} title="${t("Remove wishlist from group")}">
                         <img class="icon-img " src="/assets/x.svg">
                     </div>
                 </div>
             `;
         }
     } else {
-        html += `None :(`;
+        html += t("None :(");
     }
     html += `
         <div id="wishlist-input" class="wishlist-input">
-            <button id="register-button" ${onClick('addGroupsToWishlist', String(wishlistID), String(userID))} type="" href="/">Add wishlist to group</button>
+            <button id="register-button" ${onClick('addGroupsToWishlist', String(wishlistID), String(userID))} type="" href="/">${t("Add wishlist to group")}</button>
         </div>
     `;
 
@@ -696,7 +696,7 @@ function showGroupsInWishlistTwo(groupArray, userID, wishlistID, groupContextID)
 }
 
 function removeWishlistFromGroup(wishlistID, groupID, userID, groupContextID) {
-    if(!confirm("Are you sure you want to remove your wishlist from this group?")) {
+    if(!confirm(t("Are you sure you want to remove your wishlist from this group?"))) {
         return;
     }
 
@@ -713,12 +713,12 @@ function removeWishlistFromGroup(wishlistID, groupID, userID, groupContextID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 if(groupID == groupContextID) {
                     removeWishlist(wishlistID, userID)
@@ -746,12 +746,12 @@ function addGroupsToWishlist(wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 addGroupsToWishlistTwo(result.groups, userID, wishlistID)
             }
@@ -781,14 +781,14 @@ function addGroupsToWishlistTwo(groupArray, userID, wishlistID) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('showGroupsInWishlist', String(wishlistID), String(userID))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('showGroupsInWishlist', String(wishlistID), String(userID))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberID" style="">Add the wishlist to groups:</label><br>
+        <label for="newMemberID" style="">${t("Add the wishlist to groups:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="My cool group" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
-            <div class="profile-icon clickable" data-on-click="addGroupToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="${t("My cool group")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
+            <div class="profile-icon clickable" data-on-click="addGroupToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -800,7 +800,7 @@ function addGroupsToWishlistTwo(groupArray, userID, wishlistID) {
         </div>
 
         <form action="" class="" ${onSubmit('addGroupsToWishlistThree', String(wishlistID), String(userID))}>
-            <button id="register-button" type="submit" href="/">Add to group</button>
+            <button id="register-button" type="submit" href="/">${t("Add to group")}</button>
         </form>
     `;
 
@@ -823,7 +823,7 @@ function addGroupToSelection() {
     }
 
     if(!newMemberID || newMemberID == "") {
-        alert("Invalid group")
+        alert(t("Invalid group"))
         return;
     }
 
@@ -846,7 +846,7 @@ function addGroupToSelection() {
     }
 
     var html = `
-        <div class="group-member hoverable-opacity" title="Group" id="newMember-${newMemberID}">
+        <div class="group-member hoverable-opacity" title="${t("Group")}" id="newMember-${newMemberID}">
             <input type="hidden" id="newMember-value" value="${newMemberID}">
             <input type="hidden" id="newMember-name" value="${newMemberName}">
 
@@ -860,7 +860,7 @@ function addGroupToSelection() {
                 </div>
             </div>
 
-            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="Remove group">
+            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="${t("Remove group")}">
                 <img class="icon-img " src="/assets/x.svg">
             </div>
         </div>
@@ -875,7 +875,7 @@ function addGroupsToWishlistThree(wishlistID, userID) {
     var newMembersDivChildren = document.getElementById("newMembers").children
 
     if(newMembersDivChildren.length == 0) {
-        alert("No groups added :(");
+        alert(t("No groups added :("));
         return;
     }
 
@@ -897,12 +897,12 @@ function addGroupsToWishlistThree(wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showGroupsInWishlist(wishlistID, userID);
             }
@@ -924,12 +924,12 @@ function showWishlistCollaboratorsInWishlist(wishlistID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistCollaboratorsInWishlistTwo(result.wishlist, userID, wishlistID)
             }
@@ -945,12 +945,12 @@ function showWishlistCollaboratorsInWishlist(wishlistID, userID){
 
 function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlistID) {
     var html = '<div class="group-members" id="group_' + wishlistID + '_members" style="">'
-    html += '<div class="text-body">Collaborators in this wishlist:</div>'
+    html += '<div class="text-body">' + t("Collaborators in this wishlist:") + '</div>'
     var ownerID = wishlistObject.owner.id;
 
     if(wishlistObject.collaborators.length > 0) {
         for(var j = 0; j < wishlistObject.collaborators.length; j++) {
-            html += '<div class="group-member hoverable-opacity" title="Group member">'
+            html += '<div class="group-member hoverable-opacity" title="' + t("Group member") + '">'
 
             html += '<div class="group-title">';
 
@@ -967,7 +967,7 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
             html += '</div>'
 
             if(ownerID == userID && wishlistObject.collaborators[j].id !== userID) {
-                html += `<div class="profile-icon clickable" ${onClick('removeWishlistCollaborator', String(wishlistID), String(wishlistObject.collaborators[j].user.id), String(userID))} title="Remove collaborator">`
+                html += `<div class="profile-icon clickable" ${onClick('removeWishlistCollaborator', String(wishlistID), String(wishlistObject.collaborators[j].user.id), String(userID))} title="${t("Remove collaborator")}">`
                 html += '<img class="icon-img " src="/assets/x.svg">'
                 html += '</div>'
             }
@@ -975,13 +975,13 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
             html += '</div>'
         }
     } else {
-        html += 'None :('
+        html += t("None :(")
     }
     html += "</div>"
 
     if(ownerID == userID) {
         html += '<div id="wishlist-input" class="wishlist-input">';
-        html += `<button id="register-button" ${onClick('addWishlistCollaborator', String(wishlistID), String(userID))} type="" href="/">Add collaborators</button>`;
+        html += `<button id="register-button" ${onClick('addWishlistCollaborator', String(wishlistID), String(userID))} type="" href="/">${t("Add collaborators")}</button>`;
         html += '</div>';
     }
 
@@ -993,7 +993,7 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
 }
 
 function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID) {
-    if(!confirm("Are you sure you want to remove this collaborator from your wishlist?")) {
+    if(!confirm(t("Are you sure you want to remove this collaborator from your wishlist?"))) {
         return;
     }
 
@@ -1009,12 +1009,12 @@ function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistCollaboratorsInWishlist(wishlistID, userID);
             }
@@ -1037,12 +1037,12 @@ function addWishlistCollaborator(wishlistID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 addWishlistCollaboratorTwo(result.users, wishlistID, userID)
             }
@@ -1076,14 +1076,14 @@ function addWishlistCollaboratorTwo(usersArray, wishlistID, userID) {
     userListIDHTML += '</datalist>'
 
     var html = `
-        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberMail" style="">Add collaborators:</label><br>
+        <label for="newMemberMail" style="">${t("Add collaborators:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="Ola Nordmann" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;"/>
-            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="${t("Ola Nordmann")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;"/>
+            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -1095,7 +1095,7 @@ function addWishlistCollaboratorTwo(usersArray, wishlistID, userID) {
         </div>
 
         <form action="" class="" ${onSubmit('addWishlistCollaboratorThree', String(wishlistID), String(userID))}>   
-            <button id="register-button" type="submit" href="/">Save</button>
+            <button id="register-button" type="submit" href="/">${t("Save")}</button>
         </form>
     `;
 
@@ -1107,7 +1107,7 @@ function addWishlistCollaboratorThree(wishlistID, userID) {
     var newMembersDivChildren = document.getElementById("newMembers").children
 
     if(newMembersDivChildren.length == 0) {
-        alert("No members added :(");
+        alert(t("No members added :("));
         return;
     }
 
@@ -1128,12 +1128,12 @@ function addWishlistCollaboratorThree(wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistCollaboratorsInWishlist(wishlistID, userID)
             }

@@ -2,6 +2,7 @@ package utilities
 
 import (
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/models"
 	"html"
@@ -21,8 +22,13 @@ func SendSMTPVerificationEmail(user models.User) error {
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
-	m.SetHeader("Subject", "Please verify your "+config.ConfigFile.PoenskelistenName+" account")
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>Someone created a "+htmlAppName()+" account using your e-mail. If this wasn't you, please ignore this e-mail.<br><br>To verify the new account, visit "+htmlAppName()+" and verify the account using this code: <b>"+*user.VerificationCode+"</b>.")
+	lang := config.LanguageFor(user.Language)
+	m.SetHeader("Subject", i18n.T(lang, "Please verify your {appName} account", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "Someone created a {appName} account using your e-mail. If this wasn't you, please ignore this e-mail.", "appName", htmlAppName()),
+		i18n.HTML(lang, "To verify the new account, visit {appName} and verify the account using this code: {code}.", "appName", htmlAppName(), "code", "<b>"+html.EscapeString(*user.VerificationCode)+"</b>"),
+	))
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 
@@ -47,8 +53,13 @@ func SendSMTPResetEmail(user models.User) error {
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
-	m.SetHeader("Subject", config.ConfigFile.PoenskelistenName+" password reset request")
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>Someone attempted a password change on your "+htmlAppName()+" account. If this wasn't you, please ignore this e-mail.<br><br>To reset your password, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+	lang := config.LanguageFor(user.Language)
+	m.SetHeader("Subject", i18n.T(lang, "{appName} password reset request", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "Someone attempted a password change on your {appName} account. If this wasn't you, please ignore this e-mail.", "appName", htmlAppName()),
+		i18n.HTML(lang, "To reset your password, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 
@@ -73,16 +84,22 @@ func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishli
 	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
 
 	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
-	released := ""
+	lang := config.LanguageFor(user.Language)
+	names := []string{"wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)}
+	deleted := i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has deleted the wish '{wish}'. We are telling you this because you claimed this gift. It is no longer visible on the wishlist.", names...)
 	if claimReleased {
-		released = " Your claim on it has been released, so you are no longer down as buying it."
+		deleted = i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has deleted the wish '{wish}'. We are telling you this because you claimed this gift. It is no longer visible on the wishlist. Your claim on it has been released, so you are no longer down as buying it.", names...)
 	}
 
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
-	m.SetHeader("Subject", "The wish you claimed on "+config.ConfigFile.PoenskelistenName+" has been deleted")
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>Someone who manages the wishlist '"+wishlist.Name+"' has deleted the wish '"+wish.Name+"'. We are telling you this because you claimed this gift. It is no longer visible on the wishlist."+released+"<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+	m.SetHeader("Subject", i18n.T(lang, "The wish you claimed on {appName} has been deleted", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		deleted,
+		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 
@@ -110,8 +127,15 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
-	m.SetHeader("Subject", "A wish you claimed on "+config.ConfigFile.PoenskelistenName+" now asks for fewer")
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>The wish '"+wish.Name+"' on the wishlist '"+wishlist.Name+"' now asks for "+strconv.Itoa(wish.Quantity)+", but "+strconv.Itoa(wish.ClaimedQuantity)+" have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+	lang := config.LanguageFor(user.Language)
+	m.SetHeader("Subject", i18n.T(lang, "A wish you claimed on {appName} now asks for fewer", "appName", config.ConfigFile.PoenskelistenName))
+	// More have been claimed than the wish asks for, which is at least one:
+	// the count of claimed units is always plural.
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {claimed} have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name), "quantity", strconv.Itoa(wish.Quantity), "claimed", strconv.Itoa(wish.ClaimedQuantity)),
+		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 	return d.DialAndSend(m)
@@ -128,19 +152,41 @@ func SendSMTPJoinedClaim(user models.User, wish models.WishObject, wishlist mode
 	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
 
 	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
-	who := "Someone"
+	lang := config.LanguageFor(user.Language)
+	joined := i18n.HTML(lang, "Someone has joined your claim on the wish '{wish}' on the wishlist '{wishlist}', so you are buying it together.", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name))
 	if joinerName != "" {
-		who = "<b>" + html.EscapeString(joinerName) + "</b>"
+		joined = i18n.HTML(lang, "{name} has joined your claim on the wish '{wish}' on the wishlist '{wishlist}', so you are buying it together.", "name", "<b>"+html.EscapeString(joinerName)+"</b>", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name))
 	}
 
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
-	m.SetHeader("Subject", "Someone is chipping in on a wish you claimed on "+config.ConfigFile.PoenskelistenName)
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>"+who+" has joined your claim on the wish '"+wish.Name+"' on the wishlist '"+wishlist.Name+"', so you are buying it together.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+	m.SetHeader("Subject", i18n.T(lang, "Someone is chipping in on a wish you claimed on {appName}", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		joined,
+		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 	return d.DialAndSend(m)
+}
+
+// The e-mails are written in the recipient's language: the one saved in
+// their account, or the server's default (config.LanguageFor).
+
+// mailBody joins an e-mail's paragraphs.
+func mailBody(paragraphs ...string) string {
+	return strings.Join(paragraphs, "<br><br>")
+}
+
+func mailGreeting(lang string, user models.User) string {
+	return i18n.HTML(lang, "Hello {name}!", "name", "<b>"+html.EscapeString(user.FirstName)+"</b>")
+}
+
+// mailLink is the "this link" anchor the e-mails point to a page with.
+func mailLink(lang string, url string) string {
+	return "<a href='" + html.EscapeString(url) + "' target='_blank'>" + i18n.HTML(lang, "this link") + "</a>"
 }
 
 // htmlAppName is the configured app name, escaped for an HTML mail body. The

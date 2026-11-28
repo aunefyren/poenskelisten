@@ -6,6 +6,7 @@ import (
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -3103,7 +3104,7 @@ func TestRegisterWishSetsTheQuantity(t *testing.T) {
 	}
 
 	for _, body := range []string{`{"name":"Set of socks","quantity":0}`, `{"name":"Set of socks","quantity":100}`} {
-		if w := create(body); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		if w := create(body); w.Code != 400 || parseWishBody(t, w)["error"] != "The quantity must be a whole number from 1 to 99." {
 			t.Errorf("%s = %d %s, want 400 and the quantity error", body, w.Code, w.Body.String())
 		}
 	}
@@ -3156,7 +3157,7 @@ func TestRegisterWishClaimTakesUnits(t *testing.T) {
 	third := secondClaimant(t, wishlist)
 	setWishQuantityForTest(t, wish.ID, 3)
 
-	if w := claimUnits(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != "The quantity must be a whole number from 1 to 99." {
 		t.Errorf("claim of 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
 	}
 	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
@@ -3205,7 +3206,7 @@ func TestUpdateWishClaim(t *testing.T) {
 	if w := changeClaim(t, wish, wishlist, owner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You cannot claim wishes on your own wishlist." {
 		t.Errorf("change by the owner = %d %s, want 400", w.Code, w.Body.String())
 	}
-	if w := changeClaim(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != "The quantity must be a whole number from 1 to 99." {
 		t.Errorf("change to 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
 	}
 }
@@ -3267,7 +3268,7 @@ func TestAPIUpdateWishLowersTheQuantity(t *testing.T) {
 		return wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + wish.ID.String() + "?wishlist=" + wishlist.ID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, owner.ID, false))
 	}
 
-	if w := update(claimed, 0); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+	if w := update(claimed, 0); w.Code != 400 || parseWishBody(t, w)["error"] != "The quantity must be a whole number from 1 to 99." {
 		t.Errorf("update to 0 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
 	}
 
@@ -4255,4 +4256,36 @@ func TestReleaseFailuresDontFailTheChange(t *testing.T) {
 		t.Fatalf("remove = %d %s, want 200", w.Code, w.Body.String())
 	}
 	releaseLostClaimsOnWishlists(f.listA.ID)
+}
+
+// The API messages with a number filled in can't be looked up by the
+// frontend, so the server sends them in the language of the request.
+func TestRuntimeMessagesFollowTheRequestLanguage(t *testing.T) {
+	newCtx := func(cookie string) (*httptest.ResponseRecorder, *gin.Context) {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		ctx.Request = httptest.NewRequest("POST", "/api/auth/wishes", nil)
+		if cookie != "" {
+			ctx.Request.AddCookie(&http.Cookie{Name: LanguageCookie, Value: cookie})
+		}
+		return w, ctx
+	}
+	for _, c := range []struct{ cookie, quantity, units, image string }{
+		{"", "The quantity must be a whole number from 1 to 99.", "Only 2 of this wish can still be claimed.", "Image dimensions are too large: at most 24 megapixels."},
+		{"en-GB", "THE QUANTITY MUST BE A WHOLE NUMBER FROM 1 TO 99.", "ONLY 2 OF THIS WISH CAN STILL BE CLAIMED.", "IMAGE DIMENSIONS ARE TOO LARGE: AT MOST 24 MEGAPIXELS."},
+	} {
+		_, ctx := newCtx(c.cookie)
+		if got := wishQuantityError(ctx); got != c.quantity {
+			t.Errorf("cookie %q: wishQuantityError = %q, want %q", c.cookie, got, c.quantity)
+		}
+		if got := unitsUnavailableMessage(ctx, &database.UnitsUnavailableError{Available: 2}); got != c.units {
+			t.Errorf("cookie %q: unitsUnavailableMessage = %q, want %q", c.cookie, got, c.units)
+		}
+		w, ctx := newCtx(c.cookie)
+		respondImageUploadError(ctx, imageTooLargeError{megapixels: "24"})
+		var body map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 400 || body["error"] != c.image {
+			t.Errorf("cookie %q: image refusal = %d %q, want 400 %q", c.cookie, w.Code, w.Body.String(), c.image)
+		}
+	}
 }

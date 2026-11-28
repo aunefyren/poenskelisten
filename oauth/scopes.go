@@ -4,7 +4,10 @@
 // screen), and whether they are MCP resource scopes.
 package oauth
 
-import "strings"
+import (
+	"aunefyren/poenskelisten/i18n"
+	"strings"
+)
 
 // Scope is a single grantable permission.
 type Scope struct {
@@ -18,13 +21,13 @@ type Scope struct {
 // Registry is the full set of scopes this server understands. Consent, metadata
 // (`scopes_supported`), and resource-server enforcement all read from here.
 var Registry = []Scope{
-	{Name: "openid", Description: "Verify your identity"},
-	{Name: "profile", Description: "Read your basic profile (name)"},
-	{Name: "email", Description: "Read your email address"},
-	{Name: "mcp:wishlists.read", Description: "Read your wishlists and wishes", MCP: true},
-	{Name: "mcp:wishlists.write", Description: "Create and edit your wishlists and wishes", MCP: true},
-	{Name: "mcp:groups.read", Description: "Read the groups you belong to", MCP: true},
-	{Name: "mcp:wishes.claim", Description: "Claim wishes on your behalf", MCP: true},
+	{Name: "openid", Description: i18n.N("Verify your identity")},
+	{Name: "profile", Description: i18n.N("Read your basic profile (name)")},
+	{Name: "email", Description: i18n.N("Read your email address")},
+	{Name: "mcp:wishlists.read", Description: i18n.N("Read your wishlists and wishes"), MCP: true},
+	{Name: "mcp:wishlists.write", Description: i18n.N("Create and edit your wishlists and wishes"), MCP: true},
+	{Name: "mcp:groups.read", Description: i18n.N("Read the groups you belong to"), MCP: true},
+	{Name: "mcp:wishes.claim", Description: i18n.N("Claim wishes on your behalf"), MCP: true},
 }
 
 // byName indexes the registry for quick lookups.

@@ -719,6 +719,29 @@ button:disabled {
   display: none;
 }
 
+/* The language picker under the sign-in forms. */
+.language-picker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  margin-top: 1.5em;
+  font-size: 1rem;
+}
+
+.language-picker label {
+  font-size: 1rem;
+}
+
+/* 1rem, the smallest an input can be without iOS zooming in on it. */
+.language-picker select {
+  width: auto;
+  height: 2.4em;
+  margin: 0;
+  padding: 0.25em 0.5em;
+  font-size: 1rem;
+}
+
 /* Compact, auto-width selects that override the full-width form select rule. */
 .wish-sort-controls .wish-sort-select {
   width: auto;

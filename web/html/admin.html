@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{.lang}}">
     <head>
 
         <!-- Required meta tags -->
@@ -12,6 +12,8 @@
         <!-- Custom CSS -->
         <link rel="stylesheet" type="text/css" href="/css/main.css">
         <link rel="manifest" href="/manifest.json" />
+        <script src="/locales/{{.lang}}.js"></script>
+        <script src="/js/i18n.js"></script>
         <script src="/js/actions.js"></script>
         <script src="/js/admin.js"></script>
         <script src="/js/functions.js"></script>
@@ -62,15 +64,15 @@
                     <img src="/assets/tab.png" class="color-invert" style="box-sizing: border-box;height: 4em;padding: 1em;margin: auto;"></img>
                 </a>
 
-                <a class="nav-item disabled" href="/wishlists" id='wishlists'>My wishlists</a>
-                <a class="nav-item disabled" href="/groups" id='groups'>Groups</a>
+                <a class="nav-item disabled" href="/wishlists" id='wishlists'>{{t .lang "My wishlists"}}</a>
+                <a class="nav-item disabled" href="/groups" id='groups'>{{t .lang "Groups"}}</a>
 
-                <a class="nav-item disabled" href="/admin" id='admin'>Admin</a>
+                <a class="nav-item disabled" href="/admin" id='admin'>{{t .lang "Admin"}}</a>
        
-                <a class="nav-item disabled" href="/account" id='account'>Account</a>
-                <a class="nav-item enabled" href="/login" id='login'>Log in</a>
-                <a class="nav-item enabled" href="/register" id='register'>Register</a>
-                <a class="nav-item disabled" href="#" data-on-click="logout" id='logout'>Log out</a>
+                <a class="nav-item disabled" href="/account" id='account'>{{t .lang "Account"}}</a>
+                <a class="nav-item enabled" href="/login" id='login'>{{t .lang "Log in"}}</a>
+                <a class="nav-item enabled" href="/register" id='register'>{{t .lang "Register"}}</a>
+                <a class="nav-item disabled" href="#" data-on-click="logout" id='logout'>{{t .lang "Log out"}}</a>
             
             </nav>
         </div>
@@ -97,7 +99,7 @@
         <script src="/js/adminInit.js"></script>
 
         <noscript>
-            <h3>You need JavaScript to use this website.</h3>
+            <h3>{{t .lang "You need JavaScript to use this website."}}</h3>
         </noscript>
 
     </body>
