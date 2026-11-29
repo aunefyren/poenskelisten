@@ -242,6 +242,7 @@ func DeleteWishlist(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	releaseLostClaimsOnWishlists(wishlist_id_int)
 
 	deleteWishlistImages(wishlist_id_int)
 
@@ -813,6 +814,7 @@ func RemoveFromWishlist(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	releaseLostClaimsOnWishlists(wishlistmembership.WishlistID)
 
 	if groupID == nil {
 		wishlistObjects, err = GetWishlistObjects(UserID)
@@ -1242,6 +1244,8 @@ func APICollaborateWishlist(context *gin.Context) {
 		}
 
 	}
+	// The new collaborators now manage the list's wishes.
+	releaseLostClaimsOnWishlists(wishlist_id_int)
 
 	// get new wishlist list
 	wishlistObjects, err := GetWishlistObjects(UserID)

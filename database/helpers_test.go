@@ -73,6 +73,8 @@ func boolPtr(b bool) *bool { return &b }
 
 func strPtr(s string) *string { return &s }
 
+func intPtr(i int) *int { return &i }
+
 // createTestUser inserts an enabled, verified user with a unique e-mail.
 func createTestUser(t *testing.T) models.User {
 	t.Helper()

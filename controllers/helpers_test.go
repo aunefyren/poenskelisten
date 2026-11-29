@@ -189,6 +189,22 @@ func createTestWishlist(t *testing.T, ownerID uuid.UUID) models.Wishlist {
 	return created
 }
 
+// backdateTestRecord moves a record's created_at and updated_at back by age
+// and returns the new time. Tests that need one record older than another
+// use it instead of sleeping between creating them: a few milliseconds of
+// sleep don't reliably order timestamps under load (#206).
+func backdateTestRecord(t *testing.T, model interface{}, id uuid.UUID, age time.Duration) time.Time {
+	t.Helper()
+
+	at := time.Now().Add(-age)
+	if err := database.Instance.Model(model).
+		Where("id = ?", id).
+		UpdateColumns(map[string]interface{}{"created_at": at, "updated_at": at}).Error; err != nil {
+		t.Fatalf("failed to backdate record: %v", err)
+	}
+	return at
+}
+
 // addWishlistMembership links a group to a wishlist and returns the membership.
 func addWishlistMembership(t *testing.T, wishlistID, groupID uuid.UUID) models.WishlistMembership {
 	t.Helper()

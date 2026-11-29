@@ -208,6 +208,24 @@ func GetWishIDsOnlyOnWishlist(wishlistID uuid.UUID) ([]uuid.UUID, error) {
 	return wishIDs, err
 }
 
+// GetClaimedWishIDsOnWishlists returns the wishes placed on any of the
+// wishlists, deleted ones included, that have an active claim: those whose
+// claimers a change to the lists' sharing can take out of sight.
+func GetClaimedWishIDsOnWishlists(wishlistIDs []uuid.UUID) ([]uuid.UUID, error) {
+	wishIDs := []uuid.UUID{}
+	if len(wishlistIDs) == 0 {
+		return wishIDs, nil
+	}
+	err := Instance.
+		Model(&models.WishlistWish{}).
+		Distinct("wishlist_wishes.wish_id").
+		Where("wishlist_wishes.wishlist_id IN ?", wishlistIDs).
+		Where(`EXISTS (SELECT 1 FROM wish_claims WHERE wish_claims.wish_id = wishlist_wishes.wish_id
+			AND wish_claims.state = ? AND wish_claims.deleted_at IS NULL)`, models.WishClaimActive).
+		Pluck("wishlist_wishes.wish_id", &wishIDs).Error
+	return wishIDs, err
+}
+
 // GetWishesFromWishlist returns the enabled wishes on a wishlist as placed on
 // it: each one's WishlistID and CategoryID are this wishlist's placement.
 func GetWishesFromWishlist(WishlistID uuid.UUID) (bool, []models.Wish, error) {
@@ -373,6 +391,13 @@ var ErrAlreadyOnWishClaim = errors.New("You are already on a claim of this wish.
 // ErrWishClaimNotFound means the user is on no live claim of the wish.
 var ErrWishClaimNotFound = errors.New("Failed to find a claim of yours on this wish.")
 
+// ErrJoinedClaimNotFound means the claim to join isn't a live claim of the
+// wish: it never was, or everyone on it has left since.
+var ErrJoinedClaimNotFound = errors.New("Failed to find that claim on this wish.")
+
+// ErrWishClaimNotOpen means the claim to join isn't open to others.
+var ErrWishClaimNotOpen = errors.New("That claim isn't open to others.")
+
 // ErrClaimedWishNotFound means the wish to claim doesn't exist.
 var ErrClaimedWishNotFound = errors.New("Failed to find the wish to claim.")
 
@@ -488,12 +513,12 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim) (models.WishClaim, error)
 	return wishClaimDB, nil
 }
 
-// UpdateWishClaimQuantity changes how many units the user's live claim of a
-// wish covers. Only its organizer may change it. Fewer units are always
+// UpdateWishClaim changes the user's live claim of a wish: how many units it
+// covers when quantity is given, and whether others may join it when
+// openToJoin is. Only its organizer may change either. Fewer units are always
 // allowed, even on a wish whose owner has since lowered its quantity; more
 // are refused with a *UnitsUnavailableError when too few are left.
-func UpdateWishClaimQuantity(wishID uuid.UUID, userID uuid.UUID, quantity int) error {
-	quantity = max(quantity, 1)
+func UpdateWishClaim(wishID uuid.UUID, userID uuid.UUID, quantity *int, openToJoin *bool) error {
 	return Instance.Transaction(func(tx *gorm.DB) error {
 		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
 			return ErrWishClaimNotFound
@@ -509,17 +534,68 @@ func UpdateWishClaimQuantity(wishID uuid.UUID, userID uuid.UUID, quantity int) e
 			return ErrNotWishClaimOrganizer
 		}
 
-		if quantity > claim.Quantity {
-			left, err := unclaimedUnits(tx, wishID)
-			if err != nil {
-				return err
-			} else if quantity-claim.Quantity > left {
-				return &UnitsUnavailableError{Available: claim.Quantity + max(left, 0)}
+		changes := map[string]interface{}{}
+		if quantity != nil {
+			units := max(*quantity, 1)
+			if units > claim.Quantity {
+				left, err := unclaimedUnits(tx, wishID)
+				if err != nil {
+					return err
+				} else if units-claim.Quantity > left {
+					return &UnitsUnavailableError{Available: claim.Quantity + max(left, 0)}
+				}
 			}
+			changes["quantity"] = units
+		}
+		if openToJoin != nil {
+			changes["open_to_join"] = *openToJoin
+		}
+		if len(changes) == 0 {
+			return nil
 		}
 		return tx.Model(&models.WishClaim{}).
 			Where("wish_claims.id = ?", claim.ID).
-			Update("quantity", quantity).Error
+			Updates(changes).Error
+	})
+}
+
+// JoinWishClaim puts the user on a live claim of a wish that its organizer
+// has opened to others. The claim's units don't change: everyone on it
+// shares them. It refuses with ErrAlreadyOnWishClaim when the user is on a
+// live claim of the wish already (this one or another), with
+// ErrJoinedClaimNotFound when claimID isn't a live claim of the wish, and
+// with ErrWishClaimNotOpen when it is closed. Whether the user may claim the
+// wish at all is for the caller to check.
+func JoinWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID) error {
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
+			return ErrJoinedClaimNotFound
+		} else if err != nil {
+			return err
+		}
+		if existing, err := claimOfUser(tx, wishID, userID); err != nil {
+			return err
+		} else if existing != nil {
+			return ErrAlreadyOnWishClaim
+		}
+
+		var claim models.WishClaim
+		record := tx.
+			Where("wish_claims.id = ? AND wish_claims.wish_id = ?", claimID, wishID).
+			Where(liveClaimCondition, models.WishClaimActive, true).
+			Limit(1).
+			Find(&claim)
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected == 0 {
+			return ErrJoinedClaimNotFound
+		} else if !claim.OpenToJoin {
+			return ErrWishClaimNotOpen
+		}
+
+		participant := models.WishClaimParticipant{ClaimID: claim.ID, UserID: userID}
+		participant.ID = uuid.New()
+		return tx.Create(&participant).Error
 	})
 }
 
@@ -585,6 +661,7 @@ func GetWishClaimFromWish(wishID uuid.UUID) ([]models.WishClaimObject, error) {
 			Participants: onClaim,
 			Quantity:     claim.Quantity,
 			Enabled:      true,
+			OpenToJoin:   claim.OpenToJoin,
 		})
 	}
 	return claimObjects, nil
