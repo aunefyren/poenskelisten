@@ -2852,3 +2852,141 @@ func TestWishPlacementHandlers_InjectedFailures(t *testing.T) {
 		{name: "options: owner's lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get the wishlists for the wish."},
 	})
 }
+
+// --- Creating a wish on several wishlists ---
+
+func registerWishOn(t *testing.T, userID, wishlistID uuid.UUID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishTestSend(t, wishTestReq{handler: RegisterWish, method: "POST", path: "/api/wishes?wishlist=" + wishlistID.String(), body: body}, authHeader(t, userID, false))
+}
+
+func TestRegisterWishAlsoOnOtherWishlists(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	listC := createTestWishlist(t, f.owner.ID)
+
+	// The wishlist it is created on, and a repeat, are ignored.
+	body := fmt.Sprintf(`{"name":"Created on three","also_wishlist_ids":[%q,%q,%q,%q]}`, f.listB.ID, listC.ID, f.listA.ID, listC.ID)
+	w := registerWishOn(t, f.owner.ID, f.listA.ID, body)
+	if w.Code != 201 {
+		t.Fatalf("status = %d, want 201; body=%s", w.Code, w.Body.String())
+	}
+	created := parseWishBody(t, w)["wishes"].([]interface{})
+	var wishID uuid.UUID
+	for _, wish := range created {
+		if wish.(map[string]interface{})["name"] == "Created on three" {
+			wishID = uuid.MustParse(wish.(map[string]interface{})["id"].(string))
+		}
+	}
+	if wishlists := wishlistsOfWish(t, wishID); len(wishlists) != 3 {
+		t.Errorf("new wish is on %d lists, want 3", len(wishlists))
+	}
+}
+
+func TestRegisterWishAlsoOnOtherWishlistsRefuses(t *testing.T) {
+	cases := []struct {
+		name    string
+		user    func(f sharedWishFixture) uuid.UUID
+		also    func(t *testing.T, f sharedWishFixture) string
+		wantErr string
+	}{
+		{
+			name:    "nil wishlist",
+			user:    func(f sharedWishFixture) uuid.UUID { return f.owner.ID },
+			also:    func(*testing.T, sharedWishFixture) string { return uuid.Nil.String() },
+			wantErr: "Failed to parse request.",
+		},
+		{
+			name:    "a list the collaborator can't change",
+			user:    func(f sharedWishFixture) uuid.UUID { return f.collaborator.ID },
+			also:    func(_ *testing.T, f sharedWishFixture) string { return f.listB.ID.String() },
+			wantErr: "You are not an owner or collaborator of that wishlist.",
+		},
+		{
+			name: "another owner's list",
+			user: func(f sharedWishFixture) uuid.UUID { return f.collaborator.ID },
+			also: func(t *testing.T, f sharedWishFixture) string {
+				return createTestWishlist(t, f.collaborator.ID).ID.String()
+			},
+			wantErr: "A wish can only be on wishlists with the same owner.",
+		},
+		{
+			name: "a name already on the other list",
+			user: func(f sharedWishFixture) uuid.UUID { return f.owner.ID },
+			also: func(t *testing.T, f sharedWishFixture) string {
+				listC := createTestWishlist(t, f.owner.ID)
+				clash := createTestWish(t, f.owner.ID, listC.ID)
+				clash.Name = "Refused new wish"
+				if _, err := database.UpdateWishInDB(clash); err != nil {
+					t.Fatalf("failed to rename wish: %v", err)
+				}
+				return listC.ID.String()
+			},
+			wantErr: "There is already a wish with that name in that wishlist.",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			f := sharedWishSetup(t)
+			w := registerWishOn(t, c.user(f), f.listA.ID, fmt.Sprintf(`{"name":"Refused new wish","also_wishlist_ids":[%q]}`, c.also(t, f)))
+			if w.Code != 400 || parseWishBody(t, w)["error"] != c.wantErr {
+				t.Fatalf("status = %d %s, want 400 %q", w.Code, w.Body.String(), c.wantErr)
+			}
+			if unique, err := database.VerifyUniqueWishNameInWishlist("Refused new wish", f.listA.ID); err != nil || !unique {
+				t.Errorf("a refused create left a wish behind (unique=%v, err=%v)", unique, err)
+			}
+		})
+	}
+}
+
+func TestGetNewWishPlacementOptions(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	send := func(userID uuid.UUID) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: GetNewWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wishlist_id", Value: f.listA.ID.String()}}}, authHeader(t, userID, false))
+	}
+
+	w := send(f.owner.ID)
+	if w.Code != 200 {
+		t.Fatalf("owner status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if options := parseWishBody(t, w)["wishlists"].([]interface{}); len(options) != 2 {
+		t.Errorf("owner's options = %v, want both of the owner's lists", options)
+	}
+
+	w = send(f.collaborator.ID)
+	if options := parseWishBody(t, w)["wishlists"].([]interface{}); w.Code != 200 || len(options) != 1 || options[0].(map[string]interface{})["id"] != f.listA.ID.String() {
+		t.Errorf("collaborator's options = %d %s, want only list A", w.Code, w.Body.String())
+	}
+
+	if w := send(f.memberA.ID); w.Code != 400 {
+		t.Errorf("group member status = %d, want 400", w.Code)
+	}
+}
+
+func TestNewWishOnSeveralWishlists_InjectedFailures(t *testing.T) {
+	createFixture := func(t *testing.T) wishTestReq {
+		owner := createTestUser(t)
+		wishlist := createTestWishlist(t, owner.ID)
+		other := createTestWishlist(t, owner.ID)
+		return wishTestReq{handler: RegisterWish, method: "POST", path: "/api/wishes?wishlist=" + wishlist.ID.String(), body: fmt.Sprintf(`{"name":"Wish on two lists","also_wishlist_ids":[%q]}`, other.ID), userID: owner.ID}
+	}
+	optionsFixture := func(t *testing.T) wishTestReq {
+		owner := createTestUser(t)
+		wishlist := createTestWishlist(t, owner.ID)
+		return wishTestReq{handler: GetNewWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}}, userID: owner.ID}
+	}
+	wishTestRunFailures(t, []wishTestFailCase{
+		// After the ownership check of the wishlist the wish is created on.
+		{name: "create: owner lookup", fixture: createFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist owner."},
+		{name: "create: other list access check", fixture: createFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "create: other list owner lookup", fixture: createFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get wishlist owner."},
+		{name: "create: other list name check", fixture: createFixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to verify wish name."},
+		{name: "create: placements", fixture: createFixture, op: "create", table: "wishlist_wishes", want: 500, wantErr: "Failed to create wishlist."},
+
+		{name: "options: access check", fixture: optionsFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "options: wishlist lookup", fixture: optionsFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist."},
+		{name: "options: owner's lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+	})
+}

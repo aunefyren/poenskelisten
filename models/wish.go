@@ -41,6 +41,9 @@ type WishCreationRequest struct {
 	Image        string     `json:"image_data" sanitize:"none"`
 	CategoryID   *uuid.UUID `json:"category_id"`
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
+	// AlsoWishlistIDs are other wishlists of the same owner to show the new
+	// wish on, with no category there.
+	AlsoWishlistIDs []uuid.UUID `json:"also_wishlist_ids"`
 }
 
 type WishUpdateRequest struct {
