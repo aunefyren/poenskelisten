@@ -168,6 +168,20 @@ func TestAddWishToolRefuses(t *testing.T) {
 			want: "wishlist not found or not accessible",
 		},
 		{
+			name: "a quantity of zero",
+			args: func(w models.Wishlist) map[string]any {
+				return map[string]any{"wishlist_id": w.ID.String(), "name": "Headphones", "quantity": 0}
+			},
+			want: "invalid quantity: it must be a whole number from 1 to 99",
+		},
+		{
+			name: "a quantity over the cap",
+			args: func(w models.Wishlist) map[string]any {
+				return map[string]any{"wishlist_id": w.ID.String(), "name": "Headphones", "quantity": 100}
+			},
+			want: "invalid quantity: it must be a whole number from 1 to 99",
+		},
+		{
 			name: "a wishlist that doesn't exist",
 			args: func(models.Wishlist) map[string]any {
 				return map[string]any{"wishlist_id": uuid.NewString(), "name": "Headphones"}
@@ -392,6 +406,11 @@ func TestUpdateWishToolRefuses(t *testing.T) {
 			name: "a wish that doesn't exist",
 			args: func(models.Wish) map[string]any { return map[string]any{"wish_id": uuid.NewString(), "note": "Black"} },
 			want: "wish not found or not accessible",
+		},
+		{
+			name: "a negative quantity",
+			args: func(w models.Wish) map[string]any { return map[string]any{"wish_id": w.ID.String(), "quantity": -1} },
+			want: "invalid quantity: it must be a whole number from 1 to 99",
 		},
 		{
 			name: "malformed wish_id",
@@ -857,5 +876,44 @@ func TestDeleteWishToolDeletesASharedWishEverywhere(t *testing.T) {
 	}
 	if len(*notified) != 1 {
 		t.Errorf("notified %v, want the wish once", *notified)
+	}
+}
+
+func TestWishToolsSetTheQuantity(t *testing.T) {
+	setupMCPDB(t)
+	owner := createMCPTestUser(t, "Ada")
+	wishlist := createMCPTestWishlist(t, owner.ID)
+	session := startMCPTestServer(t, owner.ID, writeScope)
+	var lowered []models.Wish
+	original := quantityLoweredNotifier
+	t.Cleanup(func() { quantityLoweredNotifier = original })
+	quantityLoweredNotifier = func(wish models.Wish) { lowered = append(lowered, wish) }
+
+	added := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Set of socks", "quantity": 3}))
+	if added.Quantity != 3 {
+		t.Errorf("added wish quantity = %d, want 3", added.Quantity)
+	}
+	wishID, err := uuid.Parse(added.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := loadMCPTestWish(t, wishID); stored.Quantity != 3 {
+		t.Errorf("stored quantity = %d, want 3", stored.Quantity)
+	}
+
+	// Raising it tells nobody; lowering it lets the claimers know.
+	if got := decodeWishOut(t, callMCPTool(t, session, "update_wish", map[string]any{"wish_id": added.ID, "quantity": 5})); got.Quantity != 5 || len(lowered) != 0 {
+		t.Errorf("raised to %d with %d notifications, want 5 and none", got.Quantity, len(lowered))
+	}
+	if got := decodeWishOut(t, callMCPTool(t, session, "update_wish", map[string]any{"wish_id": added.ID, "quantity": 2})); got.Quantity != 2 {
+		t.Errorf("lowered quantity = %d, want 2", got.Quantity)
+	}
+	if len(lowered) != 1 || lowered[0].ID != wishID || lowered[0].Quantity != 2 {
+		t.Errorf("notifications = %+v, want one for the wish at 2", lowered)
+	}
+
+	// Left out, a new wish wants one.
+	if got := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Headphones"})); got.Quantity != 1 {
+		t.Errorf("default quantity = %d, want 1", got.Quantity)
 	}
 }

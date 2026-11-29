@@ -282,6 +282,8 @@ function editWishThree(wishID, wishlistID, groupID, userID, wishObjectBase64) {
 
             <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" placeholder="Wish price in ${wishObject.currency}" value="${wishObject.price}" autocomplete="off"${readonly} />
 
+            ${wishQuantityFieldHTML(wishObject, readonly)}
+
             ${categoryPickerHTML(selectedCategoryID)}
 
             <button id="register-button" type="submit" href="/">Next</button>
@@ -289,6 +291,7 @@ function editWishThree(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     `;
 
     toggleModal(html);
+    updateWishQuantityPreview(wishObject.name);
 }
 
 function editWishFour(wishID, wishlistID, groupID, userID, wishObjectBase64) {
@@ -301,6 +304,7 @@ function editWishFour(wishID, wishlistID, groupID, userID, wishObjectBase64) {
         wishObject.note = wishNote
         wishObject.url = wishURL
         wishObject.price = wishPrice
+        wishObject.quantity = readWishQuantity()
         readCategorySelection(wishObject)
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
@@ -366,9 +370,39 @@ function editWishFour(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     }
 }
 
-// A wish's name, note, link, price and image show on every wishlist it is
-// on, so someone who can't change it on all of them can only set its
-// category on this one.
+// The "how many" field of the wish form. The wish's name describes one of
+// what is wanted, so the preview under it spells out what claimers can buy.
+function wishQuantityFieldHTML(wishObject, readonly) {
+    var quantity = wishObject.quantity ? wishObject.quantity : 1;
+    return `
+        <label for="wish_quantity" style="margin-top: 0.5em;">How many of this do you want?</label>
+        <input type="number" name="wish_quantity" id="wish_quantity" min="1" max="99" step="1" value="${quantity}" autocomplete="off" required${readonly} ${onInput('updateWishQuantityPreview', String(wishObject.name))} />
+        <p class="text-body wish-quantity-preview" id="wish-quantity-preview"></p>
+    `;
+}
+
+function updateWishQuantityPreview(wishName) {
+    var preview = document.getElementById("wish-quantity-preview");
+    if(!preview) {
+        return;
+    }
+    var quantity = readWishQuantity();
+    if(quantity > 1) {
+        preview.textContent = "Others can buy up to " + quantity + " \u00d7 \u201c" + wishName + "\u201d, so the name should describe one of them.";
+    } else {
+        preview.textContent = "";
+    }
+}
+
+function readWishQuantity() {
+    var input = document.getElementById("wish_quantity");
+    var quantity = input ? parseInt(input.value, 10) : 1;
+    return isNaN(quantity) ? 1 : quantity;
+}
+
+// A wish's name, note, link, price, quantity and image show on every
+// wishlist it is on, so someone who can't change it on all of them can only
+// set its category on this one.
 function sharedFieldsLocked(wishObject) {
     return wishObject.editable_everywhere === false;
 }
@@ -458,6 +492,7 @@ function editWishFive(wishID, userID, wishlistID, groupID, wishObjectBase64) {
                 "note" : wishObject.note,
                 "url": wishObject.url,
                 "price": wishObject.price,
+                "quantity": wishObject.quantity ? wishObject.quantity : 1,
                 "image_data": result,
                 "image_delete": imageDelete,
                 "category_id": wishObject.category_id ? wishObject.category_id : null,
@@ -474,6 +509,7 @@ function editWishFive(wishID, userID, wishlistID, groupID, wishObjectBase64) {
             "note" : wishObject.note,
             "url": wishObject.url,
             "price": wishObject.price,
+            "quantity": wishObject.quantity ? wishObject.quantity : 1,
             "image_data": "",
             "image_delete": imageDelete,
             "category_id": wishObject.category_id ? wishObject.category_id : null,
@@ -527,6 +563,7 @@ function createWish(wishlistID, userID, currency, wishObjectBase64) {
             "image": "",
             "url": "",
             "price": null,
+            "quantity": 1,
             "category_id": null,
             "category_name": "",
             "also_wishlist_ids": []
@@ -584,6 +621,8 @@ function createWishTwo(wishlistID, userID, currency, wishObjectBase64) {
 
             <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" placeholder="Wish price in ${currency}" value="${wishObject.price}" autocomplete="off" />
 
+            ${wishQuantityFieldHTML(wishObject, '')}
+
             ${categoryPickerHTML(selectedCategoryID)}
 
             <div id="wish-also-on"></div>
@@ -593,6 +632,7 @@ function createWishTwo(wishlistID, userID, currency, wishObjectBase64) {
     `;
 
     toggleModal(html);
+    updateWishQuantityPreview(wishObject.name);
     placeAlsoOnPicker(wishlistID, wishObject.also_wishlist_ids || []);
 }
 
@@ -666,6 +706,7 @@ function createWishThree(wishlistID, userID, wishObjectBase64) {
         wishObject.note = wishNote
         wishObject.url = wishURL
         wishObject.price = wishPrice
+        wishObject.quantity = readWishQuantity()
         readCategorySelection(wishObject)
         readAlsoOnSelection(wishObject)
     } catch (error) {
@@ -709,6 +750,7 @@ function createWishFour(wishlistID, userID, wishObjectBase64){
                 "note" : wishObject.note,
                 "url": wishObject.url,
                 "price": wishObject.price,
+                "quantity": wishObject.quantity ? wishObject.quantity : 1,
                 "image_data": result,
                 "category_id": wishObject.category_id ? wishObject.category_id : null,
                 "category_name": wishObject.category_name ? wishObject.category_name : "",
@@ -726,6 +768,7 @@ function createWishFour(wishlistID, userID, wishObjectBase64){
                 "note" : wishObject.note,
                 "url": wishObject.url,
                 "price": wishObject.price,
+                "quantity": wishObject.quantity ? wishObject.quantity : 1,
                 "image_data": "",
                 "category_id": wishObject.category_id ? wishObject.category_id : null,
                 "category_name": wishObject.category_name ? wishObject.category_name : "",
@@ -823,4 +866,5 @@ registerActions({
     createWishTwo,
     createWishThree,
     createWishFour,
+    updateWishQuantityPreview,
 });

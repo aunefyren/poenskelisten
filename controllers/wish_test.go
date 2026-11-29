@@ -1355,9 +1355,9 @@ func TestRegisterWishClaim_OwnerRefusedWhateverTheClaim(t *testing.T) {
 	}
 }
 
-// Someone already on a claim of the wish gets the same answer as a claimer
-// who finds no units left. Two claims sent at once are kept apart in the
-// database (TestCreateWishClaimInDBConcurrentClaims).
+// Someone already on a claim of the wish is told so, rather than offered a
+// second claim. Two claims sent at once are kept apart in the database
+// (TestCreateWishClaimInDBConcurrentClaims).
 func TestRegisterWishClaim_SecondClaimIsAlreadyClaimed(t *testing.T) {
 	setupControllersDB(t)
 	_, claimant, _, wish := claimSetup(t)
@@ -1370,8 +1370,8 @@ func TestRegisterWishClaim_SecondClaimIsAlreadyClaimed(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("claim %d: status = %d, want %d; body=%s", round+1, w.Code, want, w.Body.String())
 		}
-		if want == 400 && parseWishBody(t, w)["error"] != "Wish is already claimed." {
-			t.Errorf("claim %d: body = %s, want 'Wish is already claimed.'", round+1, w.Body.String())
+		if want == 400 && parseWishBody(t, w)["error"] != "You have already claimed this wish." {
+			t.Errorf("claim %d: body = %s, want 'You have already claimed this wish.'", round+1, w.Body.String())
 		}
 	}
 	claims, err := database.GetWishClaimFromWish(wish.ID)
@@ -3047,4 +3047,335 @@ func TestNewWishOnSeveralWishlists_InjectedFailures(t *testing.T) {
 		{name: "options: wishlist lookup", fixture: optionsFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist."},
 		{name: "options: owner's lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to get the wishlists for the wish."},
 	})
+}
+
+// --- Quantity (#181) ---
+
+// setWishQuantityForTest sets how many of a wish its owner wants.
+func setWishQuantityForTest(t *testing.T, wishID uuid.UUID, quantity int) {
+	t.Helper()
+	if err := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", wishID).Update("quantity", quantity).Error; err != nil {
+		t.Fatalf("failed to set the quantity: %v", err)
+	}
+}
+
+// claimUnits claims units of a wish through its wishlist.
+func claimUnits(t *testing.T, wish models.Wish, wishlist models.Wishlist, userID uuid.UUID, units int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"wishlist_id":%q,"quantity":%d}`, wishlist.ID.String(), units)
+	return wishTestSend(t, wishTestReq{handler: RegisterWishClaim, method: "POST", body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, userID, false))
+}
+
+// changeClaim changes how many units the caller's claim of a wish covers.
+func changeClaim(t *testing.T, wish models.Wish, wishlist models.Wishlist, userID uuid.UUID, units int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"wishlist_id":%q,"quantity":%d}`, wishlist.ID.String(), units)
+	return wishTestSend(t, wishTestReq{handler: UpdateWishClaim, method: "PATCH", body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, userID, false))
+}
+
+// secondClaimant adds another member to the group a claimSetup list is in.
+func secondClaimant(t *testing.T, wishlist models.Wishlist) models.User {
+	t.Helper()
+	user := createTestUser(t)
+	group := createTestGroup(t, user.ID)
+	addGroupMembership(t, group.ID, user.ID)
+	addWishlistMembership(t, wishlist.ID, group.ID)
+	return user
+}
+
+func TestRegisterWishSetsTheQuantity(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	create := func(body string) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: RegisterWish, method: "POST", path: "/api/wishes?wishlist=" + wishlist.ID.String(), body: body}, authHeader(t, owner.ID, false))
+	}
+
+	for _, body := range []string{`{"name":"Set of socks","quantity":0}`, `{"name":"Set of socks","quantity":100}`} {
+		if w := create(body); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+			t.Errorf("%s = %d %s, want 400 and the quantity error", body, w.Code, w.Body.String())
+		}
+	}
+	if w := create(`{"name":"Set of socks","quantity":3}`); w.Code != 201 {
+		t.Fatalf("create = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := create(`{"name":"Headphones"}`); w.Code != 201 {
+		t.Fatalf("create without a quantity = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	quantities := map[string]float64{}
+	for _, shown := range wishesOnList(t, wishlist.ID, owner.ID) {
+		wish := shown.(map[string]interface{})
+		quantities[wish["name"].(string)] = wish["quantity"].(float64)
+	}
+	if quantities["Set of socks"] != 3 || quantities["Headphones"] != 1 {
+		t.Errorf("quantities = %v, want 3 socks and 1 pair of headphones", quantities)
+	}
+}
+
+// Claimers see how many are wanted and claimed; the owner sees only how many
+// they want.
+func TestWishObjectShowsQuantityAndClaimedUnits(t *testing.T) {
+	setupControllersDB(t)
+	owner, claimant, wishlist, wish := claimSetup(t)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	wish.Quantity = 3
+
+	for _, c := range []struct {
+		viewer      models.User
+		wantClaimed int
+	}{{claimant, 2}, {owner, 0}} {
+		wishObject, err := ConvertWishToWishObject(wish, &c.viewer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wishObject.Quantity != 3 || wishObject.ClaimedQuantity != c.wantClaimed {
+			t.Errorf("viewer %s sees quantity %d, claimed %d; want 3 and %d", c.viewer.FirstName, wishObject.Quantity, wishObject.ClaimedQuantity, c.wantClaimed)
+		}
+	}
+}
+
+func TestRegisterWishClaimTakesUnits(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	other := secondClaimant(t, wishlist)
+	third := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("claim of 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim of 2 of 3 = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 2); w.Code != 400 || parseWishBody(t, w)["error"] != "Only 1 of this wish can still be claimed." {
+		t.Errorf("claim of 2 with 1 left = %d %s, want 400 naming the 1 left", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 1); w.Code != 201 {
+		t.Fatalf("claim of the last one = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, third.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "Wish is already claimed." {
+		t.Errorf("claim with none left = %d %s, want 400 'Wish is already claimed.'", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateWishClaim(t *testing.T) {
+	setupControllersDB(t)
+	owner, claimant, wishlist, wish := claimSetup(t)
+	other := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 1); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	w := changeClaim(t, wish, wishlist, claimant.ID, 3)
+	if w.Code != 200 || parseWishBody(t, w)["message"] != "Claim updated." {
+		t.Fatalf("raise to 3 = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if wishes, _ := parseWishBody(t, w)["wishes"].([]interface{}); len(wishes) != 1 || wishes[0].(map[string]interface{})["claimed_quantity"] != float64(3) {
+		t.Errorf("wishes after the change = %v, want the wish with 3 claimed", wishes)
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 1); w.Code != 200 {
+		t.Errorf("lower to 1 = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 2); w.Code != 201 {
+		t.Fatalf("other's claim of 2 = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 2); w.Code != 400 || parseWishBody(t, w)["error"] != "Only 1 of this wish can still be claimed." {
+		t.Errorf("raise past what is left = %d %s, want 400 naming the 1 the claim can cover", w.Code, w.Body.String())
+	}
+
+	if w := changeClaim(t, wish, wishlist, secondClaimant(t, wishlist).ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You haven't claimed this wish." {
+		t.Errorf("change without a claim = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, owner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You cannot claim wishes on your own wishlist." {
+		t.Errorf("change by the owner = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("change to 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+}
+
+// Someone who joined a claim is told only the organizer changes it.
+func TestUpdateWishClaimByAParticipant(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	partner := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	joinClaimForTest(t, wish.ID, partner.ID)
+
+	if w := changeClaim(t, wish, wishlist, partner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "Only the person who organizes this claim can change how many it covers." {
+		t.Errorf("change by a participant = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateWishClaim_InjectedFailures(t *testing.T) {
+	fixture := func(t *testing.T) wishTestReq {
+		_, claimant, wishlist, wish := claimSetup(t)
+		wishTestSeedClaim(t, wish.ID, claimant.ID)
+		return wishTestReq{handler: UpdateWishClaim, method: "PATCH", body: `{"wishlist_id":"` + wishlist.ID.String() + `","quantity":1}`, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: claimant.ID}
+	}
+	wishTestRunFailures(t, []wishTestFailCase{
+		{name: "save", fixture: fixture, op: "update", table: "wish_claims", want: 500, wantErr: "Failed to update claim."},
+		// After the owner check's read of the wish.
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+	})
+}
+
+// captureQuantityLowered turns e-mail on and records the wishes
+// NotifyWishQuantityLowered is called for.
+func captureQuantityLowered(t *testing.T) chan models.Wish {
+	t.Helper()
+	restoreConfig(t)
+	config.ConfigFile.SMTPEnabled = true
+	lowered := make(chan models.Wish, 4)
+	original := quantityLoweredNotifier
+	t.Cleanup(func() { quantityLoweredNotifier = original })
+	quantityLoweredNotifier = func(wish models.Wish) { lowered <- wish }
+	return lowered
+}
+
+// The owner may lower a quantity below what is claimed, and gets the same
+// answer as for a wish nobody claimed; the claimers are told instead.
+func TestAPIUpdateWishLowersTheQuantity(t *testing.T) {
+	setupControllersDB(t)
+	lowered := captureQuantityLowered(t)
+	owner, claimant, wishlist, claimed := claimSetup(t)
+	free := createTestWish(t, owner.ID, wishlist.ID)
+	for _, wish := range []models.Wish{claimed, free} {
+		setWishQuantityForTest(t, wish.ID, 3)
+	}
+	if w := claimUnits(t, claimed, wishlist, claimant.ID, 3); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	update := func(wish models.Wish, quantity int) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"name":%q,"quantity":%d}`, wish.Name, quantity)
+		return wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + wish.ID.String() + "?wishlist=" + wishlist.ID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, owner.ID, false))
+	}
+
+	if w := update(claimed, 0); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("update to 0 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+
+	answers := []string{}
+	for _, wish := range []models.Wish{claimed, free} {
+		w := update(wish, 1)
+		if w.Code != 201 {
+			t.Fatalf("lowering %s = %d %s, want 201", wish.Name, w.Code, w.Body.String())
+		}
+		body := parseWishBody(t, w)
+		answer := body["wish"].(map[string]interface{})
+		answers = append(answers, fmt.Sprint(body["message"], answer["quantity"], answer["claimed_quantity"], answer["wishclaim"]))
+	}
+	if answers[0] != answers[1] {
+		t.Errorf("answers differ between a claimed and a free wish: %q / %q", answers[0], answers[1])
+	}
+	for _, wish := range []models.Wish{claimed, free} {
+		select {
+		case got := <-lowered:
+			if got.Quantity != 1 {
+				t.Errorf("notified with quantity %d, want 1", got.Quantity)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no notification for %s", wish.Name)
+		}
+	}
+
+	// Raising it tells nobody.
+	if w := update(free, 2); w.Code != 201 {
+		t.Fatalf("raise = %d %s, want 201", w.Code, w.Body.String())
+	}
+	select {
+	case got := <-lowered:
+		t.Errorf("raising the quantity notified for %s", got.Name)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The quantity shows on every list the wish is on, so a collaborator on only
+// one of them can't change it.
+func TestAPIUpdateWishQuantityIsShared(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	body := fmt.Sprintf(`{"name":%q,"quantity":2}`, f.wish.Name)
+	w := wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + f.listA.ID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.collaborator.ID, false))
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "This wish is also on wishlists you can't change, so only its category can be changed here." {
+		t.Errorf("collaborator quantity change = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+// Only a wish with more claimed than wanted e-mails its claimers.
+func TestNotifyOverclaimedWishClaimers(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	_, claimant, wishlist, wish := claimSetup(t)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	wish.Quantity = 2
+	notifyOverclaimedWishClaimers(wish)
+	if got := srv.messageCount(); got != 0 {
+		t.Errorf("a wish claimed as much as wanted sent %d e-mails, want none", got)
+	}
+	wish.Quantity = 1
+	notifyOverclaimedWishClaimers(wish)
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("an over-claimed wish sent %d e-mails, want one to its claimer", got)
+	}
+}
+
+func TestNotifyOverclaimedWishClaimersFailuresAreNotFatal(t *testing.T) {
+	cases := []struct {
+		name  string
+		op    string
+		table string
+		skip  int
+	}{
+		{name: "claims lookup", op: "query", table: "wish_claims"},
+		{name: "wishlists lookup", op: "query", table: "wishlists"},
+		{name: "list check", op: "query", table: "wishlists", skip: 1},
+		// The claims read looks the participant up first.
+		{name: "claimer lookup", op: "query", table: "users", skip: 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			_, claimant, _, wish := claimSetup(t)
+			wishTestSeedClaim(t, wish.ID, claimant.ID)
+			wish.Quantity = 0
+			failDBOperation(t, c.op, c.table, c.skip)
+			notifyOverclaimedWishClaimers(wish)
+		})
+	}
+}
+
+// With hidden claimers, others still see how many are claimed, just not by
+// whom: the count is what keeps them from buying too many.
+func TestHideClaimersStillShowsTheCount(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	wishlistTestSave(t, wishlist, func(w *models.Wishlist) { w.HideClaimers = boolPtr(true) })
+	other := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	shown := wishesOnList(t, wishlist.ID, other.ID)[0].(map[string]interface{})
+	if shown["quantity"] != float64(3) || shown["claimed_quantity"] != float64(2) {
+		t.Errorf("other claimer sees quantity %v, claimed %v; want 3 and 2", shown["quantity"], shown["claimed_quantity"])
+	}
+	claim := shown["wishclaim"].([]interface{})[0].(map[string]interface{})
+	if user := claim["user"].(map[string]interface{}); user["first_name"] != "Hidden" || user["id"] != uuid.Nil.String() {
+		t.Errorf("claimer shown = %v, want a hidden user", user)
+	}
+	if claim["quantity"] != float64(2) {
+		t.Errorf("claim quantity = %v, want 2", claim["quantity"])
+	}
 }

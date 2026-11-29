@@ -8,6 +8,7 @@ import (
 	"aunefyren/poenskelisten/models"
 	"aunefyren/poenskelisten/utilities"
 	"errors"
+	"fmt"
 	"image"
 	"net/http"
 	"net/url"
@@ -259,6 +260,11 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 	wishObject.Owner = ownerProfile
 	wishObject.WishlistOwner = wishlistOwnerUser
 	wishObject.WishClaim = wishClaimObject
+	// Counted after the claims were emptied for whoever may change the wish.
+	wishObject.Quantity = max(wish.Quantity, 1)
+	for _, claim := range wishClaimObject {
+		wishObject.ClaimedQuantity += claim.Quantity
+	}
 	wishObject.URL = wish.URL
 	wishObject.Price = wish.Price
 	wishObject.UpdatedAt = wish.UpdatedAt
@@ -391,6 +397,16 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
+	quantity := 1
+	if wish.Quantity != nil {
+		if !ValidWishQuantity(*wish.Quantity) {
+			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
+			context.Abort()
+			return
+		}
+		quantity = *wish.Quantity
+	}
+
 	alsoWishlistIDs, ok := checkAlsoWishlists(context, userID, wishlistID, wish.Name, wish.AlsoWishlistIDs)
 	if !ok {
 		return
@@ -427,6 +443,7 @@ func RegisterWish(context *gin.Context) {
 	wishDB.URL = wish.URL
 	wishDB.Price = wish.Price
 	wishDB.CategoryID = categoryID
+	wishDB.Quantity = quantity
 	wishDB.ID = uuid.New()
 
 	_, err = database.CreateWishOnWishlists(wishDB, alsoWishlistIDs)
@@ -1228,6 +1245,69 @@ func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject,
 	}
 }
 
+// NotifyWishQuantityLowered e-mails, in the background and only when e-mail
+// is set up, everyone on a live claim of a wish whose owner now wants fewer
+// than are claimed, so they can decide who still buys theirs. Whoever
+// lowered it gets the same answer whether or not anyone is told. Every way
+// of changing a wish's quantity (the web app and the MCP server's
+// update_wish) calls it.
+func NotifyWishQuantityLowered(wish models.Wish) {
+	if config.ConfigFile.SMTPEnabled {
+		go quantityLoweredNotifier(wish)
+	}
+}
+
+// quantityLoweredNotifier is called once a wish's quantity is lowered; tests
+// replace it.
+var quantityLoweredNotifier = notifyOverclaimedWishClaimers
+
+// notifyOverclaimedWishClaimers e-mails everyone on a live claim of a wish
+// that now has more units claimed than wanted, naming a claimable list of
+// the wish's that they can see.
+func notifyOverclaimedWishClaimers(wish models.Wish) {
+	claims, err := database.GetWishClaimFromWish(wish.ID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claims of a wish with a lowered quantity. Error: " + err.Error())
+		return
+	}
+	claimed := 0
+	for _, claim := range claims {
+		claimed += claim.Quantity
+	}
+	if claimed <= wish.Quantity {
+		return
+	}
+
+	wishlists, err := database.GetWishlistsByWishID(wish.ID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists of a wish with a lowered quantity. Error: " + err.Error())
+		return
+	}
+
+	wishObject := models.WishObject{Name: wish.Name, Quantity: wish.Quantity, ClaimedQuantity: claimed}
+	for _, claim := range claims {
+		for _, participant := range claim.Participants {
+			wishlist, err := firstWishlistUserCanView(participant.ID, wishlists, true)
+			if err != nil {
+				logger.Log.Error("Failed to check what the claimer of an over-claimed wish can see. Error: " + err.Error())
+				continue
+			} else if wishlist == nil {
+				continue
+			}
+
+			claimer, err := database.GetAllUserInformation(participant.ID)
+			if err != nil {
+				logger.Log.Error("Failed to get the claimer of an over-claimed wish. Error: " + err.Error())
+				continue
+			}
+			wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
+			if err := utilities.SendSMTPOverclaimedWish(claimer, wishObject, wishlistObject); err != nil {
+				logger.Log.Error("Failed to e-mail the claimer of an over-claimed wish. Error: " + err.Error())
+			}
+		}
+	}
+}
+
 // firstWishlistUserCanView returns the first of wishlists the user can see,
 // counting only claimable ones when claimableOnly is set, or nil.
 func firstWishlistUserCanView(userID uuid.UUID, wishlists []models.Wishlist, claimableOnly bool) (*models.Wishlist, error) {
@@ -1267,15 +1347,116 @@ func IsValidWishURL(rawURL string) bool {
 // RegisterWishClaim claims a wish through one of its wishlists: the
 // "wishlist_id" in the body, or else the first of the wish's lists the
 // caller can see. A claim is on the wish, so it holds on every list the
-// wish is on. With a wishlist_id, the answer lists that list's wishes.
+// wish is on. It covers the body's "quantity" units, or one. With a
+// wishlist_id, the answer lists that list's wishes.
 func RegisterWishClaim(context *gin.Context) {
-	var wishClaimRequest models.WishClaimCreationRequest
-
-	if !bindJSON(context, &wishClaimRequest) {
+	userID, wishID, wishClaimRequest, wishlistObject, ok := checkClaimRequest(context)
+	if !ok {
 		return
 	}
+
+	var wishClaim models.WishClaim
+	wishClaim.UserID = userID
+	wishClaim.WishID = wishID
+	wishClaim.Quantity = max(wishClaimRequest.Quantity, 1)
+	wishClaim.ID = uuid.New()
+
+	// Whether enough units are free is only known under the claim's lock, so
+	// the claim is simply attempted.
+	_, err := database.CreateWishClaimInDB(wishClaim)
+	if errors.Is(err, database.ErrAlreadyOnWishClaim) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You have already claimed this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(err)})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to create claim. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create claim."})
+		context.Abort()
+		return
+	}
+
+	respondToClaimChange(context, http.StatusCreated, "Wish claimed.", wishClaimRequest, wishlistObject.ID, userID)
+}
+
+// UpdateWishClaim changes how many units the caller's claim of a wish
+// covers, to the body's "quantity", through one of the wish's wishlists as
+// RegisterWishClaim picks it.
+func UpdateWishClaim(context *gin.Context) {
+	userID, wishID, wishClaimRequest, wishlistObject, ok := checkClaimRequest(context)
+	if !ok {
+		return
+	}
+
+	err := database.UpdateWishClaimQuantity(wishID, userID, max(wishClaimRequest.Quantity, 1))
+	if errors.Is(err, database.ErrWishClaimNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrNotWishClaimOrganizer) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change how many it covers."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(err)})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to update claim. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update claim."})
+		context.Abort()
+		return
+	}
+
+	respondToClaimChange(context, http.StatusOK, "Claim updated.", wishClaimRequest, wishlistObject.ID, userID)
+}
+
+// unitsUnavailableMessage tells a claimer how many units of a wish they could
+// have instead. Only claimers get it: the owner is refused before any claim
+// is looked at.
+func unitsUnavailableMessage(err error) string {
+	var unavailable *database.UnitsUnavailableError
+	if errors.As(err, &unavailable) && unavailable.Available > 0 {
+		return fmt.Sprintf("Only %d of this wish can still be claimed.", unavailable.Available)
+	}
+	return "Wish is already claimed."
+}
+
+// respondToClaimChange answers a claim or a change to one, listing the
+// wishlist's wishes when the request named the wishlist.
+func respondToClaimChange(context *gin.Context, status int, message string, request models.WishClaimCreationRequest, wishlistID uuid.UUID, userID uuid.UUID) {
+	if request.WishlistID == nil {
+		context.JSON(status, gin.H{"message": message})
+		return
+	}
+
+	wishObjects, ok := wishesOnWishlistForResponse(context, wishlistID, userID)
+	if !ok {
+		return
+	}
+	context.JSON(status, gin.H{"message": message, "wishes": wishObjects})
+}
+
+// checkClaimRequest reads a request to claim a wish or change a claim, and
+// checks that the caller may claim it through the wishlist the request goes
+// through. It has answered the request when ok is false.
+func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID, wishClaimRequest models.WishClaimCreationRequest, wishlistObject models.Wishlist, ok bool) {
+	var request models.WishClaimCreationRequest
+	if !bindJSON(context, &request) {
+		return
+	}
+	wishClaimRequest = request
 	if wishClaimRequest.WishlistID != nil && utilities.HasNilID(*wishClaimRequest.WishlistID) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse request."})
+		context.Abort()
+		return
+	}
+	// Zero means the field was left out, which RegisterWishClaim takes as one.
+	if wishClaimRequest.Quantity != 0 && !ValidWishQuantity(wishClaimRequest.Quantity) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
 		context.Abort()
 		return
 	}
@@ -1288,7 +1469,7 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	}
 
-	wishID, err := utilities.ParseID(context.Param("wish_id"))
+	wishID, err = utilities.ParseID(context.Param("wish_id"))
 	if err != nil {
 		logger.Log.Error("Failed to parse wish ID. Error: " + err.Error())
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wish ID."})
@@ -1296,8 +1477,8 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	}
 
-	wishlists, wishlistObject, ok := wishlistForClaim(context, userID, wishID, wishClaimRequest.WishlistID)
-	if !ok {
+	wishlists, wishlistObject, found := wishlistForClaim(context, userID, wishID, wishClaimRequest.WishlistID)
+	if !found {
 		return
 	}
 
@@ -1357,36 +1538,19 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	}
 
-	var wishClaim models.WishClaim
-	wishClaim.UserID = userID
-	wishClaim.WishID = wishID
-	wishClaim.Quantity = 1
-	wishClaim.ID = uuid.New()
+	return userID, wishID, wishClaimRequest, wishlistObject, true
+}
 
-	// Whether the wish is free is only known under the claim's lock, so the
-	// claim is simply attempted.
-	_, err = database.CreateWishClaimInDB(wishClaim)
-	if errors.Is(err, database.ErrWishAlreadyClaimed) || errors.Is(err, database.ErrAlreadyOnWishClaim) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Wish is already claimed."})
-		context.Abort()
-		return
-	} else if err != nil {
-		logger.Log.Error("Failed to create claim. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create claim."})
-		context.Abort()
-		return
-	}
+// MaxWishQuantity caps how many of a wish its owner may ask for.
+const MaxWishQuantity = 99
 
-	if wishClaimRequest.WishlistID == nil {
-		context.JSON(http.StatusCreated, gin.H{"message": "Wish claimed."})
-		return
-	}
+// wishQuantityError refuses a quantity outside 1 to MaxWishQuantity.
+var wishQuantityError = fmt.Sprintf("The quantity must be a whole number from 1 to %d.", MaxWishQuantity)
 
-	wishObjects, ok := wishesOnWishlistForResponse(context, wishlistObject.ID, userID)
-	if !ok {
-		return
-	}
-	context.JSON(http.StatusCreated, gin.H{"message": "Wish claimed.", "wishes": wishObjects})
+// ValidWishQuantity reports whether a wish may ask for quantity units, or a
+// claim cover that many.
+func ValidWishQuantity(quantity int) bool {
+	return quantity >= 1 && quantity <= MaxWishQuantity
 }
 
 // RemoveWishClaim takes back the caller's claim on a wish, through one of
@@ -1609,8 +1773,9 @@ func APIUpdateWish(context *gin.Context) {
 		return
 	}
 
+	changesQuantity := wish.Quantity != nil && *wish.Quantity != wishOriginal.Quantity
 	changesSharedFields := wish.Name != wishOriginal.Name || wish.URL != wishOriginal.URL || wish.Note != wishOriginal.Note ||
-		!samePrice(wish.Price, wishOriginal.Price) || wish.Image != "" || wish.ImageDelete
+		!samePrice(wish.Price, wishOriginal.Price) || wish.Image != "" || wish.ImageDelete || changesQuantity
 	if changesSharedFields && !editsAll {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "This wish is also on wishlists you can't change, so only its category can be changed here."})
 		context.Abort()
@@ -1649,6 +1814,19 @@ func APIUpdateWish(context *gin.Context) {
 		}
 
 		wishOriginal.URL = wish.URL
+	}
+
+	// A quantity below what is already claimed is accepted like any other:
+	// refusing it would tell the owner about the claims. The claimers are
+	// told instead, once the change is saved.
+	previousQuantity := wishOriginal.Quantity
+	if changesQuantity {
+		if !ValidWishQuantity(*wish.Quantity) {
+			context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError})
+			context.Abort()
+			return
+		}
+		wishOriginal.Quantity = *wish.Quantity
 	}
 
 	wishOriginal.Note = wish.Note
@@ -1703,6 +1881,10 @@ func APIUpdateWish(context *gin.Context) {
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update wish in database."})
 		context.Abort()
 		return
+	}
+
+	if wishOriginal.Quantity < previousQuantity {
+		NotifyWishQuantityLowered(*wishOriginal)
 	}
 
 	// If the wish moved out of its previous category, clean it up when empty.

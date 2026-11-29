@@ -49,6 +49,8 @@ type WishCreationRequest struct {
 	Image        string     `json:"image_data" sanitize:"none"`
 	CategoryID   *uuid.UUID `json:"category_id"`
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
+	// Quantity is how many of the wish its owner wants; left out, it is 1.
+	Quantity *int `json:"quantity"`
 	// AlsoWishlistIDs are other wishlists of the same owner to show the new
 	// wish on, with no category there.
 	AlsoWishlistIDs []uuid.UUID `json:"also_wishlist_ids"`
@@ -63,6 +65,9 @@ type WishUpdateRequest struct {
 	ImageDelete  bool       `json:"image_delete"`
 	CategoryID   *uuid.UUID `json:"category_id"`
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
+	// Quantity is how many of the wish its owner wants; left out, it stays
+	// as it is.
+	Quantity *int `json:"quantity"`
 }
 
 type WishObject struct {
@@ -83,6 +88,11 @@ type WishObject struct {
 	CurrencyPadding bool                         `json:"currency_padding"`
 	CurrencyLeft    bool                         `json:"currency_left"`
 	Category        *WishCategoryObject          `json:"category"`
+	// Quantity is how many of the wish its owner wants, and ClaimedQuantity
+	// how many of them live claims cover. ClaimedQuantity is 0 for anyone who
+	// may change the wish, who never learns about its claims.
+	Quantity        int `json:"quantity"`
+	ClaimedQuantity int `json:"claimed_quantity"`
 	// Wishlists, WishlistCount and EditableEverywhere are only filled in for
 	// someone who may change the wish on the wishlist it is shown on: anyone
 	// else mustn't learn which other lists its owner keeps. Wishlists holds
@@ -169,6 +179,10 @@ type WishClaimObject struct {
 	Enabled      bool          `json:"enabled"`
 }
 
+// WishClaimCreationRequest claims a wish, changes a claim or takes one back,
+// through the wishlist in WishlistID. Quantity is the units claimed; left
+// out, a claim takes one. Taking a claim back ignores it.
 type WishClaimCreationRequest struct {
 	WishlistID *uuid.UUID `json:"wishlist_id"`
+	Quantity   int        `json:"quantity"`
 }

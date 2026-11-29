@@ -358,7 +358,13 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     var wishUpdatedAt = new Date(Date.parse(wish_object.updated_at));
     var wishUpdatedAtString = GetDateString(wishUpdatedAt);
 
-    if(wish_object.wishclaim.length > 0 && user_id != owner_id && !collaborator && wish_object.wish_claimable) {
+    // Whoever may change the wish never sees its claims, so for them the
+    // claimed count is always 0.
+    var manages = user_id == owner_id || collaborator || user_id == wishlist_ownerID;
+    var quantity = wish_object.quantity ? wish_object.quantity : 1;
+    var claimedQuantity = wish_object.claimed_quantity ? wish_object.claimed_quantity : 0;
+
+    if(claimedQuantity >= quantity && !manages && wish_object.wish_claimable) {
         var transparent = " transparent"
     } else {
         var transparent = ""
@@ -404,6 +410,8 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         
         html += '</div>'
     }
+
+    html += wishQuantityTagHTML(quantity, claimedQuantity, manages, wish_object.wish_claimable)
 
     html += '</div>'
 
@@ -460,23 +468,8 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         html += `<div class="profile-icon clickable" title="Delete wish" ${onClick('deleteWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), wishlistCount, wish_object.editable_everywhere !== false)}>`;
         html += '<img class="icon-img " src="/assets/trash-2.svg">'
         html += '</div>'
-    } else if(wish_object.wishclaim.length > 0 && wish_object.wish_claimable) {
-        for(var j = 0; j < wish_object.wishclaim.length; j++) {
-            if(user_id !== wish_object.wishclaim[j].user.id) {
-                var claimedByMessage = "Wish is claimed by " + wish_object.wishclaim[j].user.first_name + " " + wish_object.wishclaim[j].user.last_name + ".";
-                html += `<div class="profile-icon clickable" title="${escapeHTML(claimedByMessage)}" ${onClick('showAlert', claimedByMessage)}>`
-                html += '<img class="icon-img " src="/assets/lock.svg">'
-                html += '</div>'
-            } else {
-                html += '<div class="profile-icon clickable" title="Claimed by you, click to unclaim.">'
-                html += `<img class="icon-img " src="/assets/unlock.svg" ${onClick('unclaim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))})>`;
-                html += '</div>'
-            }
-        }
     } else if(wish_object.wish_claimable) {
-        html += `<div class="profile-icon clickable" title="Claim this gift" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
-        html += '<img class="icon-img " src="/assets/check.svg">'
-        html += '</div>'
+        html += claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, group_id, user_id);
     }
     html += '</div>'
 
@@ -537,22 +530,142 @@ function show_owner_inputs() {
     wishlistGroups.style.display = "flex"
 }
 
-function claim_wish(wish_id, wishlist_id, group_id, user_id) {
+// The tag beside a wish's name when more than one is wanted: how many the
+// owner wants, and for claimers how many are claimed.
+function wishQuantityTagHTML(quantity, claimedQuantity, manages, claimable) {
+    if(quantity <= 1) {
+        return '';
+    }
+    var text = quantity + " wanted";
+    var title = "The owner wants " + quantity + " of this.";
+    if(manages) {
+        title = "You want " + quantity + " of this.";
+    } else if(claimable) {
+        text = claimedQuantity + " of " + quantity + " claimed";
+        title = (quantity - claimedQuantity > 0 ? (quantity - claimedQuantity) + " of " + quantity + " can still be claimed." : "All " + quantity + " are claimed.");
+    }
+    return '<div class="wish-price wish-quantity unselectable" title="' + escapeHTML(title) + '">' + escapeHTML(text) + '</div>';
+}
+
+// The claim icons a wish shows someone who may claim it: a lock naming the
+// others who claimed it, the viewer's own claim, and a claim button while
+// any are left.
+function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, group_id, user_id) {
+    var html = '';
+    var mine = null;
+    var others = [];
+    for(var j = 0; j < wish_object.wishclaim.length; j++) {
+        var claim = wish_object.wishclaim[j];
+        var onIt = claim.user.id === user_id;
+        var participants = claim.participants ? claim.participants : [];
+        for(var k = 0; k < participants.length; k++) {
+            if(participants[k].id === user_id) {
+                onIt = true;
+            }
+        }
+        if(onIt) {
+            mine = claim;
+        } else {
+            others.push(claim);
+        }
+    }
+
+    if(others.length > 0) {
+        var names = [];
+        for(var j = 0; j < others.length; j++) {
+            var name = others[j].user.first_name + " " + others[j].user.last_name;
+            if(quantity > 1) {
+                name += " (" + others[j].quantity + ")";
+            }
+            names.push(name);
+        }
+        var claimedByMessage = "Claimed by " + names.join(", ") + ".";
+        html += `<div class="profile-icon clickable" title="${escapeHTML(claimedByMessage)}" ${onClick('showAlert', claimedByMessage)}>`
+        html += '<img class="icon-img " src="/assets/lock.svg">'
+        html += '</div>'
+    }
+
+    var left = quantity - claimedQuantity;
+    if(mine) {
+        if(quantity > 1) {
+            html += `<div class="profile-icon clickable" title="${escapeHTML("You're buying " + mine.quantity + " of " + quantity + ". Click to change or unclaim.")}" ${onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), mine.quantity, mine.quantity + Math.max(left, 0), String(wish_object.name))}>`;
+        } else {
+            html += `<div class="profile-icon clickable" title="Claimed by you, click to unclaim." ${onClick('unclaim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
+        }
+        html += '<img class="icon-img " src="/assets/unlock.svg">'
+        html += '</div>'
+    } else if(left > 0) {
+        var title = quantity > 1 ? left + " of " + quantity + " can still be claimed. Claim this gift" : "Claim this gift";
+        html += `<div class="profile-icon clickable" title="${escapeHTML(title)}" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), left, quantity, String(wish_object.name))}>`;
+        html += '<img class="icon-img " src="/assets/check.svg">'
+        html += '</div>'
+    }
+    return html;
+}
+
+// Claims a wish. With more than one left, a dialog asks how many first.
+function claim_wish(wish_id, wishlist_id, group_id, user_id, left, quantity, wish_name) {
+    if(left > 1) {
+        var html = `
+            <form action="" ${onSubmit('claim_wish_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>
+                <label for="claim_quantity">${escapeHTML(left + " of " + quantity + " \u201c" + wish_name + "\u201d can still be claimed. How many are you buying?")}</label><br>
+                <input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${left}" step="1" value="1" autocomplete="off" required />
+                <button id="register-button" type="submit" href="/">Claim</button>
+            </form>
+        `;
+        toggleModal(html);
+        return false;
+    }
 
     if(!confirm("Are you sure you want to claim this wish? Other users will not be able to gift the recipient this wish.")) {
         return;
     }
+    send_claim("post", wish_id, wishlist_id, user_id, 1, "Claiming wish...");
+    return false;
+}
 
-    var form_obj = { 
-        "wishlist_id" : wishlist_id
-    };
+function claim_wish_units(wish_id, wishlist_id, group_id, user_id) {
+    var units = parseInt(document.getElementById("claim_quantity").value, 10);
+    if(isNaN(units) || units < 1) {
+        alert("Choose how many you are buying.");
+        return;
+    }
+    send_claim("post", wish_id, wishlist_id, user_id, units, "Claiming wish...");
+}
 
-    var form_data = JSON.stringify(form_obj);
+// Changes how many the viewer's claim covers, or takes it back.
+function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, wish_name) {
+    var html = `
+        <form action="" ${onSubmit('change_claim_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>
+            <label for="claim_quantity">${escapeHTML("How many \u201c" + wish_name + "\u201d are you buying? You can claim up to " + most + ".")}</label><br>
+            <input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${most}" step="1" value="${units}" autocomplete="off" required />
+            <button id="register-button" type="submit" href="/">Save</button>
+        </form>
+        <p class="text-body clickable" style="text-align: center; text-decoration: underline;" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>Unclaim instead</p>
+    `;
+    toggleModal(html);
+    return false;
+}
+
+function change_claim_units(wish_id, wishlist_id, group_id, user_id) {
+    var units = parseInt(document.getElementById("claim_quantity").value, 10);
+    if(isNaN(units) || units < 1) {
+        alert("Choose how many you are buying.");
+        return;
+    }
+    send_claim("PATCH", wish_id, wishlist_id, user_id, units, "Updating claim...");
+}
+
+// Sends a claim (post) or a change to one (PATCH) and redraws the wishes.
+function send_claim(method, wish_id, wishlist_id, user_id, units, pending) {
+    var form_data = JSON.stringify({
+        "wishlist_id" : wishlist_id,
+        "quantity": units
+    });
 
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
-            
             try {
                 result = JSON.parse(this.responseText);
             } catch(e) {
@@ -560,28 +673,20 @@ function claim_wish(wish_id, wishlist_id, group_id, user_id) {
                 error("Could not reach API.");
                 return;
             }
-            
+
             if(result.error) {
-
                 error(result.error);
-
             } else {
-
                 success(result.message);
-                console.log(result);
-
-                console.log("user id " + user_id);
-
-                wishes = result.wishes;
-                placeWishes(wishes, wishlist_id, user_id);
+                toggleModal(false);
+                placeWishes(result.wishes, wishlist_id, user_id);
             }
-
         } else {
-            info("Claiming wish...");
+            info(pending);
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("post", api_url + "auth/wishes/" + wish_id + "/claim");
+    xhttp.open(method, api_url + "auth/wishes/" + wish_id + "/claim");
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send(form_data);
@@ -613,18 +718,11 @@ function unclaim_wish(wish_id, wishlist_id, group_id, user_id) {
             }
             
             if(result.error) {
-
                 error(result.error);
-
             } else {
-
                 success(result.message);
-                console.log(result);
-
-                console.log("user id " + user_id);
-
-                wishes = result.wishes;
-                place_wishes(wishes, wishlist_id, group_id, user_id);
+                toggleModal(false);
+                placeWishes(result.wishes, wishlist_id, user_id);
             }
 
         } else {
@@ -746,6 +844,9 @@ function removeWishlist(wishlistID, userID) {
 registerActions({
     toggle_wish,
     claim_wish,
+    claim_wish_units,
+    change_claim,
+    change_claim_units,
     unclaim_wish,
     toggle_wish_modal,
     copyPublicLink,

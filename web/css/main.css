@@ -943,6 +943,17 @@ hr {
   color: var(--white);
 }
 
+/* How many of a wish are wanted, and claimed; styled like the price tag. */
+.wish-quantity {
+  background-color: var(--mediumblue);
+  white-space: nowrap;
+}
+
+.wish-quantity-preview {
+  margin: 0.25em 0 0.5em 0;
+  font-size: 0.85rem;
+}
+
 .user-active-profile-photo-img, .wish-image-thumbnail-img {
   object-fit: cover;
   overflow: hidden;
