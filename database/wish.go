@@ -339,6 +339,14 @@ func DeleteWishClaimByUserAndWish(WishID uuid.UUID, UserID uuid.UUID) error {
 // CreateWishInDB stores the wish and places it on Wish.WishlistID, with
 // Wish.CategoryID as its category there.
 func CreateWishInDB(wishDB models.Wish) (wish models.Wish, err error) {
+	return CreateWishOnWishlists(wishDB, nil)
+}
+
+// CreateWishOnWishlists stores the wish, places it on Wish.WishlistID with
+// Wish.CategoryID as its category there, and on each of otherWishlistIDs
+// with no category. It all happens at once, so a wish is never left on only
+// some of the lists it was created for.
+func CreateWishOnWishlists(wishDB models.Wish, otherWishlistIDs []uuid.UUID) (wish models.Wish, err error) {
 	err = Instance.Transaction(func(tx *gorm.DB) error {
 		record := tx.Create(&wishDB)
 		if record.Error != nil {
@@ -347,9 +355,17 @@ func CreateWishInDB(wishDB models.Wish) (wish models.Wish, err error) {
 			return errors.New("Wish not added to database.")
 		}
 
-		placement := models.WishlistWish{WishlistID: wishDB.WishlistID, WishID: wishDB.ID, CategoryID: wishDB.CategoryID}
-		placement.ID = uuid.New()
-		return tx.Create(&placement).Error
+		placements := []models.WishlistWish{{WishlistID: wishDB.WishlistID, WishID: wishDB.ID, CategoryID: wishDB.CategoryID}}
+		for _, wishlistID := range otherWishlistIDs {
+			placements = append(placements, models.WishlistWish{WishlistID: wishlistID, WishID: wishDB.ID})
+		}
+		for i := range placements {
+			placements[i].ID = uuid.New()
+			if err := tx.Create(&placements[i]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return models.Wish{}, err

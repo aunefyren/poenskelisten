@@ -284,11 +284,11 @@ func ConvertWishesToWishObjects(wishes []models.Wish, requestUserID *uuid.UUID) 
 
 }
 
+// RegisterWish creates a wish on the wishlist in the "wishlist" query, and
+// also on any of the same owner's wishlists in the body's also_wishlist_ids
+// that the caller may change, with no category there.
 func RegisterWish(context *gin.Context) {
-	// Create wish request
-	var wishlist_id string
-
-	wishlist_id, okay := context.GetQuery("wishlist")
+	wishlistIDString, okay := context.GetQuery("wishlist")
 	if !okay {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get wishlist from request."})
 		context.Abort()
@@ -296,21 +296,18 @@ func RegisterWish(context *gin.Context) {
 	}
 
 	var wish models.WishCreationRequest
-	var db_wish models.Wish
+	var wishDB models.Wish
 
 	if !bindJSON(context, &wish) {
 		return
 	}
-	if wish.CategoryID != nil && utilities.HasNilID(*wish.CategoryID) {
+	if (wish.CategoryID != nil && utilities.HasNilID(*wish.CategoryID)) || utilities.HasNilID(wish.AlsoWishlistIDs...) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse request."})
 		context.Abort()
 		return
 	}
 
-	// Trim request input
-
-	// Get user ID
-	UserID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
 	if err != nil {
 		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
@@ -318,8 +315,7 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	// Parse wishlist id
-	wishlist_id_int, err := utilities.ParseID(wishlist_id)
+	wishlistID, err := utilities.ParseID(wishlistIDString)
 	if err != nil {
 		logger.Log.Error("Failed to parse wishlist ID. Error: " + err.Error())
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wishlist ID."})
@@ -327,8 +323,7 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	// Verify if collaboration exists
-	collaborationStatus, err := database.VerifyWishlistCollaboratorToWishlist(wishlist_id_int, UserID)
+	collaborationStatus, err := database.VerifyWishlistCollaboratorToWishlist(wishlistID, userID)
 	if err != nil {
 		logger.Log.Error("Failed to verify wishlist collaborator status. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist collaborator status."})
@@ -336,14 +331,13 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	// Verify ownership exists
-	MembershipStatus, err := database.VerifyUserOwnershipToWishlist(UserID, wishlist_id_int)
+	ownsWishlist, err := database.VerifyUserOwnershipToWishlist(userID, wishlistID)
 	if err != nil {
 		logger.Log.Error("Failed to verify ownership of wishlist. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify ownership of wishlist."})
 		context.Abort()
 		return
-	} else if !MembershipStatus && !collaborationStatus {
+	} else if !ownsWishlist && !collaborationStatus {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You are not an owner or collaborator of this wishlist."})
 		context.Abort()
 		return
@@ -355,23 +349,26 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	// Verify unique wish name in wishlist
-	unique_wish_name, err := database.VerifyUniqueWishNameInWishlist(wish.Name, wishlist_id_int)
+	uniqueWishName, err := database.VerifyUniqueWishNameInWishlist(wish.Name, wishlistID)
 	if err != nil {
 		logger.Log.Error("Failed to verify unique wishlist name. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify unique wishlist name."})
 		context.Abort()
 		return
-	} else if !unique_wish_name {
+	} else if !uniqueWishName {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wish with that name in this wishlist."})
 		context.Abort()
 		return
 	}
 
-	// Validate valid URL
 	if wish.URL != "" && !IsValidWishURL(wish.URL) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Invalid URL given."})
 		context.Abort()
+		return
+	}
+
+	alsoWishlistIDs, ok := checkAlsoWishlists(context, userID, wishlistID, wish.Name, wish.AlsoWishlistIDs)
+	if !ok {
 		return
 	}
 
@@ -379,7 +376,7 @@ func RegisterWish(context *gin.Context) {
 	// behind.
 	var wishImage image.Image
 	if wish.Image != "" {
-		wishImage, err = decodeImageUpload(context.Request.Context(), UserID, wish.Image)
+		wishImage, err = decodeImageUpload(context.Request.Context(), userID, wish.Image)
 		if err != nil {
 			respondImageUploadError(context, err)
 			return
@@ -387,7 +384,7 @@ func RegisterWish(context *gin.Context) {
 	}
 
 	// Resolve the requested category (existing, inline-new, or none)
-	categoryID, categoryUserError, err := ResolveWishCategoryForWish(wishlist_id_int, UserID, wish.CategoryID, wish.CategoryName)
+	categoryID, categoryUserError, err := ResolveWishCategoryForWish(wishlistID, userID, wish.CategoryID, wish.CategoryName)
 	if err != nil {
 		logger.Log.Error("Failed to resolve wish category. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to resolve wish category."})
@@ -399,17 +396,16 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	db_wish.OwnerID = UserID
-	db_wish.WishlistID = wishlist_id_int
-	db_wish.Name = wish.Name
-	db_wish.Note = wish.Note
-	db_wish.URL = wish.URL
-	db_wish.Price = wish.Price
-	db_wish.CategoryID = categoryID
-	db_wish.ID = uuid.New()
+	wishDB.OwnerID = userID
+	wishDB.WishlistID = wishlistID
+	wishDB.Name = wish.Name
+	wishDB.Note = wish.Note
+	wishDB.URL = wish.URL
+	wishDB.Price = wish.Price
+	wishDB.CategoryID = categoryID
+	wishDB.ID = uuid.New()
 
-	// Create wish in DB
-	_, err = database.CreateWishInDB(db_wish)
+	_, err = database.CreateWishOnWishlists(wishDB, alsoWishlistIDs)
 	if err != nil {
 		logger.Log.Error("Failed to create wishlist. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create wishlist."})
@@ -417,9 +413,8 @@ func RegisterWish(context *gin.Context) {
 		return
 	}
 
-	// Save image
 	if wishImage != nil {
-		err = storeImage(wishImageDir, db_wish.ID, wishImage)
+		err = storeImage(wishImageDir, wishDB.ID, wishImage)
 		if err != nil {
 			logger.Log.Error("Failed to save wish image. Error: " + err.Error())
 			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save wish image."})
@@ -428,29 +423,136 @@ func RegisterWish(context *gin.Context) {
 		}
 	}
 
-	_, wishes, err := database.GetWishesFromWishlist(wishlist_id_int)
-	if err != nil {
-		logger.Log.Error("Failed to get wishes from database. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishes from database."})
-		context.Abort()
+	wishObjects, ok := wishesOnWishlistForResponse(context, wishlistID, userID)
+	if !ok {
 		return
 	}
 
-	wishObjects, err := ConvertWishesToWishObjects(wishes, &UserID)
-	if err != nil {
-		logger.Log.Error("Failed to convert wishes to wish objects. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to convert wishes to wish objects."})
-		context.Abort()
-		return
-	}
-
-	// Sort wishes by creation date
-	sort.Slice(wishObjects, func(i, j int) bool {
-		return wishObjects[j].CreatedAt.Before(wishObjects[i].CreatedAt)
-	})
-
-	// Return response
 	context.JSON(http.StatusCreated, gin.H{"message": "Wish saved.", "wishes": wishObjects})
+}
+
+// checkAlsoWishlists checks the other wishlists a new wish is to be shown
+// on, by the rules for putting a wish on another list (AddWishToWishlist):
+// the caller may change each one, it has the same owner as the wishlist the
+// wish is created on, and the name is free there. It returns them without
+// repeats or that wishlist, and has answered the request when ok is false.
+func checkAlsoWishlists(context *gin.Context, userID uuid.UUID, wishlistID uuid.UUID, name string, requested []uuid.UUID) (wishlistIDs []uuid.UUID, ok bool) {
+	if len(requested) == 0 {
+		return nil, true
+	}
+
+	ownerID, err := database.GetWishlistOwner(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wishlist owner. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist owner."})
+		context.Abort()
+		return nil, false
+	}
+
+	seen := map[uuid.UUID]bool{wishlistID: true}
+	for _, otherID := range requested {
+		if seen[otherID] {
+			continue
+		}
+		seen[otherID] = true
+
+		canEdit, err := userCanEditWishlist(userID, otherID)
+		if err != nil {
+			logger.Log.Error("Failed to verify wishlist access. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist access."})
+			context.Abort()
+			return nil, false
+		} else if !canEdit {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "You are not an owner or collaborator of that wishlist."})
+			context.Abort()
+			return nil, false
+		}
+
+		otherOwnerID, err := database.GetWishlistOwner(otherID)
+		if errors.Is(err, database.ErrWishlistNotFound) {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+			context.Abort()
+			return nil, false
+		} else if err != nil {
+			logger.Log.Error("Failed to get wishlist owner. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist owner."})
+			context.Abort()
+			return nil, false
+		} else if otherOwnerID != ownerID {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "A wish can only be on wishlists with the same owner."})
+			context.Abort()
+			return nil, false
+		}
+
+		uniqueWishName, err := database.VerifyUniqueWishNameInWishlist(name, otherID)
+		if err != nil {
+			logger.Log.Error("Failed to verify wish name. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wish name."})
+			context.Abort()
+			return nil, false
+		} else if !uniqueWishName {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wish with that name in that wishlist."})
+			context.Abort()
+			return nil, false
+		}
+
+		wishlistIDs = append(wishlistIDs, otherID)
+	}
+	return wishlistIDs, true
+}
+
+// GetNewWishPlacementOptions lists the wishlists a new wish on this one could
+// also be shown on: its owner's lists the caller may change.
+func GetNewWishPlacementOptions(context *gin.Context) {
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishlistID, err := utilities.ParseID(context.Param("wishlist_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wishlist ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wishlist ID."})
+		context.Abort()
+		return
+	}
+
+	canEdit, err := userCanEditWishlist(userID, wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to verify wishlist access. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist access."})
+		context.Abort()
+		return
+	} else if !canEdit {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You are not an owner or collaborator of this wishlist."})
+		context.Abort()
+		return
+	}
+
+	wishlistFound, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
+		context.Abort()
+		return
+	} else if !wishlistFound {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+		context.Abort()
+		return
+	}
+
+	options, _, err := wishPlacementOptions(userID, []models.Wishlist{wishlist})
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists for the wish. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the wishlists for the wish."})
+		context.Abort()
+		return
+	}
+
+	context.JSON(http.StatusOK, gin.H{"message": "Wishlists retrieved.", "wishlists": options})
 }
 
 // DeleteWish deletes a wish from every wishlist it is on, which takes the

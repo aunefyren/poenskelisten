@@ -43,7 +43,7 @@ Headless browser (frontend checks):
 npx playwright --version                                   # 1.56.1, headless Chromium only
 NODE_PATH=$(npm root -g) node check.js                     # scripts need NODE_PATH to require('playwright')
 ```
-Playwright for Node is installed globally. Confirm frontend changes in it before calling them done: build the binary into the session scratchpad and run it there with `web/` symlinked in, so `files/config.json` and the SQLite DB never land in the repo's `files/`.
+Playwright for Node is installed globally. Confirm frontend changes in it before calling them done: build the binary into the session scratchpad and run it there with `web/` symlinked in, so `files/config.json` and the SQLite DB never land in the repo's `files/`. Stop it by the PID listening on its port when done: `pkill -f` on its path also matches, and kills, the shell running the command, leaving the server up. Don't pass `-environment test` without `-testemail`: it's saved to `config.json`, and the next start refuses to load it.
 
 CI, the Docker image builds (scheduled, gated beta; releases) and fork behavior are described in `docs/ci.md`.
 

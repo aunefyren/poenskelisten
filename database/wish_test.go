@@ -906,3 +906,36 @@ func TestPlacementWritesFail(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateWishOnWishlists(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	first := createTestWishlist(t, owner.ID)
+	second := createTestWishlist(t, owner.ID)
+	category := wishCategory(t, first.ID, owner.ID)
+
+	wish := models.Wish{Name: "On two lists", Enabled: true, OwnerID: owner.ID, WishlistID: first.ID, CategoryID: &category.ID}
+	wish.ID = uuid.New()
+	if _, err := CreateWishOnWishlists(wish, []uuid.UUID{second.ID}); err != nil {
+		t.Fatalf("CreateWishOnWishlists error: %v", err)
+	}
+	if onFirst, _ := GetWishOnWishlist(wish.ID, first.ID); onFirst == nil || onFirst.CategoryID == nil || *onFirst.CategoryID != category.ID {
+		t.Errorf("wish on the first list = %+v, want its category", onFirst)
+	}
+	if onSecond, _ := GetWishOnWishlist(wish.ID, second.ID); onSecond == nil || onSecond.CategoryID != nil {
+		t.Errorf("wish on the second list = %+v, want it without a category", onSecond)
+	}
+
+	// A placement that can't be stored leaves no wish behind.
+	broken := models.Wish{Name: "Half placed", Enabled: true, OwnerID: owner.ID, WishlistID: first.ID}
+	broken.ID = uuid.New()
+	if _, err := CreateWishOnWishlists(broken, []uuid.UUID{second.ID, second.ID}); err == nil {
+		t.Fatal("CreateWishOnWishlists: expected an error for a repeated wishlist")
+	}
+	if stored, err := GetWishByWishID(broken.ID); err != nil || stored != nil {
+		t.Errorf("wish after a failed create = (%v, %v), want none", stored, err)
+	}
+	if placements := wishPlacements(t, broken.ID); len(placements) != 0 {
+		t.Errorf("placements after a failed create = %v, want none", placements)
+	}
+}

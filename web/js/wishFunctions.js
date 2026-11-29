@@ -528,7 +528,8 @@ function createWish(wishlistID, userID, currency, wishObjectBase64) {
             "url": "",
             "price": null,
             "category_id": null,
-            "category_name": ""
+            "category_name": "",
+            "also_wishlist_ids": []
         }
         wishObjectBase64 = toBASE64(JSON.stringify(wishObject))
         console.log("Remade object. Error: " + error)
@@ -585,11 +586,74 @@ function createWishTwo(wishlistID, userID, currency, wishObjectBase64) {
 
             ${categoryPickerHTML(selectedCategoryID)}
 
+            <div id="wish-also-on"></div>
+
             <button id="register-button" type="submit" href="/">Next</button>
         </form>
     `;
 
     toggleModal(html);
+    placeAlsoOnPicker(wishlistID, wishObject.also_wishlist_ids || []);
+}
+
+// The "also show on" checklist of a new wish: the owner's other wishlists
+// the user may change. It loads after the form, and stays empty when there
+// are none.
+function placeAlsoOnPicker(wishlistID, selectedIDs) {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                return;
+            }
+
+            var wrapper = document.getElementById("wish-also-on");
+            if(result.error || !wrapper) {
+                return;
+            }
+
+            var html = '';
+            for(var i = 0; i < result.wishlists.length; i++) {
+                var wishlist = result.wishlists[i];
+                if(wishlist.id == wishlistID || !wishlist.can_edit) {
+                    continue;
+                }
+                var checkboxID = 'wish-also-on-' + wishlist.id;
+                var checked = selectedIDs.indexOf(wishlist.id) >= 0 ? ' checked' : '';
+                html += '<div class="wish-wishlists-picker-row">';
+                html += `<input class="clickable wish-also-on-checkbox" type="checkbox" id="${checkboxID}" value="${wishlist.id}"${checked}>`;
+                html += `<label for="${checkboxID}" class="clickable">${escapeHTML(wishlist.name)}</label>`;
+                html += '</div>';
+            }
+
+            if(html != '') {
+                wrapper.innerHTML = '<label style="margin-top: 0.5em;">Also show on (optional):</label><br><div class="wish-wishlists-picker">' + html + '</div>';
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/wishlists/" + wishlistID + "/placement-options");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+}
+
+// Reads the "also show on" checklist into the wish object, unless it hasn't
+// loaded, in which case the earlier choice stands.
+function readAlsoOnSelection(wishObject) {
+    var checkboxes = document.querySelectorAll(".wish-also-on-checkbox");
+    if(checkboxes.length == 0) {
+        return;
+    }
+    wishObject.also_wishlist_ids = [];
+    for(var i = 0; i < checkboxes.length; i++) {
+        if(checkboxes[i].checked) {
+            wishObject.also_wishlist_ids.push(checkboxes[i].value);
+        }
+    }
 }
 
 function createWishThree(wishlistID, userID, wishObjectBase64) {
@@ -603,6 +667,7 @@ function createWishThree(wishlistID, userID, wishObjectBase64) {
         wishObject.url = wishURL
         wishObject.price = wishPrice
         readCategorySelection(wishObject)
+        readAlsoOnSelection(wishObject)
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
     }
@@ -646,7 +711,8 @@ function createWishFour(wishlistID, userID, wishObjectBase64){
                 "price": wishObject.price,
                 "image_data": result,
                 "category_id": wishObject.category_id ? wishObject.category_id : null,
-                "category_name": wishObject.category_name ? wishObject.category_name : ""
+                "category_name": wishObject.category_name ? wishObject.category_name : "",
+                "also_wishlist_ids": wishObject.also_wishlist_ids ? wishObject.also_wishlist_ids : []
             };
 
             var form_data = JSON.stringify(form_obj);
@@ -662,7 +728,8 @@ function createWishFour(wishlistID, userID, wishObjectBase64){
                 "price": wishObject.price,
                 "image_data": "",
                 "category_id": wishObject.category_id ? wishObject.category_id : null,
-                "category_name": wishObject.category_name ? wishObject.category_name : ""
+                "category_name": wishObject.category_name ? wishObject.category_name : "",
+                "also_wishlist_ids": wishObject.also_wishlist_ids ? wishObject.also_wishlist_ids : []
             };
 
         var form_data = JSON.stringify(form_obj);

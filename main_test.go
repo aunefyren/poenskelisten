@@ -1072,6 +1072,8 @@ func TestRoutesRefuseNilID(t *testing.T) {
 		{callerToken, "POST", "/api/auth/wishlists/" + nilID + "/un-collaborate", `{"user_id":"` + claimer.ID.String() + `"}`},
 		{callerToken, "POST", "/api/auth/wishlists/" + ownList + "/un-collaborate", `{"user_id":"` + nilID + `"}`},
 		{callerToken, "GET", "/api/auth/wishlists/" + nilID + "/categories", ""},
+		{callerToken, "GET", "/api/auth/wishlists/" + nilID + "/placement-options", ""},
+		{callerToken, "POST", "/api/auth/wishes?wishlist=" + ownList, `{"name":"Nil also list","also_wishlist_ids":["` + nilID + `"]}`},
 		{callerToken, "GET", "/api/auth/wishlists?group=" + nilID, ""},
 		{callerToken, "GET", "/api/auth/wishlists?notAMemberOfGroupID=" + nilID, ""},
 		{callerToken, "POST", "/api/auth/wishlists", `{"name":"Nil group list","date":"` + future + `","groups":["` + nilID + `"]}`},

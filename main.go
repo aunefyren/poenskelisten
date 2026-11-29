@@ -294,6 +294,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.POST("/wishlists/:wishlist_id", controllers.APIUpdateWishlist)
 
 			auth.GET("/wishlists/:wishlist_id/categories", controllers.APIGetWishlistCategories)
+			auth.GET("/wishlists/:wishlist_id/placement-options", controllers.GetNewWishPlacementOptions)
 
 			auth.GET("/wishes", controllers.GetWishesFromWishlist)
 			auth.POST("/wishes", controllers.RegisterWish)
