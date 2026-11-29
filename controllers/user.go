@@ -972,9 +972,9 @@ func APIDeleteUser(context *gin.Context) {
 		logger.Log.Error("Failed to delete profile image of deleted user. Error: " + err.Error())
 	}
 
-	// Their claims already count as free; releasing them lets others claim
-	// those wishes, which the one-claim-per-wish index would otherwise refuse.
-	if err := database.DisableWishClaimsOfUser(user.ID); err != nil {
+	// Their claims already count as free; taking them off frees the units
+	// for good and hands any claim they organized to whoever else is on it.
+	if err := database.LeaveWishClaimsOfUser(user.ID); err != nil {
 		logger.Log.Error("Failed to release the claims of deleted user. Error: " + err.Error())
 	}
 

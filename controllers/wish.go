@@ -192,29 +192,53 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 	}
 
 	// With hidden claimers, others only learn that a wish is claimed: the
-	// claimer's ID would name them through the member list. A claim made
-	// through another of the wish's lists is hidden the same way when the
-	// claimer can't see this one, or its viewers would learn who the claimer
-	// is through a list they don't share. The claimer keeps their ID, so they
-	// can tell the claim is theirs.
+	// claimer's ID would name them through the member list. Someone on a
+	// claim made through another of the wish's lists is hidden the same way
+	// when they can't see this one, or its viewers would learn who they are
+	// through a list they don't share. Each person on a claim is judged on
+	// their own, and the viewer keeps their own ID, so they can tell they're
+	// on it.
 	hideAllClaimers := wishlist.HideClaimers != nil && *wishlist.HideClaimers
-	for i, wishClaim := range wishClaimObject {
+	shown := map[uuid.UUID]models.UserMinimal{}
+	mask := func(claimer models.UserMinimal) (models.UserMinimal, error) {
+		if masked, ok := shown[claimer.ID]; ok {
+			return masked, nil
+		}
 		hide := hideAllClaimers
 		if !hide {
-			claimerCanView, err := userCanViewWishlist(wishClaim.User.ID, wishlist.ID)
+			claimerCanView, err := userCanViewWishlist(claimer.ID, wishlist.ID)
 			if err != nil {
-				logger.Log.Error("Failed to check whether the claimer of wish '" + wish.ID.String() + "' can see its wishlist. Returning. Error: " + err.Error())
-				return models.WishObject{}, err
+				return models.UserMinimal{}, err
 			}
 			hide = !claimerCanView
 		}
+		masked := claimer
 		if hide {
-			hidden := models.UserMinimal{FirstName: "Hidden", LastName: "User"}
-			if requestUserID != nil && wishClaim.User.ID == *requestUserID {
-				hidden.ID = *requestUserID
+			masked = models.UserMinimal{FirstName: "Hidden", LastName: "User"}
+			if requestUserID != nil && claimer.ID == *requestUserID {
+				masked.ID = *requestUserID
 			}
-			wishClaimObject[i].User = hidden
 		}
+		shown[claimer.ID] = masked
+		return masked, nil
+	}
+	for i := range wishClaimObject {
+		organizer, err := mask(wishClaimObject[i].User)
+		if err != nil {
+			logger.Log.Error("Failed to check whether a claimer of wish '" + wish.ID.String() + "' can see its wishlist. Returning. Error: " + err.Error())
+			return models.WishObject{}, err
+		}
+		wishClaimObject[i].User = organizer
+		participants := make([]models.UserMinimal, 0, len(wishClaimObject[i].Participants))
+		for _, participant := range wishClaimObject[i].Participants {
+			masked, err := mask(participant)
+			if err != nil {
+				logger.Log.Error("Failed to check whether a claimer of wish '" + wish.ID.String() + "' can see its wishlist. Returning. Error: " + err.Error())
+				return models.WishObject{}, err
+			}
+			participants = append(participants, masked)
+		}
+		wishClaimObject[i].Participants = participants
 	}
 
 	wishObject.Wishlists = []models.WishlistMinimal{}
@@ -1152,7 +1176,7 @@ func NotifyWishDeleted(wish models.Wish, from []models.Wishlist, remaining []mod
 // deletedWishNotifier is called once a wish is deleted; tests replace it.
 var deletedWishNotifier = notifyDeletedWishClaimers
 
-// notifyDeletedWishClaimers e-mails whoever claimed a deleted wish. It reads
+// notifyDeletedWishClaimers e-mails everyone on a claim of a deleted wish. It reads
 // the claims itself: a wish converted for no one in particular hides the
 // claimers of a list with hidden claimers. Each claimer is told about a
 // claimable list in from that they can see, so the e-mail never names a
@@ -1168,35 +1192,39 @@ func notifyDeletedWishClaimers(wish models.Wish, from []models.Wishlist, remaini
 
 	wishObject := models.WishObject{Name: wish.Name}
 	for _, wishClaim := range claims {
-		if !wishClaim.Enabled {
-			continue
+		for _, participant := range wishClaim.Participants {
+			notifyDeletedWishClaimer(participant.ID, wishObject, from, remaining)
 		}
+	}
+}
 
-		stillSeen, err := firstWishlistUserCanView(wishClaim.User.ID, remaining, false)
-		if err != nil {
-			logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
-			continue
-		} else if stillSeen != nil {
-			continue
-		}
+// notifyDeletedWishClaimer e-mails one person on a claim of a deleted wish,
+// unless they still see it on a list in remaining.
+func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject, from []models.Wishlist, remaining []models.Wishlist) {
+	stillSeen, err := firstWishlistUserCanView(claimerID, remaining, false)
+	if err != nil {
+		logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
+		return
+	} else if stillSeen != nil {
+		return
+	}
 
-		wishlist, err := firstWishlistUserCanView(wishClaim.User.ID, from, true)
-		if err != nil {
-			logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
-			continue
-		} else if wishlist == nil {
-			continue
-		}
+	wishlist, err := firstWishlistUserCanView(claimerID, from, true)
+	if err != nil {
+		logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
+		return
+	} else if wishlist == nil {
+		return
+	}
 
-		claimer, err := database.GetAllUserInformation(wishClaim.User.ID)
-		if err != nil {
-			logger.Log.Error("Failed to get the claimer of a deleted wish. Error: " + err.Error())
-			continue
-		}
-		wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
-		if err := utilities.SendSMTPDeletedClaimedWish(claimer, wishObject, wishlistObject); err != nil {
-			logger.Log.Error("Failed to e-mail the claimer of a deleted wish. Error: " + err.Error())
-		}
+	claimer, err := database.GetAllUserInformation(claimerID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claimer of a deleted wish. Error: " + err.Error())
+		return
+	}
+	wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
+	if err := utilities.SendSMTPDeletedClaimedWish(claimer, wishObject, wishlistObject); err != nil {
+		logger.Log.Error("Failed to e-mail the claimer of a deleted wish. Error: " + err.Error())
 	}
 }
 
@@ -1329,25 +1357,16 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	}
 
-	claimStatus, err := database.VerifyWishIsClaimed(wishID)
-	if err != nil {
-		logger.Log.Error("Failed to verify claim status. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify claim status."})
-		context.Abort()
-		return
-	} else if claimStatus {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Wish is already claimed."})
-		context.Abort()
-		return
-	}
-
 	var wishClaim models.WishClaim
 	wishClaim.UserID = userID
 	wishClaim.WishID = wishID
+	wishClaim.Quantity = 1
 	wishClaim.ID = uuid.New()
 
+	// Whether the wish is free is only known under the claim's lock, so the
+	// claim is simply attempted.
 	_, err = database.CreateWishClaimInDB(wishClaim)
-	if errors.Is(err, database.ErrWishAlreadyClaimed) {
+	if errors.Is(err, database.ErrWishAlreadyClaimed) || errors.Is(err, database.ErrAlreadyOnWishClaim) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Wish is already claimed."})
 		context.Abort()
 		return
@@ -1439,20 +1458,12 @@ func RemoveWishClaim(context *gin.Context) {
 		return
 	}
 
-	ownsClaim, err := database.VerifyUserOwnershipToWishClaimByWish(userID, wishID)
-	if err != nil {
-		logger.Log.Error("Failed to verify ownership of wish. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify ownership of wish."})
-		context.Abort()
-		return
-	} else if !ownsClaim {
+	err = database.LeaveWishClaim(wishID, userID)
+	if errors.Is(err, database.ErrWishClaimNotFound) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot unclaim a wish you haven't claimed."})
 		context.Abort()
 		return
-	}
-
-	err = database.DeleteWishClaimByUserAndWish(wishID, userID)
-	if err != nil {
+	} else if err != nil {
 		logger.Log.Error("Failed to delete claim. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete claim."})
 		context.Abort()

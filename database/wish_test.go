@@ -1,13 +1,18 @@
 package database
 
 import (
+	"database/sql"
 	"errors"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"aunefyren/poenskelisten/models"
 
 	"github.com/google/uuid"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // createWishForOwner inserts an enabled wish owned by ownerID. Unlike the
@@ -111,6 +116,32 @@ func TestVerifyUserOwnershipToWish(t *testing.T) {
 	}
 }
 
+// claimWish stores a claim of units of a wish by userID.
+func claimWish(wishID, userID uuid.UUID, units int) error {
+	claim := models.WishClaim{WishID: wishID, UserID: userID, Quantity: units}
+	claim.ID = uuid.New()
+	_, err := CreateWishClaimInDB(claim)
+	return err
+}
+
+// isOnClaim reports whether a user is on a live claim of a wish.
+func isOnClaim(t *testing.T, wishID, userID uuid.UUID) bool {
+	t.Helper()
+	claim, err := claimOfUser(Instance, wishID, userID)
+	if err != nil {
+		t.Fatalf("failed to look the claim up: %v", err)
+	}
+	return claim != nil
+}
+
+// setWishQuantity sets how many units of a wish its owner wants.
+func setWishQuantity(t *testing.T, wishID uuid.UUID, quantity int) {
+	t.Helper()
+	if err := Instance.Model(&models.Wish{}).Where("wishes.id = ?", wishID).Update("quantity", quantity).Error; err != nil {
+		t.Fatalf("failed to set the quantity: %v", err)
+	}
+}
+
 func TestWishClaimLifecycle(t *testing.T) {
 	setupTestDB(t)
 
@@ -119,52 +150,51 @@ func TestWishClaimLifecycle(t *testing.T) {
 	wishlist := createTestWishlist(t, owner.ID)
 	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Claimable")
 
-	// Not claimed to start with.
-	if claimed, err := VerifyWishIsClaimed(wish.ID); err != nil || claimed {
-		t.Fatalf("expected wish to be unclaimed (claimed=%v err=%v)", claimed, err)
+	if claims, err := GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
+		t.Fatalf("expected no claims to start with, got (%v, %v)", claims, err)
 	}
 
-	claim := models.WishClaim{
-		WishID:  wish.ID,
-		UserID:  claimer.ID,
-		Enabled: true,
-	}
+	claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID}
 	claim.ID = uuid.New()
 	created, err := CreateWishClaimInDB(claim)
 	if err != nil {
 		t.Fatalf("failed to create wish claim: %v", err)
 	}
-	if created.ID != claim.ID {
-		t.Fatalf("expected created claim to carry its ID, got %v", created.ID)
+	if created.ID != claim.ID || created.Quantity != 1 || created.State != models.WishClaimActive || !created.Enabled {
+		t.Fatalf("created claim = %+v, want its ID, 1 unit, active and enabled", created)
 	}
-
-	if claimed, err := VerifyWishIsClaimed(wish.ID); err != nil || !claimed {
-		t.Fatalf("expected wish to be claimed (claimed=%v err=%v)", claimed, err)
-	}
-	if ok, err := VerifyUserOwnershipToWishClaimByWish(claimer.ID, wish.ID); err != nil || !ok {
-		t.Fatalf("expected claimer to own the claim (ok=%v err=%v)", ok, err)
+	if !isOnClaim(t, wish.ID, claimer.ID) {
+		t.Fatal("expected the claimer to be on the claim")
 	}
 
 	claims, err := GetWishClaimFromWish(wish.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(claims) != 1 || claims[0].User.ID != claimer.ID {
-		t.Fatalf("expected one claim by the claimer, got %d", len(claims))
+	if len(claims) != 1 || claims[0].User.ID != claimer.ID || claims[0].Quantity != 1 ||
+		len(claims[0].Participants) != 1 || claims[0].Participants[0].ID != claimer.ID {
+		t.Fatalf("claims = %+v, want one claim of 1 unit with the claimer alone on it", claims)
 	}
 
-	if err := DeleteWishClaimByUserAndWish(wish.ID, claimer.ID); err != nil {
-		t.Fatalf("failed to delete claim: %v", err)
+	if err := LeaveWishClaim(wish.ID, claimer.ID); err != nil {
+		t.Fatalf("failed to leave the claim: %v", err)
 	}
-	if claimed, err := VerifyWishIsClaimed(wish.ID); err != nil || claimed {
-		t.Fatalf("expected wish to be unclaimed after delete (claimed=%v err=%v)", claimed, err)
+	if claims, err := GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
+		t.Fatalf("expected no claims after leaving, got (%v, %v)", claims, err)
+	}
+	var released models.WishClaim
+	if err := Instance.Where("wish_claims.id = ?", claim.ID).First(&released).Error; err != nil {
+		t.Fatal(err)
+	}
+	if released.State != models.WishClaimReleased || released.Enabled {
+		t.Errorf("left claim state = %q, enabled = %v; want released and disabled", released.State, released.Enabled)
 	}
 }
 
-// Unclaiming disables the claim row rather than deleting it, so after a
-// re-claim there's an old disabled row next to the new one. Unclaiming again
-// must only touch the live row.
-func TestDeleteWishClaimAfterReclaim(t *testing.T) {
+// A released claim stays as history, so after a re-claim there's an old
+// released row next to the new one. Leaving again must only touch the live
+// row.
+func TestLeaveWishClaimAfterReclaim(t *testing.T) {
 	setupTestDB(t)
 
 	owner := createTestUser(t)
@@ -173,119 +203,290 @@ func TestDeleteWishClaimAfterReclaim(t *testing.T) {
 	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Reclaimable")
 
 	for round := 1; round <= 2; round++ {
-		claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID, Enabled: true}
-		claim.ID = uuid.New()
-		if _, err := CreateWishClaimInDB(claim); err != nil {
+		if err := claimWish(wish.ID, claimer.ID, 1); err != nil {
 			t.Fatalf("round %d: failed to create wish claim: %v", round, err)
 		}
-		if err := DeleteWishClaimByUserAndWish(wish.ID, claimer.ID); err != nil {
-			t.Fatalf("round %d: failed to delete claim: %v", round, err)
+		if err := LeaveWishClaim(wish.ID, claimer.ID); err != nil {
+			t.Fatalf("round %d: failed to leave the claim: %v", round, err)
 		}
-		if claimed, err := VerifyWishIsClaimed(wish.ID); err != nil || claimed {
-			t.Fatalf("round %d: expected wish to be unclaimed (claimed=%v err=%v)", round, claimed, err)
+		if isOnClaim(t, wish.ID, claimer.ID) {
+			t.Fatalf("round %d: expected the claimer to be off the claim", round)
 		}
+	}
+	if err := LeaveWishClaim(wish.ID, claimer.ID); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("leaving with no claim err = %v, want ErrWishClaimNotFound", err)
 	}
 }
 
-// Two claims checked at once both find the wish free; the second insert is
-// turned away by the index rather than stored next to the first.
-func TestCreateWishClaimInDBRefusesASecondLiveClaim(t *testing.T) {
+func TestCreateWishClaimInDBRefusesWhenNoUnitsAreLeft(t *testing.T) {
 	setupTestDB(t)
 	owner, first, second := createTestUser(t), createTestUser(t), createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
 	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Contested")
 
-	claim := models.WishClaim{WishID: wish.ID, UserID: first.ID, Enabled: true}
-	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err != nil {
+	if err := claimWish(wish.ID, first.ID, 1); err != nil {
 		t.Fatalf("first claim: %v", err)
 	}
-	rival := models.WishClaim{WishID: wish.ID, UserID: second.ID, Enabled: true}
-	rival.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(rival); !errors.Is(err, ErrWishAlreadyClaimed) {
+	if err := claimWish(wish.ID, second.ID, 1); !errors.Is(err, ErrWishAlreadyClaimed) {
 		t.Fatalf("second claim err = %v, want ErrWishAlreadyClaimed", err)
 	}
 
 	// Once released, the wish can be claimed again.
-	if err := DeleteWishClaimByUserAndWish(wish.ID, first.ID); err != nil {
+	if err := LeaveWishClaim(wish.ID, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	rival.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(rival); err != nil {
+	if err := claimWish(wish.ID, second.ID, 1); err != nil {
 		t.Errorf("claim after release: %v", err)
 	}
 }
 
-// The index can only be added once the claims that would break it are gone:
-// all but the oldest live claim of a wish, and those of disabled accounts.
-func TestEnsureOneClaimPerWishReleasesConflictingClaims(t *testing.T) {
+func TestCreateWishClaimInDBCountsUnits(t *testing.T) {
 	setupTestDB(t)
-	if err := Instance.Exec("DROP INDEX idx_wish_claims_one_live").Error; err != nil {
-		t.Fatalf("failed to drop the index: %v", err)
-	}
-	owner, first, second, gone := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	owner, first, second, third := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
-	twice := createWishForOwner(t, wishlist.ID, owner.ID, "Claimed twice")
-	orphaned := createWishForOwner(t, wishlist.ID, owner.ID, "Claimed by a deleted account")
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Socks")
+	setWishQuantity(t, wish.ID, 3)
 
-	seed := func(wishID, userID uuid.UUID, at time.Time) uuid.UUID {
+	if err := claimWish(wish.ID, first.ID, 2); err != nil {
+		t.Fatalf("claim of 2 of 3: %v", err)
+	}
+	if err := claimWish(wish.ID, first.ID, 1); !errors.Is(err, ErrAlreadyOnWishClaim) {
+		t.Errorf("a second claim by the same user err = %v, want ErrAlreadyOnWishClaim", err)
+	}
+	if err := claimWish(wish.ID, second.ID, 2); !errors.Is(err, ErrWishAlreadyClaimed) {
+		t.Errorf("claim of 2 with 1 left err = %v, want ErrWishAlreadyClaimed", err)
+	}
+	// A claim of no units takes one.
+	if err := claimWish(wish.ID, second.ID, 0); err != nil {
+		t.Fatalf("claim of the last unit: %v", err)
+	}
+	if err := claimWish(wish.ID, third.ID, 1); !errors.Is(err, ErrWishAlreadyClaimed) {
+		t.Errorf("claim with none left err = %v, want ErrWishAlreadyClaimed", err)
+	}
+
+	claims, err := GetWishClaimFromWish(wish.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 2 || claims[0].User.ID != first.ID || claims[0].Quantity != 2 || claims[1].User.ID != second.ID || claims[1].Quantity != 1 {
+		t.Errorf("claims = %+v, want the first claimer's 2 units, then the second's 1", claims)
+	}
+
+	// A quantity lowered below what is claimed leaves nothing to claim.
+	setWishQuantity(t, wish.ID, 1)
+	if err := LeaveWishClaim(wish.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimWish(wish.ID, third.ID, 1); !errors.Is(err, ErrWishAlreadyClaimed) {
+		t.Errorf("claim on an over-claimed wish err = %v, want ErrWishAlreadyClaimed", err)
+	}
+}
+
+func TestCreateWishClaimInDBUnknownWish(t *testing.T) {
+	setupTestDB(t)
+	claimer := createTestUser(t)
+	if err := claimWish(uuid.New(), claimer.ID, 1); !errors.Is(err, ErrClaimedWishNotFound) {
+		t.Errorf("claim of a missing wish err = %v, want ErrClaimedWishNotFound", err)
+	}
+}
+
+// A claim of an account deleted before claims had participants holds no
+// units, as it did when claims of disabled accounts counted as free.
+func TestCreateWishClaimInDBIgnoresClaimsOfDisabledAccounts(t *testing.T) {
+	setupTestDB(t)
+	owner, gone, claimer := createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Orphaned")
+	if err := claimWish(wish.ID, gone.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := Instance.Model(&models.User{}).Where("users.id = ?", gone.ID).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if claims, err := GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
+		t.Errorf("claims = (%v, %v), want none shown for a deleted account", claims, err)
+	}
+	if err := claimWish(wish.ID, claimer.ID, 1); err != nil {
+		t.Errorf("the deleted account's wish can't be claimed: %v", err)
+	}
+}
+
+// Many claimers at once on separate connections: the lock must let exactly
+// as many through as there are units. A file database is used because the
+// in-memory one in setupTestDB has a single connection, which would
+// serialize the claims anyway.
+func TestCreateWishClaimInDBConcurrentClaims(t *testing.T) {
+	dbSQL, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "claims.db")+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		t.Fatalf("failed to open sqlite: %v", err)
+	}
+	t.Cleanup(func() { dbSQL.Close() })
+	instance, err := gorm.Open(sqlite.Dialector{Conn: dbSQL}, &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open gorm: %v", err)
+	}
+	if err := instance.AutoMigrate(allModels()...); err != nil {
+		t.Fatalf("failed to migrate: %v", err)
+	}
+	previous := Instance
+	Instance = instance
+	t.Cleanup(func() { Instance = previous })
+
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	for _, units := range []int{1, 3} {
+		wish := createWishForOwner(t, wishlist.ID, owner.ID, "Wanted")
+		setWishQuantity(t, wish.ID, units)
+		claimers := make([]models.User, 8)
+		for i := range claimers {
+			claimers[i] = createTestUser(t)
+		}
+
+		var wg sync.WaitGroup
+		results := make(chan error, len(claimers))
+		for _, claimer := range claimers {
+			wg.Go(func() { results <- claimWish(wish.ID, claimer.ID, 1) })
+		}
+		wg.Wait()
+		close(results)
+
+		succeeded := 0
+		for err := range results {
+			if err == nil {
+				succeeded++
+			} else if !errors.Is(err, ErrWishAlreadyClaimed) {
+				t.Errorf("quantity %d: unexpected claim error: %v", units, err)
+			}
+		}
+		if succeeded != units {
+			t.Errorf("quantity %d: %d claims succeeded, want %d", units, succeeded, units)
+		}
+	}
+}
+
+func TestLeaveWishClaimHandsTheClaimOver(t *testing.T) {
+	setupTestDB(t)
+	owner, organizer, partner := createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Shared")
+	claim := models.WishClaim{WishID: wish.ID, UserID: organizer.ID}
+	claim.ID = uuid.New()
+	if _, err := CreateWishClaimInDB(claim); err != nil {
+		t.Fatal(err)
+	}
+	joined := models.WishClaimParticipant{ClaimID: claim.ID, UserID: partner.ID}
+	joined.ID = uuid.New()
+	joined.CreatedAt = time.Now().Add(time.Minute)
+	if err := Instance.Create(&joined).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := LeaveWishClaim(wish.ID, organizer.ID); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := GetWishClaimFromWish(wish.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 1 || claims[0].User.ID != partner.ID || len(claims[0].Participants) != 1 {
+		t.Fatalf("claims = %+v, want the partner alone on the claim as its organizer", claims)
+	}
+
+	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claims, err := GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
+		t.Errorf("claims = (%v, %v), want none once the last participant left", claims, err)
+	}
+}
+
+func TestLeaveWishClaimsOfUser(t *testing.T) {
+	setupTestDB(t)
+	owner, claimer := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	first := createWishForOwner(t, wishlist.ID, owner.ID, "Released")
+	second := createWishForOwner(t, wishlist.ID, owner.ID, "Also released")
+	for _, wish := range []models.Wish{first, second} {
+		if err := claimWish(wish.ID, claimer.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := LeaveWishClaimsOfUser(claimer.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, wish := range []models.Wish{first, second} {
+		if isOnClaim(t, wish.ID, claimer.ID) {
+			t.Errorf("claim of %q still live", wish.Name)
+		}
+	}
+}
+
+// MigrateWishClaims takes a database an older version ran against: the
+// one-claim index, claims nobody is on, a claim released the old way and one
+// of a deleted account. Running it twice must be harmless.
+func TestMigrateWishClaims(t *testing.T) {
+	setupTestDB(t)
+	if err := Instance.Exec("CREATE UNIQUE INDEX idx_wish_claims_one_live ON wish_claims (wish_id) WHERE enabled AND deleted_at IS NULL").Error; err != nil {
+		t.Fatalf("failed to add the old index: %v", err)
+	}
+	owner, kept, gone := createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	held := createWishForOwner(t, wishlist.ID, owner.ID, "Held")
+	dropped := createWishForOwner(t, wishlist.ID, owner.ID, "Dropped")
+	orphaned := createWishForOwner(t, wishlist.ID, owner.ID, "Orphaned")
+
+	// An older version writes claims without participants, and releases
+	// them by clearing enabled; the state column's default makes them all
+	// active.
+	seed := func(wishID, userID uuid.UUID, enabled bool) uuid.UUID {
+		t.Helper()
 		claim := models.WishClaim{WishID: wishID, UserID: userID, Enabled: true}
 		claim.ID = uuid.New()
-		claim.CreatedAt = at
 		if err := Instance.Create(&claim).Error; err != nil {
 			t.Fatalf("failed to seed claim: %v", err)
 		}
+		if !enabled {
+			if err := Instance.Model(&claim).Update("enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		return claim.ID
 	}
-	now := time.Now()
-	oldest := seed(twice.ID, first.ID, now.Add(-time.Hour))
-	newer := seed(twice.ID, second.ID, now)
-	ofDeleted := seed(orphaned.ID, gone.ID, now)
-	if err := Instance.Model(&models.User{}).Where("id = ?", gone.ID).Update("enabled", false).Error; err != nil {
+	heldID := seed(held.ID, kept.ID, true)
+	droppedID := seed(dropped.ID, kept.ID, false)
+	orphanedID := seed(orphaned.ID, gone.ID, true)
+	if err := Instance.Model(&models.User{}).Where("users.id = ?", gone.ID).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	for round := 1; round <= 2; round++ {
-		if err := EnsureOneClaimPerWish(); err != nil {
+		if err := MigrateWishClaims(); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
 	}
-	for id, want := range map[uuid.UUID]bool{oldest: true, newer: false, ofDeleted: false} {
+
+	if Instance.Migrator().HasIndex(&models.WishClaim{}, "idx_wish_claims_one_live") {
+		t.Error("the one-claim index is still there")
+	}
+	for id, want := range map[uuid.UUID]string{heldID: models.WishClaimActive, droppedID: models.WishClaimReleased, orphanedID: models.WishClaimReleased} {
 		var claim models.WishClaim
-		if err := Instance.Where("id = ?", id).First(&claim).Error; err != nil {
+		if err := Instance.Where("wish_claims.id = ?", id).First(&claim).Error; err != nil {
 			t.Fatal(err)
 		}
-		if claim.Enabled != want {
-			t.Errorf("claim %s enabled = %v, want %v", id, claim.Enabled, want)
+		if claim.State != want || claim.Enabled != (want == models.WishClaimActive) {
+			t.Errorf("claim %s state = %q, enabled = %v; want %q", id, claim.State, claim.Enabled, want)
 		}
 	}
-	claim := models.WishClaim{WishID: orphaned.ID, UserID: second.ID, Enabled: true}
-	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err != nil {
-		t.Errorf("the deleted account's wish can't be claimed: %v", err)
-	}
-	claim = models.WishClaim{WishID: twice.ID, UserID: second.ID, Enabled: true}
-	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); !errors.Is(err, ErrWishAlreadyClaimed) {
-		t.Errorf("claim on a claimed wish err = %v, want ErrWishAlreadyClaimed", err)
-	}
-}
-
-func TestDisableWishClaimsOfUser(t *testing.T) {
-	setupTestDB(t)
-	owner, claimer := createTestUser(t), createTestUser(t)
-	wishlist := createTestWishlist(t, owner.ID)
-	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Released")
-	claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID, Enabled: true}
-	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err != nil {
+	var participants []models.WishClaimParticipant
+	if err := Instance.Find(&participants).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := DisableWishClaimsOfUser(claimer.ID); err != nil {
-		t.Fatal(err)
+	if len(participants) != 1 || participants[0].ClaimID != heldID || participants[0].UserID != kept.ID {
+		t.Errorf("participants = %+v, want only the claimer on the live claim", participants)
 	}
-	if mine, err := VerifyUserOwnershipToWishClaimByWish(claimer.ID, wish.ID); err != nil || mine {
-		t.Errorf("claim still live (mine=%v, err=%v)", mine, err)
+	if claims, err := GetWishClaimFromWish(held.ID); err != nil || len(claims) != 1 || claims[0].User.ID != kept.ID {
+		t.Errorf("claims of the held wish = (%+v, %v), want the claimer's", claims, err)
 	}
 }
 
@@ -386,17 +587,13 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 			_, err := VerifyUserOwnershipToWish(uuid.New(), uuid.New())
 			return err
 		},
-		"VerifyUserOwnershipToWishClaimByWish": func() error {
-			_, err := VerifyUserOwnershipToWishClaimByWish(uuid.New(), uuid.New())
-			return err
+		"LeaveWishClaim": func() error {
+			return LeaveWishClaim(uuid.New(), uuid.New())
 		},
-		"VerifyWishIsClaimed": func() error {
-			_, err := VerifyWishIsClaimed(uuid.New())
-			return err
+		"LeaveWishClaimsOfUser": func() error {
+			return LeaveWishClaimsOfUser(uuid.New())
 		},
-		"DeleteWishClaimByUserAndWish": func() error {
-			return DeleteWishClaimByUserAndWish(uuid.New(), uuid.New())
-		},
+		"MigrateWishClaims": MigrateWishClaims,
 		"CreateWishInDB": func() error {
 			_, err := CreateWishInDB(models.Wish{})
 			return err
@@ -466,11 +663,8 @@ func TestWishLookupsWithNoMatch(t *testing.T) {
 	if claims, err := GetWishClaimFromWish(missing); err != nil || claims == nil || len(claims) != 0 {
 		t.Errorf("GetWishClaimFromWish = (%v, %v), want an empty non-nil slice", claims, err)
 	}
-	if owns, err := VerifyUserOwnershipToWishClaimByWish(uuid.New(), missing); err != nil || owns {
-		t.Errorf("VerifyUserOwnershipToWishClaimByWish = (%v, %v), want (false, nil)", owns, err)
-	}
-	if err := DeleteWishClaimByUserAndWish(missing, uuid.New()); err == nil {
-		t.Error("DeleteWishClaimByUserAndWish: expected error when no claim matches")
+	if err := LeaveWishClaim(missing, uuid.New()); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("LeaveWishClaim = %v, want ErrWishClaimNotFound", err)
 	}
 }
 
@@ -496,6 +690,8 @@ func TestGetWishClaimFromWishClaimerLookupFails(t *testing.T) {
 
 func TestWishCreatesRejectWrongRowCount(t *testing.T) {
 	setupTestDB(t)
+	owner := createTestUser(t)
+	claimed := createWishForOwner(t, createTestWishlist(t, owner.ID).ID, owner.ID, "w")
 	forceRowsAffected(t, "create", "wishes", 0)
 	forceRowsAffected(t, "create", "wish_claims", 0)
 
@@ -504,7 +700,7 @@ func TestWishCreatesRejectWrongRowCount(t *testing.T) {
 	if _, err := CreateWishInDB(wish); err == nil || err.Error() != "Wish not added to database." {
 		t.Errorf("CreateWishInDB error = %v, want \"Wish not added to database.\"", err)
 	}
-	claim := models.WishClaim{WishID: uuid.New(), UserID: uuid.New(), Enabled: true}
+	claim := models.WishClaim{WishID: claimed.ID, UserID: uuid.New()}
 	claim.ID = uuid.New()
 	if _, err := CreateWishClaimInDB(claim); err == nil || err.Error() != "WishClaim not added to database." {
 		t.Errorf("CreateWishClaimInDB error = %v, want \"WishClaim not added to database.\"", err)
@@ -937,5 +1133,110 @@ func TestCreateWishOnWishlists(t *testing.T) {
 	}
 	if placements := wishPlacements(t, broken.ID); len(placements) != 0 {
 		t.Errorf("placements after a failed create = %v, want none", placements)
+	}
+}
+
+// Each statement of the claim writes can fail; the write reports it and, being
+// one transaction, leaves the claims as they were.
+func TestWishClaimWritesReportFaults(t *testing.T) {
+	type fixture struct {
+		wish            models.Wish
+		claimer, second models.User
+	}
+	setup := func(t *testing.T, claimed bool) fixture {
+		setupTestDB(t)
+		owner := createTestUser(t)
+		f := fixture{wish: createWishForOwner(t, createTestWishlist(t, owner.ID).ID, owner.ID, "Wanted"), claimer: createTestUser(t), second: createTestUser(t)}
+		if claimed {
+			if err := claimWish(f.wish.ID, f.claimer.ID, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return f
+	}
+	cases := []struct {
+		name    string
+		claimed bool
+		kind    string
+		table   string
+		skip    int
+		call    func(f fixture) error
+	}{
+		{name: "claim: lock", kind: "update", table: "wishes", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "claim: own claim", kind: "query", table: "wish_claims", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "claim: quantity", kind: "query", table: "wishes", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "claim: units", kind: "query", table: "wish_claims", skip: 1, call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "claim: participant", kind: "create", table: "wish_claim_participants", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "read: participants", claimed: true, kind: "query", table: "wish_claim_participants", call: func(f fixture) error {
+			_, err := GetWishClaimFromWish(f.wish.ID)
+			return err
+		}},
+		{name: "leave: lock", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return LeaveWishClaim(f.wish.ID, f.claimer.ID) }},
+		{name: "leave: own claim", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return LeaveWishClaim(f.wish.ID, f.claimer.ID) }},
+		{name: "leave: remove", claimed: true, kind: "delete", table: "wish_claim_participants", call: func(f fixture) error { return LeaveWishClaim(f.wish.ID, f.claimer.ID) }},
+		{name: "leave: who is left", claimed: true, kind: "query", table: "wish_claim_participants", call: func(f fixture) error { return LeaveWishClaim(f.wish.ID, f.claimer.ID) }},
+		{name: "leave all: claims", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return LeaveWishClaimsOfUser(f.claimer.ID) }},
+		{name: "leave all: leave", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return LeaveWishClaimsOfUser(f.claimer.ID) }},
+		{name: "migrate: released", claimed: true, kind: "update", table: "wish_claims", call: func(f fixture) error { return MigrateWishClaims() }},
+		{name: "migrate: unattended", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return MigrateWishClaims() }},
+		{name: "migrate: departed", claimed: true, kind: "query", table: "wish_claims", skip: 1, call: func(f fixture) error { return MigrateWishClaims() }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := setup(t, c.claimed)
+			before := snapshotTables(t)
+			injectFaultOnce(t, c.kind, c.table, c.skip)
+			if err := c.call(f); !errors.Is(err, errInjected) {
+				t.Errorf("err = %v, want the injected fault", err)
+			}
+			if after := snapshotTables(t); after != before {
+				t.Errorf("a failed write changed the database:\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+
+	// Claims left behind by an older version get a participant, and that
+	// insert can fail too.
+	t.Run("migrate: backfill", func(t *testing.T) {
+		f := setup(t, false)
+		claim := models.WishClaim{WishID: f.wish.ID, UserID: f.claimer.ID, Enabled: true}
+		claim.ID = uuid.New()
+		if err := Instance.Create(&claim).Error; err != nil {
+			t.Fatal(err)
+		}
+		injectFault(t, "create", "wish_claim_participants", 0)
+		if err := MigrateWishClaims(); !errors.Is(err, errInjected) {
+			t.Errorf("err = %v, want the injected fault", err)
+		}
+	})
+	t.Run("migrate: departed leave", func(t *testing.T) {
+		f := setup(t, true)
+		if err := Instance.Model(&models.User{}).Where("users.id = ?", f.claimer.ID).Update("enabled", false).Error; err != nil {
+			t.Fatal(err)
+		}
+		injectFault(t, "update", "wishes", 0)
+		if err := MigrateWishClaims(); !errors.Is(err, errInjected) {
+			t.Errorf("err = %v, want the injected fault", err)
+		}
+	})
+}
+
+// injectFaultOnce is injectFault for a single statement: the (skip+1)th of
+// its kind against table fails and later ones run, so a test can read the
+// table back afterwards.
+func injectFaultOnce(t *testing.T, kind, table string, skip int) {
+	t.Helper()
+	seen := 0
+	err := registerCallback(kind, false, func(db *gorm.DB) {
+		if db.Statement.Table != table {
+			return
+		}
+		seen++
+		if seen == skip+1 {
+			db.AddError(errInjected)
+		}
+	})
+	if err != nil {
+		t.Fatalf("failed to register fault callback: %v", err)
 	}
 }
