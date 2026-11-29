@@ -357,6 +357,7 @@ func RemoveFromGroup(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	releaseLostClaimsOnWishlists(wishlistIDsOfGroup(groupIDInt)...)
 
 	// Get updated list of groups with owner
 	groupsWithOwner, err := GetGroupObjects(userID)
@@ -450,6 +451,7 @@ func RemoveSelfFromGroup(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	releaseLostClaimsOnWishlists(wishlistIDsOfGroup(groupIDInt)...)
 
 	// Get updated list of groups with owner
 	groupsWithOwner, err := GetGroupObjects(userID)
@@ -510,6 +512,9 @@ func DeleteGroup(context *gin.Context) {
 		return
 	}
 
+	// Read before the group is disabled, which hides its wishlists.
+	sharedWishlistIDs := wishlistIDsOfGroup(groupIDInt)
+
 	// Set the group to disabled in the database
 	err = database.DeleteGroup(groupIDInt)
 	if err != nil {
@@ -518,6 +523,7 @@ func DeleteGroup(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	releaseLostClaimsOnWishlists(sharedWishlistIDs...)
 
 	// Get updated list of groups with owner
 	groupsWithOwner, err := GetGroupObjects(userID)

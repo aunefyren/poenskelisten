@@ -209,19 +209,34 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 	}
 
 	// With hidden claimers, others only learn that a wish is claimed: the
-	// claimer's ID would name them through the member list. Someone on a
-	// claim made through another of the wish's lists is hidden the same way
-	// when they can't see this one, or its viewers would learn who they are
-	// through a list they don't share. Each person on a claim is judged on
-	// their own, and the viewer keeps their own ID, so they can tell they're
-	// on it.
+	// claimer's ID would name them through the member list. People buying it
+	// together still see each other, so they can work out who pays what. Someone
+	// on a claim made through another of the wish's lists is hidden the same
+	// way when they can't see this one, or its viewers would learn who they are
+	// through a list they don't share; that holds even between people on the
+	// same claim. Each person on a claim is judged on their own, and the viewer
+	// keeps their own ID, so they can tell they're on it. A user is on at most
+	// one live claim of a wish, so whether a claimer shares the viewer's
+	// claim doesn't depend on which claim they appear on.
 	hideAllClaimers := wishlist.HideClaimers != nil && *wishlist.HideClaimers
+	coBuyers := map[uuid.UUID]bool{}
+	if requestUserID != nil {
+		for _, claim := range wishClaimObject {
+			onIt := false
+			for _, participant := range claim.Participants {
+				onIt = onIt || participant.ID == *requestUserID
+			}
+			for _, participant := range claim.Participants {
+				coBuyers[participant.ID] = coBuyers[participant.ID] || onIt
+			}
+		}
+	}
 	shown := map[uuid.UUID]models.UserMinimal{}
 	mask := func(claimer models.UserMinimal) (models.UserMinimal, error) {
 		if masked, ok := shown[claimer.ID]; ok {
 			return masked, nil
 		}
-		hide := hideAllClaimers
+		hide := hideAllClaimers && !coBuyers[claimer.ID]
 		if !hide {
 			claimerCanView, err := userCanViewWishlist(claimer.ID, wishlist.ID)
 			if err != nil {
@@ -817,6 +832,8 @@ func AddWishToWishlist(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	// Whoever owns or collaborates on the new list now manages the wish.
+	releaseLostClaims(wish.ID)
 
 	respondWishPlacementOptions(context, http.StatusCreated, "Wish added to wishlist.", userID, *wish, append(wishlists, wishlist))
 }
@@ -944,8 +961,14 @@ func RemoveWishFromWishlist(context *gin.Context) {
 		context.JSON(http.StatusOK, gin.H{"message": "Wish removed from wishlist.", "wish_deleted": false, "wishlists": []models.WishPlacementObject{}, "hidden_wishlists": 0})
 	}
 
-	// Claimers who could only see the wish here have lost sight of it.
-	NotifyWishDeleted(*wish, []models.Wishlist{wishlist}, remaining)
+	// Claimers who could only see the wish here have lost sight of it: they
+	// come off their claims, which would otherwise hold on the lists the wish
+	// is still on, and are told.
+	released, err := releaseClaimsOfThoseWhoLostSight(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to release the claims of those who lost sight of wish '" + wishID.String() + "'. Error: " + err.Error())
+	}
+	NotifyClaimsReleased(*wish, []models.Wishlist{wishlist}, remaining, released)
 }
 
 // loadWishForPlacementChange reads the wish in the request and its
@@ -1251,14 +1274,15 @@ func notifyDeletedWishClaimers(wish models.Wish, from []models.Wishlist, remaini
 	wishObject := models.WishObject{Name: wish.Name}
 	for _, wishClaim := range claims {
 		for _, participant := range wishClaim.Participants {
-			notifyDeletedWishClaimer(participant.ID, wishObject, from, remaining)
+			notifyDeletedWishClaimer(participant.ID, wishObject, from, remaining, false)
 		}
 	}
 }
 
 // notifyDeletedWishClaimer e-mails one person on a claim of a deleted wish,
-// unless they still see it on a list in remaining.
-func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject, from []models.Wishlist, remaining []models.Wishlist) {
+// unless they still see it on a list in remaining. released says their claim
+// was released.
+func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject, from []models.Wishlist, remaining []models.Wishlist, released bool) {
 	stillSeen, err := firstWishlistUserCanView(claimerID, remaining, false)
 	if err != nil {
 		logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
@@ -1281,9 +1305,116 @@ func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject,
 		return
 	}
 	wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
-	if err := utilities.SendSMTPDeletedClaimedWish(claimer, wishObject, wishlistObject); err != nil {
+	if err := utilities.SendSMTPDeletedClaimedWish(claimer, wishObject, wishlistObject, released); err != nil {
 		logger.Log.Error("Failed to e-mail the claimer of a deleted wish. Error: " + err.Error())
 	}
+}
+
+// NotifyClaimsReleased e-mails, in the background and only when e-mail is
+// set up, the people releaseClaimsOfThoseWhoLostSight took off their claims
+// of a wish when it left the wishlists in from, as the deleted-wish e-mail
+// does, adding that their claim was released. Anyone who still sees the wish
+// on a list in remaining isn't told.
+func NotifyClaimsReleased(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
+	if config.ConfigFile.SMTPEnabled && len(released) > 0 {
+		go claimsReleasedNotifier(wish, from, remaining, released)
+	}
+}
+
+// claimsReleasedNotifier is called once claims of a wish are released; tests
+// replace it.
+var claimsReleasedNotifier = notifyReleasedWishClaimers
+
+func notifyReleasedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
+	wishObject := models.WishObject{Name: wish.Name}
+	for _, claimerID := range released {
+		notifyDeletedWishClaimer(claimerID, wishObject, from, remaining, true)
+	}
+}
+
+// releaseClaimsOfThoseWhoLostSight takes everyone off their live claim of a
+// wish who can no longer see any of its wishlists, or who has come to own or
+// collaborate on one of them (#205). Either way the claim would go on holding
+// units on the lists the wish is still on while its claimer can't release
+// it, having no list to see it through, or isn't shown it, managing the wish.
+// It returns who was taken off. A deleted wish has no wishlists, so everyone
+// on its claims is.
+func releaseClaimsOfThoseWhoLostSight(wishID uuid.UUID) ([]uuid.UUID, error) {
+	released := []uuid.UUID{}
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil {
+		return released, err
+	} else if len(claims) == 0 {
+		return released, nil
+	}
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		return released, err
+	}
+
+	for _, claim := range claims {
+		for _, participant := range claim.Participants {
+			manages, err := database.UserManagesAnyWishlistOfWish(participant.ID, wishID)
+			if err != nil {
+				return released, err
+			}
+			if !manages {
+				seen, err := firstWishlistUserCanView(participant.ID, wishlists, false)
+				if err != nil {
+					return released, err
+				} else if seen != nil {
+					continue
+				}
+			}
+			if err := database.LeaveWishClaim(wishID, participant.ID); errors.Is(err, database.ErrWishClaimNotFound) {
+				continue
+			} else if err != nil {
+				return released, err
+			}
+			released = append(released, participant.ID)
+		}
+	}
+	return released, nil
+}
+
+// releaseLostClaims runs releaseClaimsOfThoseWhoLostSight for each wish
+// after a change that may have taken it out of its claimers' sight. The
+// change has been made, so a failure is only logged; the claims are released
+// the next time the wish's lists change.
+func releaseLostClaims(wishIDs ...uuid.UUID) {
+	for _, wishID := range wishIDs {
+		if _, err := releaseClaimsOfThoseWhoLostSight(wishID); err != nil {
+			logger.Log.Error("Failed to release the claims of those who lost sight of wish '" + wishID.String() + "'. Error: " + err.Error())
+		}
+	}
+}
+
+// releaseLostClaimsOnWishlists runs releaseLostClaims for the claimed wishes
+// on the wishlists, after their sharing or collaborators changed. Nobody is
+// e-mailed: these changes never have been.
+func releaseLostClaimsOnWishlists(wishlistIDs ...uuid.UUID) {
+	wishIDs, err := database.GetClaimedWishIDsOnWishlists(wishlistIDs)
+	if err != nil {
+		logger.Log.Error("Failed to get the claimed wishes on changed wishlists. Error: " + err.Error())
+		return
+	}
+	releaseLostClaims(wishIDs...)
+}
+
+// wishlistIDsOfGroup returns the IDs of the wishlists shared with a group,
+// for releaseLostClaimsOnWishlists once the group changes. A failure is
+// logged and gives none.
+func wishlistIDsOfGroup(groupID uuid.UUID) []uuid.UUID {
+	wishlists, err := database.GetWishlistsFromGroup(groupID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists of group '" + groupID.String() + "'. Error: " + err.Error())
+		return nil
+	}
+	wishlistIDs := make([]uuid.UUID, 0, len(wishlists))
+	for _, wishlist := range wishlists {
+		wishlistIDs = append(wishlistIDs, wishlist.ID)
+	}
+	return wishlistIDs
 }
 
 // NotifyWishQuantityLowered e-mails, in the background and only when e-mail
@@ -1423,22 +1554,35 @@ func RegisterWishClaim(context *gin.Context) {
 	respondToClaimChange(context, http.StatusCreated, "Wish claimed.", wishClaimRequest, wishlistObject.ID, userID)
 }
 
-// UpdateWishClaim changes how many units the caller's claim of a wish
-// covers, to the body's "quantity", through one of the wish's wishlists as
-// RegisterWishClaim picks it.
+// UpdateWishClaim changes the caller's claim of a wish, through one of the
+// wish's wishlists as RegisterWishClaim picks it: how many units it covers
+// when the body has "quantity", and whether others may join it when it has
+// "open_to_join". Fields left out stay as they are.
 func UpdateWishClaim(context *gin.Context) {
 	userID, wishID, wishClaimRequest, wishlistObject, ok := checkClaimRequest(context)
 	if !ok {
 		return
 	}
 
-	err := database.UpdateWishClaimQuantity(wishID, userID, max(wishClaimRequest.Quantity, 1))
+	// checkClaimRequest has refused any quantity but 0 (left out) or a valid
+	// one.
+	var quantity *int
+	if wishClaimRequest.Quantity != 0 {
+		quantity = &wishClaimRequest.Quantity
+	}
+	if quantity == nil && wishClaimRequest.OpenToJoin == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Nothing to change on the claim."})
+		context.Abort()
+		return
+	}
+
+	err := database.UpdateWishClaim(wishID, userID, quantity, wishClaimRequest.OpenToJoin)
 	if errors.Is(err, database.ErrWishClaimNotFound) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
 		context.Abort()
 		return
 	} else if errors.Is(err, database.ErrNotWishClaimOrganizer) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change how many it covers."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change it."})
 		context.Abort()
 		return
 	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
@@ -1453,6 +1597,131 @@ func UpdateWishClaim(context *gin.Context) {
 	}
 
 	respondToClaimChange(context, http.StatusOK, "Claim updated.", wishClaimRequest, wishlistObject.ID, userID)
+}
+
+// JoinWishClaim puts the caller on the open claim named by the body's
+// "claim_id" (POST /wishes/:id/claim/join), through one of the wish's
+// wishlists as RegisterWishClaim picks it. claim_id is required: a wish that
+// wants several units can have several claims open at once, so the server
+// never picks one. The caller must be able to claim the wish themselves, so
+// every check RegisterWishClaim makes applies. Joining doesn't change how
+// many units the claim covers, so it works on a wish with none left. The
+// claim's organizer is e-mailed.
+func JoinWishClaim(context *gin.Context) {
+	userID, wishID, wishClaimRequest, wishlistObject, ok := checkClaimRequest(context)
+	if !ok {
+		return
+	} else if wishClaimRequest.ClaimID == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Choose the claim to join."})
+		context.Abort()
+		return
+	}
+
+	err := database.JoinWishClaim(wishID, *wishClaimRequest.ClaimID, userID)
+	if errors.Is(err, database.ErrAlreadyOnWishClaim) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You are already on a claim of this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrJoinedClaimNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find that claim on this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrWishClaimNotOpen) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "That claim isn't open to others."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to join claim. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to join claim."})
+		context.Abort()
+		return
+	}
+
+	NotifyWishClaimJoined(wishID, *wishClaimRequest.ClaimID, userID)
+	respondToClaimChange(context, http.StatusCreated, "You joined the claim.", wishClaimRequest, wishlistObject.ID, userID)
+}
+
+// NotifyWishClaimJoined e-mails, in the background and only when e-mail is
+// set up, the organizer of a claim someone just joined.
+func NotifyWishClaimJoined(wishID uuid.UUID, claimID uuid.UUID, joinerID uuid.UUID) {
+	if config.ConfigFile.SMTPEnabled {
+		go claimJoinedNotifier(wishID, claimID, joinerID)
+	}
+}
+
+// claimJoinedNotifier is called once someone joins a claim; tests replace it.
+var claimJoinedNotifier = notifyClaimOrganizerOfJoin
+
+// sendJoinedClaimMail sends the e-mail notifyClaimOrganizerOfJoin writes;
+// tests replace it to see whom it names.
+var sendJoinedClaimMail = utilities.SendSMTPJoinedClaim
+
+// notifyClaimOrganizerOfJoin e-mails the organizer of a claim that someone
+// joined it, naming a claimable list of the wish's that the organizer can
+// see. The joiner is named only when they can see that list too, as
+// ConvertWishToWishObject would show them there to a fellow buyer; otherwise
+// the e-mail says someone joined.
+func notifyClaimOrganizerOfJoin(wishID uuid.UUID, claimID uuid.UUID, joinerID uuid.UUID) {
+	wish, err := database.GetWishByWishID(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get a wish whose claim was joined. Error: " + err.Error())
+		return
+	} else if wish == nil {
+		return
+	}
+
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claims of a wish whose claim was joined. Error: " + err.Error())
+		return
+	}
+	var joined *models.WishClaimObject
+	for i := range claims {
+		if claims[i].ID == claimID {
+			joined = &claims[i]
+		}
+	}
+	// The claim may have ended, or the joiner have taken it over, since.
+	if joined == nil || joined.User.ID == joinerID {
+		return
+	}
+
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists of a wish whose claim was joined. Error: " + err.Error())
+		return
+	}
+	wishlist, err := firstWishlistUserCanView(joined.User.ID, wishlists, true)
+	if err != nil {
+		logger.Log.Error("Failed to check what the organizer of a joined claim can see. Error: " + err.Error())
+		return
+	} else if wishlist == nil {
+		return
+	}
+
+	joinerName := ""
+	joinerCanView, err := userCanViewWishlist(joinerID, wishlist.ID)
+	if err != nil {
+		logger.Log.Error("Failed to check what the joiner of a claim can see. Error: " + err.Error())
+		return
+	} else if joinerCanView {
+		for _, participant := range joined.Participants {
+			if participant.ID == joinerID {
+				joinerName = strings.TrimSpace(participant.FirstName + " " + participant.LastName)
+			}
+		}
+	}
+
+	organizer, err := database.GetAllUserInformation(joined.User.ID)
+	if err != nil {
+		logger.Log.Error("Failed to get the organizer of a joined claim. Error: " + err.Error())
+		return
+	}
+	wishObject := models.WishObject{Name: wish.Name}
+	wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
+	if err := sendJoinedClaimMail(organizer, wishObject, wishlistObject, joinerName); err != nil {
+		logger.Log.Error("Failed to e-mail the organizer of a joined claim. Error: " + err.Error())
+	}
 }
 
 // unitsUnavailableMessage tells a claimer how many units of a wish they could
@@ -1490,7 +1759,8 @@ func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID
 		return
 	}
 	wishClaimRequest = request
-	if wishClaimRequest.WishlistID != nil && utilities.HasNilID(*wishClaimRequest.WishlistID) {
+	if (wishClaimRequest.WishlistID != nil && utilities.HasNilID(*wishClaimRequest.WishlistID)) ||
+		(wishClaimRequest.ClaimID != nil && utilities.HasNilID(*wishClaimRequest.ClaimID)) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse request."})
 		context.Abort()
 		return
@@ -1602,8 +1872,13 @@ func ValidWishQuantity(quantity int) bool {
 	return quantity >= 1 && quantity <= MaxWishQuantity
 }
 
-// RemoveWishClaim takes back the caller's claim on a wish, through one of
-// its wishlists as RegisterWishClaim picks it.
+// RemoveWishClaim takes the caller off the claim of a wish they're on
+// (POST /wishes/:id/claim/leave, or /unclaim). Being on the claim is all it
+// takes, so someone who can no longer see any of the wish's lists, or who has
+// since come to manage one, can still leave; the answer tells them nothing
+// beyond whether they were on a claim. A "wishlist_id" in the body only asks
+// for that list's wishes back, and must be a list of the wish's the caller
+// can see.
 func RemoveWishClaim(context *gin.Context) {
 	var wishClaimRequest models.WishClaimCreationRequest
 
@@ -1632,43 +1907,31 @@ func RemoveWishClaim(context *gin.Context) {
 		return
 	}
 
-	_, wishlistObject, ok := wishlistForClaim(context, userID, wishID, wishClaimRequest.WishlistID)
-	if !ok {
-		return
-	}
-
-	wishlistOwnership, err := database.VerifyUserOwnershipToWishlist(userID, wishlistObject.ID)
-	if err != nil {
-		logger.Log.Error("Failed to verify ownership of wishlist. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify ownership of wishlist."})
-		context.Abort()
-		return
-	}
-
-	wishlistMembership, err := database.VerifyUserMembershipToGroupMembershipToWishlist(userID, wishlistObject.ID)
-	if err != nil {
-		logger.Log.Error("Failed to verify membership to wishlist. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify membership to wishlist."})
-		context.Abort()
-		return
-	}
-
-	if !wishlistOwnership && !wishlistMembership {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "You are not a member of, or an owner of this wishlist group."})
-		context.Abort()
-		return
-	}
-
-	collaborationStatus, err := database.VerifyWishlistCollaboratorToWishlist(wishlistObject.ID, userID)
-	if err != nil {
-		logger.Log.Error("Failed to verify wishlist collaborator status. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist collaborator status."})
-		context.Abort()
-		return
-	} else if collaborationStatus {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot unclaim wishes on wishlists where you are a collaborator."})
-		context.Abort()
-		return
+	// The list is checked before leaving, so a request naming a bad one
+	// changes nothing.
+	if wishClaimRequest.WishlistID != nil {
+		wishlists, err := database.GetWishlistsByWishID(wishID)
+		if err != nil {
+			logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
+			context.Abort()
+			return
+		}
+		canView := false
+		if wishlist, found := findWishlist(wishlists, *wishClaimRequest.WishlistID); found {
+			canView, err = userCanViewWishlist(userID, wishlist.ID)
+			if err != nil {
+				logger.Log.Error("Failed to verify access to wishlist. Error: " + err.Error())
+				context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify access to wishlist."})
+				context.Abort()
+				return
+			}
+		}
+		if !canView {
+			context.JSON(http.StatusNotFound, gin.H{"error": "Failed to find wishlist."})
+			context.Abort()
+			return
+		}
 	}
 
 	err = database.LeaveWishClaim(wishID, userID)
@@ -1688,7 +1951,7 @@ func RemoveWishClaim(context *gin.Context) {
 		return
 	}
 
-	wishObjects, ok := wishesOnWishlistForResponse(context, wishlistObject.ID, userID)
+	wishObjects, ok := wishesOnWishlistForResponse(context, *wishClaimRequest.WishlistID, userID)
 	if !ok {
 		return
 	}

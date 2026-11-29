@@ -61,7 +61,11 @@ func SendSMTPResetEmail(user models.User) error {
 	return nil
 }
 
-func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+// SendSMTPDeletedClaimedWish tells someone on a claim of a wish that it is
+// gone from the wishlists they can see. claimReleased adds that their claim
+// was released, which happens when the wish lives on elsewhere: it would
+// otherwise go on holding units there.
+func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishlist models.WishlistUser, claimReleased bool) error {
 	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
 		user.Email = &config.ConfigFile.PoenskelistenTestEmail
 	}
@@ -69,12 +73,16 @@ func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishli
 	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
 
 	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
+	released := ""
+	if claimReleased {
+		released = " Your claim on it has been released, so you are no longer down as buying it."
+	}
 
 	m := mail.NewMessage()
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", "The wish you claimed on "+config.ConfigFile.PoenskelistenName+" has been deleted")
-	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>Someone who manages the wishlist '"+wishlist.Name+"' has deleted the wish '"+wish.Name+"'. We are telling you this because you claimed this gift. It is no longer visible on the wishlist.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>Someone who manages the wishlist '"+wishlist.Name+"' has deleted the wish '"+wish.Name+"'. We are telling you this because you claimed this gift. It is no longer visible on the wishlist."+released+"<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 
@@ -104,6 +112,32 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", "A wish you claimed on "+config.ConfigFile.PoenskelistenName+" now asks for fewer")
 	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>The wish '"+wish.Name+"' on the wishlist '"+wishlist.Name+"' now asks for "+strconv.Itoa(wish.Quantity)+", but "+strconv.Itoa(wish.ClaimedQuantity)+" have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
+// SendSMTPJoinedClaim tells the organizer of a shared claim that someone
+// joined it. joinerName is empty when the joiner mustn't be named to the
+// organizer (they can't see the wishlist named here).
+func SendSMTPJoinedClaim(user models.User, wish models.WishObject, wishlist models.WishlistUser, joinerName string) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
+	who := "Someone"
+	if joinerName != "" {
+		who = "<b>" + html.EscapeString(joinerName) + "</b>"
+	}
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", "Someone is chipping in on a wish you claimed on "+config.ConfigFile.PoenskelistenName)
+	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>"+who+" has joined your claim on the wish '"+wish.Name+"' on the wishlist '"+wishlist.Name+"', so you are buying it together.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
 
 	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
 	return d.DialAndSend(m)

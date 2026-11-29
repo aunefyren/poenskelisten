@@ -301,6 +301,8 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.DELETE("/wishes/:wish_id", controllers.DeleteWish)
 			auth.POST("/wishes/:wish_id/claim", controllers.RegisterWishClaim)
 			auth.PATCH("/wishes/:wish_id/claim", controllers.UpdateWishClaim)
+			auth.POST("/wishes/:wish_id/claim/join", controllers.JoinWishClaim)
+			auth.POST("/wishes/:wish_id/claim/leave", controllers.RemoveWishClaim)
 			auth.POST("/wishes/:wish_id/unclaim", controllers.RemoveWishClaim)
 			auth.POST("/wishes/:wish_id", controllers.APIUpdateWish)
 			auth.GET("/wishes/:wish_id", controllers.APIGetWish)

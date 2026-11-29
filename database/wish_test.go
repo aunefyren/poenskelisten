@@ -299,7 +299,7 @@ func TestUnitsUnavailableErrorSaysHowManyAreLeft(t *testing.T) {
 	}
 }
 
-func TestUpdateWishClaimQuantity(t *testing.T) {
+func TestUpdateWishClaim(t *testing.T) {
 	setupTestDB(t)
 	owner, first, second, stranger := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
@@ -321,10 +321,10 @@ func TestUpdateWishClaimQuantity(t *testing.T) {
 	}
 
 	// Up to what the other claim leaves, and no further.
-	if err := UpdateWishClaimQuantity(wish.ID, first.ID, 3); err != nil {
+	if err := UpdateWishClaim(wish.ID, first.ID, intPtr(3), nil); err != nil {
 		t.Fatalf("raise to 3 of 4: %v", err)
 	}
-	err := UpdateWishClaimQuantity(wish.ID, first.ID, 4)
+	err := UpdateWishClaim(wish.ID, first.ID, intPtr(4), nil)
 	var unavailable *UnitsUnavailableError
 	if !errors.As(err, &unavailable) || unavailable.Available != 3 {
 		t.Errorf("raise past what is left err = %v, want 3 available", err)
@@ -335,17 +335,17 @@ func TestUpdateWishClaimQuantity(t *testing.T) {
 
 	// Lowering always works, even on a wish now over-claimed.
 	setWishQuantity(t, wish.ID, 1)
-	if err := UpdateWishClaimQuantity(wish.ID, first.ID, 2); err != nil {
+	if err := UpdateWishClaim(wish.ID, first.ID, intPtr(2), nil); err != nil {
 		t.Errorf("lowering an over-claimed claim: %v", err)
 	}
 	if got := units(first.ID); got != 2 {
 		t.Errorf("units after lowering = %d, want 2", got)
 	}
 
-	if err := UpdateWishClaimQuantity(wish.ID, stranger.ID, 1); !errors.Is(err, ErrWishClaimNotFound) {
+	if err := UpdateWishClaim(wish.ID, stranger.ID, intPtr(1), nil); !errors.Is(err, ErrWishClaimNotFound) {
 		t.Errorf("change without a claim err = %v, want ErrWishClaimNotFound", err)
 	}
-	if err := UpdateWishClaimQuantity(uuid.New(), first.ID, 1); !errors.Is(err, ErrWishClaimNotFound) {
+	if err := UpdateWishClaim(uuid.New(), first.ID, intPtr(1), nil); !errors.Is(err, ErrWishClaimNotFound) {
 		t.Errorf("change on a missing wish err = %v, want ErrWishClaimNotFound", err)
 	}
 
@@ -359,7 +359,7 @@ func TestUpdateWishClaimQuantity(t *testing.T) {
 	if err := Instance.Create(&joined).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateWishClaimQuantity(wish.ID, stranger.ID, 1); !errors.Is(err, ErrNotWishClaimOrganizer) {
+	if err := UpdateWishClaim(wish.ID, stranger.ID, intPtr(1), nil); !errors.Is(err, ErrNotWishClaimOrganizer) {
 		t.Errorf("change by a participant err = %v, want ErrNotWishClaimOrganizer", err)
 	}
 }
@@ -480,6 +480,122 @@ func TestLeaveWishClaimHandsTheClaimOver(t *testing.T) {
 	}
 	if claims, err := GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
 		t.Errorf("claims = (%v, %v), want none once the last participant left", claims, err)
+	}
+}
+
+func TestJoinWishClaim(t *testing.T) {
+	setupTestDB(t)
+	owner, organizer, partner, other := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Bicycle")
+	setWishQuantity(t, wish.ID, 2)
+	if err := claimWish(wish.ID, organizer.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimWish(wish.ID, other.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := GetWishClaimFromWish(wish.ID)
+	if err != nil || len(claims) != 2 {
+		t.Fatalf("claims = (%v, %v), want two", claims, err)
+	}
+	claimID := claims[0].ID
+	if claims[0].User.ID != organizer.ID {
+		claimID = claims[1].ID
+	}
+
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrWishClaimNotOpen) {
+		t.Fatalf("join a closed claim = %v, want ErrWishClaimNotOpen", err)
+	}
+	if err := UpdateWishClaim(wish.ID, organizer.ID, nil, boolPtr(true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := JoinWishClaim(wish.ID, uuid.New(), partner.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+		t.Errorf("join an unknown claim = %v, want ErrJoinedClaimNotFound", err)
+	}
+	if err := JoinWishClaim(uuid.New(), claimID, partner.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+		t.Errorf("join through an unknown wish = %v, want ErrJoinedClaimNotFound", err)
+	}
+	if err := JoinWishClaim(wish.ID, claimID, other.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
+		t.Errorf("join while on another claim = %v, want ErrAlreadyOnWishClaim", err)
+	}
+
+	// Both units are claimed; joining shares one rather than taking another.
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID); err != nil {
+		t.Fatalf("join = %v", err)
+	}
+	if left, err := unclaimedUnits(Instance, wish.ID); err != nil || left != 0 {
+		t.Errorf("units left = (%d, %v), want 0", left, err)
+	}
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
+		t.Errorf("join twice = %v, want ErrAlreadyOnWishClaim", err)
+	}
+	if err := UpdateWishClaim(wish.ID, partner.ID, nil, boolPtr(false)); !errors.Is(err, ErrNotWishClaimOrganizer) {
+		t.Errorf("close by a participant = %v, want ErrNotWishClaimOrganizer", err)
+	}
+
+	// The partner, who joined later, takes over when the organizer leaves,
+	// and the claim stays open.
+	if err := Instance.Model(&models.WishClaimParticipant{}).Where("wish_claim_participants.user_id = ?", partner.ID).
+		UpdateColumn("created_at", time.Now().Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := LeaveWishClaim(wish.ID, organizer.ID); err != nil {
+		t.Fatal(err)
+	}
+	claims, _ = GetWishClaimFromWish(wish.ID)
+	for _, claim := range claims {
+		if claim.ID == claimID && (claim.User.ID != partner.ID || !claim.OpenToJoin) {
+			t.Errorf("claim after the organizer left = %+v, want the partner organizing it, still open", claim)
+		}
+	}
+
+	// A released claim can't be joined.
+	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := JoinWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+		t.Errorf("join a released claim = %v, want ErrJoinedClaimNotFound", err)
+	}
+}
+
+func TestGetClaimedWishIDsOnWishlists(t *testing.T) {
+	setupTestDB(t)
+	owner, claimer := createTestUser(t), createTestUser(t)
+	listA, listB := createTestWishlist(t, owner.ID), createTestWishlist(t, owner.ID)
+	claimed := createWishForOwner(t, listA.ID, owner.ID, "Claimed")
+	if err := AddWishToWishlist(claimed.ID, listB.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	createWishForOwner(t, listA.ID, owner.ID, "Unclaimed")
+	released := createWishForOwner(t, listA.ID, owner.ID, "Released")
+	for _, wish := range []models.Wish{claimed, released} {
+		if err := claimWish(wish.ID, claimer.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := LeaveWishClaim(released.ID, claimer.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	wishIDs, err := GetClaimedWishIDsOnWishlists([]uuid.UUID{listA.ID, listB.ID})
+	if err != nil || len(wishIDs) != 1 || wishIDs[0] != claimed.ID {
+		t.Errorf("claimed wishes = (%v, %v), want only the claimed one, once", wishIDs, err)
+	}
+	if wishIDs, err := GetClaimedWishIDsOnWishlists(nil); err != nil || len(wishIDs) != 0 {
+		t.Errorf("claimed wishes on no lists = (%v, %v), want none", wishIDs, err)
+	}
+}
+
+func TestUpdateWishClaimWithNothingToChange(t *testing.T) {
+	setupTestDB(t)
+	owner, claimer := createTestUser(t), createTestUser(t)
+	wish := createWishForOwner(t, createTestWishlist(t, owner.ID).ID, owner.ID, "Gift")
+	if err := claimWish(wish.ID, claimer.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateWishClaim(wish.ID, claimer.ID, nil, nil); err != nil {
+		t.Errorf("empty change = %v, want nil", err)
 	}
 }
 
@@ -1224,17 +1340,36 @@ func TestCreateWishOnWishlists(t *testing.T) {
 
 // Each statement of the claim writes can fail; the write reports it and, being
 // one transaction, leaves the claims as they were.
-func TestWishClaimWritesReportFaults(t *testing.T) {
-	type fixture struct {
-		wish            models.Wish
-		claimer, second models.User
+// claimFaultFixture is a wish, maybe claimed by claimer, and another user.
+type claimFaultFixture struct {
+	wish            models.Wish
+	claimer, second models.User
+}
+
+// joinOnlyClaim has the second user join the claimer's claim, which the
+// fixture opened. Looking the claim up first is one wish_claims query, so
+// the join's own come after it.
+func joinOnlyClaim(f claimFaultFixture) error {
+	claims, err := GetWishClaimFromWish(f.wish.ID)
+	if err != nil {
+		return err
+	} else if len(claims) != 1 {
+		return errors.New("no claim to join")
 	}
+	return JoinWishClaim(f.wish.ID, claims[0].ID, f.second.ID)
+}
+
+func TestWishClaimWritesReportFaults(t *testing.T) {
+	type fixture = claimFaultFixture
 	setup := func(t *testing.T, claimed bool) fixture {
 		setupTestDB(t)
 		owner := createTestUser(t)
 		f := fixture{wish: createWishForOwner(t, createTestWishlist(t, owner.ID).ID, owner.ID, "Wanted"), claimer: createTestUser(t), second: createTestUser(t)}
 		if claimed {
 			if err := claimWish(f.wish.ID, f.claimer.ID, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := UpdateWishClaim(f.wish.ID, f.claimer.ID, nil, boolPtr(true)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1253,11 +1388,15 @@ func TestWishClaimWritesReportFaults(t *testing.T) {
 		{name: "claim: quantity", kind: "query", table: "wishes", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
 		{name: "claim: units", kind: "query", table: "wish_claims", skip: 1, call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
 		{name: "claim: participant", kind: "create", table: "wish_claim_participants", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
-		{name: "change: lock", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
-		{name: "change: own claim", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
-		{name: "change: units left", claimed: true, kind: "query", table: "wishes", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
+		{name: "change: lock", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return UpdateWishClaim(f.wish.ID, f.claimer.ID, intPtr(2), nil) }},
+		{name: "change: own claim", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaim(f.wish.ID, f.claimer.ID, intPtr(2), nil) }},
+		{name: "change: units left", claimed: true, kind: "query", table: "wishes", call: func(f fixture) error { return UpdateWishClaim(f.wish.ID, f.claimer.ID, intPtr(2), nil) }},
 		// The same number skips the count and goes straight to saving.
-		{name: "change: save", claimed: true, kind: "update", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 1) }},
+		{name: "change: save", claimed: true, kind: "update", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaim(f.wish.ID, f.claimer.ID, intPtr(1), nil) }},
+		{name: "join: lock", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return joinOnlyClaim(f) }},
+		{name: "join: own claim", claimed: true, kind: "query", table: "wish_claims", skip: 1, call: func(f fixture) error { return joinOnlyClaim(f) }},
+		{name: "join: the claim", claimed: true, kind: "query", table: "wish_claims", skip: 2, call: func(f fixture) error { return joinOnlyClaim(f) }},
+		{name: "join: participant", claimed: true, kind: "create", table: "wish_claim_participants", call: func(f fixture) error { return joinOnlyClaim(f) }},
 		{name: "read: participants", claimed: true, kind: "query", table: "wish_claim_participants", call: func(f fixture) error {
 			_, err := GetWishClaimFromWish(f.wish.ID)
 			return err

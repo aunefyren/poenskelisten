@@ -156,7 +156,8 @@ const (
 // people in its WishClaimParticipant rows. UserID is the organizer, the
 // participant who has been on it longest. Enabled mirrors State ==
 // WishClaimActive, so an older version reading the table sees the same live
-// claims.
+// claims. OpenToJoin lets others who could claim the wish join the claim
+// themselves and chip in on its units (#182); only the organizer sets it.
 type WishClaim struct {
 	GormModel
 	WishID   uuid.UUID `json:"" gorm:"type:varchar(100);"`
@@ -166,6 +167,9 @@ type WishClaim struct {
 	Enabled  bool      `json:"enabled" gorm:"not null;default: true"`
 	Quantity int       `json:"quantity" gorm:"not null;default:1"`
 	State    string    `json:"state" gorm:"type:varchar(20);not null;default:active;index"`
+	// OpenToJoin defaults to false, so claims from before it existed stay
+	// closed.
+	OpenToJoin bool `json:"open_to_join" gorm:"not null;default:false"`
 }
 
 // WishClaimParticipant puts a user on a claim. Participants are removed with
@@ -186,12 +190,24 @@ type WishClaimObject struct {
 	Participants []UserMinimal `json:"participants"`
 	Quantity     int           `json:"quantity"`
 	Enabled      bool          `json:"enabled"`
+	OpenToJoin   bool          `json:"open_to_join"`
 }
 
-// WishClaimCreationRequest claims a wish, changes a claim or takes one back,
-// through the wishlist in WishlistID. Quantity is the units claimed; left
-// out, a claim takes one. Taking a claim back ignores it.
+// WishClaimCreationRequest claims a wish, changes a claim, joins one or
+// leaves one, through the wishlist in WishlistID.
+//   - Claiming (POST /wishes/:id/claim): Quantity is the units claimed; left
+//     out, a claim takes one.
+//   - Changing (PATCH /wishes/:id/claim): Quantity and OpenToJoin are each
+//     changed only when given, and at least one must be.
+//   - Joining (POST /wishes/:id/claim/join): ClaimID is required and names the
+//     claim to join. A wish that wants several units can have several claims,
+//     more than one of them open, so the server never picks one; the IDs are
+//     the "id" of each entry in a wish's "wishclaim" list.
+//   - Leaving (POST /wishes/:id/claim/leave, or /unclaim): takes the caller off
+//     the claim they're on; WishlistID is optional, and no other field is read.
 type WishClaimCreationRequest struct {
 	WishlistID *uuid.UUID `json:"wishlist_id"`
 	Quantity   int        `json:"quantity"`
+	ClaimID    *uuid.UUID `json:"claim_id"`
+	OpenToJoin *bool      `json:"open_to_join"`
 }
