@@ -38,6 +38,13 @@ go run .                                                          # serves on :8
 ```
 First run creates `files/config.json`; flags/env vars override it and are persisted back only when something actually changed.
 
+Headless browser (frontend checks):
+```
+npx playwright --version                                   # 1.56.1, headless Chromium only
+NODE_PATH=$(npm root -g) node check.js                     # scripts need NODE_PATH to require('playwright')
+```
+Playwright for Node is installed globally. Confirm frontend changes in it before calling them done: build the binary into the session scratchpad and run it there with `web/` symlinked in, so `files/config.json` and the SQLite DB never land in the repo's `files/`.
+
 CI, the Docker image builds (scheduled, gated beta; releases) and fork behavior are described in `docs/ci.md`.
 
 ## Architecture

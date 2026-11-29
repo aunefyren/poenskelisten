@@ -121,20 +121,30 @@ func APIGetWishImage(context *gin.Context) {
 		return
 	}
 
-	wishlistFound, wishlist, err := database.GetWishlistByWishID(wishID)
+	wishlists, err := database.GetWishlistsByWishID(wishID)
 	if err != nil {
 		logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
 		context.Abort()
 		return
-	} else if !wishlistFound {
+	} else if len(wishlists) == 0 {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist for wish."})
 		context.Abort()
 		return
 	}
 
-	// A nil Public is treated as private, so the check fails closed.
-	if wishlist.Public == nil || !*wishlist.Public {
+	// The image is the wish's, so anyone who may see the wish on one of its
+	// lists may see it. A nil Public is treated as private, so the check
+	// fails closed.
+	public := false
+	for _, wishlist := range wishlists {
+		if wishlist.Public != nil && *wishlist.Public {
+			public = true
+			break
+		}
+	}
+
+	if !public {
 		success, errorString, httpStatus := middlewares.AuthFunction(context, false)
 		if !success {
 			context.JSON(httpStatus, gin.H{"error": errorString})
@@ -150,7 +160,8 @@ func APIGetWishImage(context *gin.Context) {
 			return
 		}
 
-		canView, err := userCanViewWishlist(userID, wishlist.ID)
+		viewable, err := firstWishlistUserCanView(userID, wishlists, false)
+		canView := viewable != nil
 		if err != nil {
 			logger.Log.Error("Failed to verify wishlist access. Error: " + err.Error())
 			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist access."})

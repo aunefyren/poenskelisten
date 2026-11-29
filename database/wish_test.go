@@ -51,12 +51,12 @@ func TestGetWishAndWishlistID(t *testing.T) {
 		t.Fatalf("expected to find wish by ID")
 	}
 
-	wishlistID, err := GetWishlistIDFromWish(wish.ID)
+	wishlists, err := GetWishlistsByWishID(wish.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if wishlistID == nil || *wishlistID != wishlist.ID {
-		t.Fatalf("expected wishlist ID %v, got %v", wishlist.ID, wishlistID)
+	if len(wishlists) != 1 || wishlists[0].ID != wishlist.ID {
+		t.Fatalf("expected wishlist %v, got %v", wishlist.ID, wishlists)
 	}
 
 	// Unknown wish resolves to (nil, nil), not an error.
@@ -311,22 +311,6 @@ func TestUpdateWishInDB(t *testing.T) {
 	}
 }
 
-func TestGetWishlistByWishID(t *testing.T) {
-	setupTestDB(t)
-
-	owner := createTestUser(t)
-	wishlist := createTestWishlist(t, owner.ID)
-	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Linked")
-
-	found, got, err := GetWishlistByWishID(wish.ID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !found || got.ID != wishlist.ID {
-		t.Fatalf("expected to resolve wishlist from wish")
-	}
-}
-
 func TestCreateWishInDBFailure(t *testing.T) {
 	setupTestDB(t)
 	owner := createTestUser(t)
@@ -360,8 +344,26 @@ func TestCreateWishClaimInDBFailure(t *testing.T) {
 
 func TestWishQueriesFailOnClosedDB(t *testing.T) {
 	runClosedDBCases(t, map[string]func() error{
-		"GetWishlistIDFromWish": func() error {
-			_, err := GetWishlistIDFromWish(uuid.New())
+		"GetWishlistsByWishID": func() error {
+			_, err := GetWishlistsByWishID(uuid.New())
+			return err
+		},
+		"GetWishPlacements": func() error {
+			_, err := GetWishPlacements(uuid.New())
+			return err
+		},
+		"GetWishOnWishlist": func() error {
+			_, err := GetWishOnWishlist(uuid.New(), uuid.New())
+			return err
+		},
+		"AddWishToWishlist": func() error {
+			return AddWishToWishlist(uuid.New(), uuid.New(), nil)
+		},
+		"RemoveWishFromWishlist": func() error {
+			return RemoveWishFromWishlist(uuid.New(), uuid.New())
+		},
+		"GetWishIDsOnlyOnWishlist": func() error {
+			_, err := GetWishIDsOnlyOnWishlist(uuid.New())
 			return err
 		},
 		"GetWishByWishID": func() error {
@@ -395,10 +397,6 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 		"DeleteWishClaimByUserAndWish": func() error {
 			return DeleteWishClaimByUserAndWish(uuid.New(), uuid.New())
 		},
-		"GetWishlistByWishID": func() error {
-			_, _, err := GetWishlistByWishID(uuid.New())
-			return err
-		},
 		"CreateWishInDB": func() error {
 			_, err := CreateWishInDB(models.Wish{})
 			return err
@@ -410,12 +408,13 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 	})
 }
 
-func TestGetWishIDsFromWishlistIncludesDisabledWishes(t *testing.T) {
+func TestGetWishIDsOnlyOnWishlist(t *testing.T) {
 	setupTestDB(t)
 
 	owner := createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
 	other := createTestWishlist(t, owner.ID)
+	deletedList := createTestWishlist(t, owner.ID)
 	enabled := createWishForOwner(t, wishlist.ID, owner.ID, "Enabled")
 	disabled := createWishForOwner(t, wishlist.ID, owner.ID, "Disabled")
 	disabled.Enabled = false
@@ -424,7 +423,21 @@ func TestGetWishIDsFromWishlistIncludesDisabledWishes(t *testing.T) {
 	}
 	createWishForOwner(t, other.ID, owner.ID, "Other wishlist")
 
-	wishIDs, err := GetWishIDsFromWishlist(wishlist.ID)
+	// A wish also on a live list keeps its files; one also on a deleted list
+	// doesn't.
+	shared := createWishForOwner(t, wishlist.ID, owner.ID, "Shared")
+	if err := AddWishToWishlist(shared.ID, other.ID, nil); err != nil {
+		t.Fatalf("failed to share wish: %v", err)
+	}
+	alsoOnDeleted := createWishForOwner(t, wishlist.ID, owner.ID, "Also on deleted")
+	if err := AddWishToWishlist(alsoOnDeleted.ID, deletedList.ID, nil); err != nil {
+		t.Fatalf("failed to share wish: %v", err)
+	}
+	if err := DeleteWishlist(deletedList.ID); err != nil {
+		t.Fatalf("failed to delete wishlist: %v", err)
+	}
+
+	wishIDs, err := GetWishIDsOnlyOnWishlist(wishlist.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -432,8 +445,8 @@ func TestGetWishIDsFromWishlistIncludesDisabledWishes(t *testing.T) {
 	for _, id := range wishIDs {
 		got[id] = true
 	}
-	if len(wishIDs) != 2 || !got[enabled.ID] || !got[disabled.ID] {
-		t.Errorf("GetWishIDsFromWishlist() = %v, want exactly %v and %v", wishIDs, enabled.ID, disabled.ID)
+	if len(wishIDs) != 3 || !got[enabled.ID] || !got[disabled.ID] || !got[alsoOnDeleted.ID] {
+		t.Errorf("GetWishIDsOnlyOnWishlist() = %v, want exactly %v, %v and %v", wishIDs, enabled.ID, disabled.ID, alsoOnDeleted.ID)
 	}
 }
 
@@ -441,8 +454,14 @@ func TestWishLookupsWithNoMatch(t *testing.T) {
 	setupTestDB(t)
 	missing := uuid.New()
 
-	if id, err := GetWishlistIDFromWish(missing); err != nil || id != nil {
-		t.Errorf("GetWishlistIDFromWish = (%v, %v), want (nil, nil)", id, err)
+	if wishlists, err := GetWishlistsByWishID(missing); err != nil || wishlists == nil || len(wishlists) != 0 {
+		t.Errorf("GetWishlistsByWishID = (%v, %v), want an empty non-nil slice", wishlists, err)
+	}
+	if wish, err := GetWishOnWishlist(missing, uuid.New()); err != nil || wish != nil {
+		t.Errorf("GetWishOnWishlist = (%v, %v), want (nil, nil)", wish, err)
+	}
+	if err := RemoveWishFromWishlist(missing, uuid.New()); !errors.Is(err, ErrWishNotOnWishlist) {
+		t.Errorf("RemoveWishFromWishlist = %v, want ErrWishNotOnWishlist", err)
 	}
 	if claims, err := GetWishClaimFromWish(missing); err != nil || claims == nil || len(claims) != 0 {
 		t.Errorf("GetWishClaimFromWish = (%v, %v), want an empty non-nil slice", claims, err)
@@ -452,9 +471,6 @@ func TestWishLookupsWithNoMatch(t *testing.T) {
 	}
 	if err := DeleteWishClaimByUserAndWish(missing, uuid.New()); err == nil {
 		t.Error("DeleteWishClaimByUserAndWish: expected error when no claim matches")
-	}
-	if found, _, err := GetWishlistByWishID(missing); err != nil || found {
-		t.Errorf("GetWishlistByWishID = (found=%v, %v), want (false, nil)", found, err)
 	}
 }
 
@@ -602,14 +618,14 @@ func TestWishlistReadsGoThroughPlacements(t *testing.T) {
 	if _, wishes, err := GetWishesFromWishlist(wishlist.ID); err != nil || len(wishes) != 0 {
 		t.Errorf("GetWishesFromWishlist = (%v, %v), want no wishes", wishes, err)
 	}
-	if ids, err := GetWishIDsFromWishlist(wishlist.ID); err != nil || len(ids) != 0 {
-		t.Errorf("GetWishIDsFromWishlist = (%v, %v), want no IDs", ids, err)
+	if ids, err := GetWishIDsOnlyOnWishlist(wishlist.ID); err != nil || len(ids) != 0 {
+		t.Errorf("GetWishIDsOnlyOnWishlist = (%v, %v), want no IDs", ids, err)
 	}
-	if wishlistID, err := GetWishlistIDFromWish(wish.ID); err != nil || wishlistID != nil {
-		t.Errorf("GetWishlistIDFromWish = (%v, %v), want nil", wishlistID, err)
+	if wishlists, err := GetWishlistsByWishID(wish.ID); err != nil || len(wishlists) != 0 {
+		t.Errorf("GetWishlistsByWishID = (%v, %v), want none", wishlists, err)
 	}
-	if found, _, err := GetWishlistByWishID(wish.ID); err != nil || found {
-		t.Errorf("GetWishlistByWishID found = %v (err %v), want not found", found, err)
+	if onList, err := GetWishOnWishlist(wish.ID, wishlist.ID); err != nil || onList != nil {
+		t.Errorf("GetWishOnWishlist = (%v, %v), want nil", onList, err)
 	}
 	if unique, err := VerifyUniqueWishNameInWishlist(wish.Name, wishlist.ID); err != nil || !unique {
 		t.Errorf("VerifyUniqueWishNameInWishlist = (%v, %v), want the name free", unique, err)
@@ -703,4 +719,190 @@ func TestEnsureWishPlacementsFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// wishCategory adds a category to a wishlist for the placement tests.
+func wishCategory(t *testing.T, wishlistID, ownerID uuid.UUID) models.WishCategory {
+	t.Helper()
+	category := models.WishCategory{Name: "Category " + uuid.NewString(), WishlistID: wishlistID, OwnerID: ownerID, Enabled: true}
+	category.ID = uuid.New()
+	if err := CreateWishCategoryInDB(category); err != nil {
+		t.Fatalf("failed to create category: %v", err)
+	}
+	return category
+}
+
+// storedWishColumns reads the wishes.wishlist_id and wishes.category_id an
+// older version reads.
+func storedWishColumns(t *testing.T, wishID uuid.UUID) models.Wish {
+	t.Helper()
+	var stored models.Wish
+	if err := Instance.Where("wishes.id = ?", wishID).First(&stored).Error; err != nil {
+		t.Fatalf("failed to read wish: %v", err)
+	}
+	return stored
+}
+
+// A wish on two lists shows on both, each with its own category, and the
+// lookups by wish see both lists.
+func TestWishOnSeveralWishlists(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	first := createTestWishlist(t, owner.ID)
+	second := createTestWishlist(t, owner.ID)
+	firstCategory := wishCategory(t, first.ID, owner.ID)
+	secondCategory := wishCategory(t, second.ID, owner.ID)
+
+	wish := models.Wish{Name: "Shared wish", Enabled: true, OwnerID: owner.ID, WishlistID: first.ID, CategoryID: &firstCategory.ID}
+	wish.ID = uuid.New()
+	if _, err := CreateWishInDB(wish); err != nil {
+		t.Fatalf("failed to create wish: %v", err)
+	}
+	if err := AddWishToWishlist(wish.ID, second.ID, &secondCategory.ID); err != nil {
+		t.Fatalf("AddWishToWishlist error: %v", err)
+	}
+	if err := AddWishToWishlist(wish.ID, second.ID, nil); !errors.Is(err, ErrWishAlreadyOnWishlist) {
+		t.Errorf("second AddWishToWishlist error = %v, want ErrWishAlreadyOnWishlist", err)
+	}
+
+	for _, tc := range []struct {
+		wishlist models.Wishlist
+		category uuid.UUID
+	}{{first, firstCategory.ID}, {second, secondCategory.ID}} {
+		_, wishes, err := GetWishesFromWishlist(tc.wishlist.ID)
+		if err != nil || len(wishes) != 1 {
+			t.Fatalf("GetWishesFromWishlist(%v) = (%v, %v), want the wish", tc.wishlist.ID, wishes, err)
+		}
+		if wishes[0].WishlistID != tc.wishlist.ID || wishes[0].CategoryID == nil || *wishes[0].CategoryID != tc.category {
+			t.Errorf("wish read through %v carries (%v, %v), want that list and its category", tc.wishlist.ID, wishes[0].WishlistID, wishes[0].CategoryID)
+		}
+
+		onList, err := GetWishOnWishlist(wish.ID, tc.wishlist.ID)
+		if err != nil || onList == nil || onList.WishlistID != tc.wishlist.ID || onList.CategoryID == nil || *onList.CategoryID != tc.category {
+			t.Errorf("GetWishOnWishlist(%v) = (%+v, %v), want that list's placement", tc.wishlist.ID, onList, err)
+		}
+	}
+
+	wishlists, err := GetWishlistsByWishID(wish.ID)
+	if err != nil || len(wishlists) != 2 || wishlists[0].ID != first.ID || wishlists[1].ID != second.ID {
+		t.Errorf("GetWishlistsByWishID = (%v, %v), want both lists in placement order", wishlists, err)
+	}
+
+	// A deleted wishlist no longer counts, but its placement is kept.
+	if err := DeleteWishlist(first.ID); err != nil {
+		t.Fatalf("failed to delete wishlist: %v", err)
+	}
+	if wishlists, err := GetWishlistsByWishID(wish.ID); err != nil || len(wishlists) != 1 || wishlists[0].ID != second.ID {
+		t.Errorf("GetWishlistsByWishID after a delete = (%v, %v), want only the live list", wishlists, err)
+	}
+	if onList, err := GetWishOnWishlist(wish.ID, first.ID); err != nil || onList != nil {
+		t.Errorf("GetWishOnWishlist on a deleted list = (%v, %v), want nil", onList, err)
+	}
+	if placements, err := GetWishPlacements(wish.ID); err != nil || len(placements) != 2 {
+		t.Errorf("GetWishPlacements = (%v, %v), want both placements", placements, err)
+	}
+}
+
+// Saving a wish read through its second list changes that list's category
+// and leaves the columns that mirror the first placement alone.
+func TestUpdateWishInDBThroughASecondWishlist(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	first := createTestWishlist(t, owner.ID)
+	second := createTestWishlist(t, owner.ID)
+	secondCategory := wishCategory(t, second.ID, owner.ID)
+	wish := createWishForOwner(t, first.ID, owner.ID, "Shared wish")
+	if err := AddWishToWishlist(wish.ID, second.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist error: %v", err)
+	}
+
+	onSecond, err := GetWishOnWishlist(wish.ID, second.ID)
+	if err != nil || onSecond == nil {
+		t.Fatalf("GetWishOnWishlist = (%v, %v)", onSecond, err)
+	}
+	onSecond.Name = "Renamed wish"
+	onSecond.CategoryID = &secondCategory.ID
+	if _, err := UpdateWishInDB(*onSecond); err != nil {
+		t.Fatalf("UpdateWishInDB error: %v", err)
+	}
+
+	stored := storedWishColumns(t, wish.ID)
+	if stored.Name != "Renamed wish" || stored.WishlistID != first.ID || stored.CategoryID != nil {
+		t.Errorf("stored wish = (%q, %v, %v), want the new name and the first placement mirrored", stored.Name, stored.WishlistID, stored.CategoryID)
+	}
+	if onSecond, _ := GetWishOnWishlist(wish.ID, second.ID); onSecond == nil || onSecond.CategoryID == nil || *onSecond.CategoryID != secondCategory.ID {
+		t.Errorf("second placement = %+v, want its new category", onSecond)
+	}
+}
+
+// Taking a wish off its first list points the mirrored columns at the next.
+func TestRemoveWishFromWishlist(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	first := createTestWishlist(t, owner.ID)
+	second := createTestWishlist(t, owner.ID)
+	secondCategory := wishCategory(t, second.ID, owner.ID)
+	wish := createWishForOwner(t, first.ID, owner.ID, "Shared wish")
+	if err := AddWishToWishlist(wish.ID, second.ID, &secondCategory.ID); err != nil {
+		t.Fatalf("AddWishToWishlist error: %v", err)
+	}
+
+	if err := RemoveWishFromWishlist(wish.ID, first.ID); err != nil {
+		t.Fatalf("RemoveWishFromWishlist error: %v", err)
+	}
+	if _, wishes, err := GetWishesFromWishlist(first.ID); err != nil || len(wishes) != 0 {
+		t.Errorf("first list = (%v, %v), want no wishes", wishes, err)
+	}
+	stored := storedWishColumns(t, wish.ID)
+	if stored.WishlistID != second.ID || stored.CategoryID == nil || *stored.CategoryID != secondCategory.ID {
+		t.Errorf("mirrored columns = (%v, %v), want the second placement", stored.WishlistID, stored.CategoryID)
+	}
+
+	// The placement is hard-deleted, so the wish can go back on the list.
+	if err := AddWishToWishlist(wish.ID, first.ID, nil); err != nil {
+		t.Errorf("AddWishToWishlist after a removal error: %v", err)
+	}
+	if err := RemoveWishFromWishlist(wish.ID, uuid.New()); !errors.Is(err, ErrWishNotOnWishlist) {
+		t.Errorf("RemoveWishFromWishlist off a list it isn't on = %v, want ErrWishNotOnWishlist", err)
+	}
+}
+
+func TestPlacementWritesFail(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	first := createTestWishlist(t, owner.ID)
+	second := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, first.ID, owner.ID, "Shared wish")
+	if err := AddWishToWishlist(wish.ID, second.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist error: %v", err)
+	}
+
+	t.Run("mirror read", func(t *testing.T) {
+		injectFault(t, "query", "wishlist_wishes", 0)
+		if err := RemoveWishFromWishlist(wish.ID, second.ID); !errors.Is(err, errInjected) {
+			t.Errorf("RemoveWishFromWishlist error = %v, want the injected fault", err)
+		}
+	})
+	if wishlists, _ := GetWishlistsByWishID(wish.ID); len(wishlists) != 2 {
+		t.Errorf("a failed removal left %d lists, want it rolled back to 2", len(wishlists))
+	}
+
+	t.Run("add", func(t *testing.T) {
+		forceRowsAffected(t, "create", "wishlist_wishes", 0)
+		if err := AddWishToWishlist(wish.ID, createTestWishlist(t, owner.ID).ID, nil); err == nil {
+			t.Error("AddWishToWishlist: expected an error when no row is stored")
+		}
+	})
+	t.Run("placements read", func(t *testing.T) {
+		injectFault(t, "query", "wishlist_wishes", 0)
+		if _, _, err := GetWishesFromWishlist(first.ID); !errors.Is(err, errInjected) {
+			t.Errorf("GetWishesFromWishlist error = %v, want the injected fault", err)
+		}
+	})
+	t.Run("wish read", func(t *testing.T) {
+		injectFault(t, "query", "wishes", 0)
+		if _, err := GetWishOnWishlist(wish.ID, first.ID); !errors.Is(err, errInjected) {
+			t.Errorf("GetWishOnWishlist error = %v, want the injected fault", err)
+		}
+	})
 }

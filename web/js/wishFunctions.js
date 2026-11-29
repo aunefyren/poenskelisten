@@ -21,8 +21,32 @@ function openURLModalTwo(url) {
     toggleModal(false)
 }
 
-function deleteWish(wishID, wishlistID, groupID, userID) {
-    if(!confirm("Are you sure you want to delete this wish?")) {
+// A wish on several wishlists can be taken off this one, or, by someone who
+// may change it on all of them, deleted from every one.
+function deleteWish(wishID, wishlistID, groupID, userID, wishlistCount, editableEverywhere) {
+    if(wishlistCount > 1) {
+        var html = `
+            <label style="margin-top: 0.5em;">This wish is on ${wishlistCount} wishlists.</label><br>
+            <button type="button" ${onClick('removeWishFromWishlist', String(wishID), String(wishlistID), String(userID))}>Remove from this wishlist</button>
+        `;
+        if(editableEverywhere) {
+            html += `<button type="button" ${onClick('deleteWishEverywhere', String(wishID), String(wishlistID), String(userID), true)}>Delete from all ${wishlistCount} wishlists</button>`;
+        } else {
+            html += `<p class="text-body">It is also on wishlists you can't change, so you can only remove it from this one.</p>`;
+        }
+        toggleModal(html);
+        return false;
+    }
+
+    deleteWishEverywhere(wishID, wishlistID, userID, false);
+    return false;
+}
+
+function deleteWishEverywhere(wishID, wishlistID, userID, confirmed) {
+    if(!confirmed && !confirm("Are you sure you want to delete this wish?")) {
+        return;
+    }
+    if(confirmed && !confirm("Are you sure you want to delete this wish from every wishlist it is on?")) {
         return;
     }
 
@@ -40,13 +64,135 @@ function deleteWish(wishID, wishlistID, groupID, userID) {
             if(result.error) {
                 error(result.error);
             } else {
+                toggleModal(false);
                 placeWishes(result.wishes, wishlistID, userID);
                 refreshCategories(wishlistID);
             }
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("delete", api_url + "auth/wishes/" + wishID);
+    xhttp.open("delete", api_url + "auth/wishes/" + wishID + "?wishlist=" + wishlistID);
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
+function removeWishFromWishlist(wishID, wishlistID, userID) {
+    if(!confirm("Are you sure you want to remove this wish from this wishlist? It stays on the others.")) {
+        return;
+    }
+    changeWishWishlist(wishID, wishlistID, wishlistID, userID, false, function() {
+        toggleModal(false);
+    });
+}
+
+// The "show on wishlists" picker: the owner's wishlists the user may change,
+// ticked where the wish is on them.
+function manageWishWishlists(wishID, wishlistID, userID) {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                placeWishWishlists(result, wishID, wishlistID, userID);
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/wishes/" + wishID + "/wishlists");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
+function placeWishWishlists(result, wishID, wishlistID, userID) {
+    var placedCount = result.hidden_wishlists;
+    for(var i = 0; i < result.wishlists.length; i++) {
+        if(result.wishlists[i].placed) {
+            placedCount++;
+        }
+    }
+
+    var html = '<label style="margin-top: 0.5em;">Show this wish on:</label><br>';
+    html += '<div class="wish-wishlists-picker">';
+    for(var i = 0; i < result.wishlists.length; i++) {
+        var wishlist = result.wishlists[i];
+        var checkboxID = 'wish-wishlist-' + wishlist.id;
+        var checked = wishlist.placed ? ' checked' : '';
+        var disabled = wishlist.can_edit ? '' : ' disabled';
+        var title = wishlist.can_edit ? '' : ' title="You can\'t change this wishlist."';
+        html += `<div class="wish-wishlists-picker-row"${title}>`;
+        html += `<input class="clickable" type="checkbox" id="${checkboxID}"${checked}${disabled} ${onChange('toggleWishWishlist', String(wishID), String(wishlist.id), String(wishlistID), String(userID), wishlist.placed, placedCount)}>`;
+        html += `<label for="${checkboxID}" class="clickable">${escapeHTML(wishlist.name)}</label>`;
+        html += '</div>';
+    }
+    html += '</div>';
+
+    if(result.hidden_wishlists > 0) {
+        html += `<p class="text-body">It is also on ${result.hidden_wishlists} ${result.hidden_wishlists == 1 ? "wishlist" : "wishlists"} you can't see.</p>`;
+    }
+
+    html += '<p class="text-body">A claim on the wish holds on every wishlist it is on. Its category is set per wishlist.</p>';
+
+    toggleModal(html);
+}
+
+function toggleWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, placed, placedCount) {
+    if(placed && placedCount <= 1) {
+        if(!confirm("This is the only wishlist the wish is on, so removing it deletes the wish. Continue?")) {
+            manageWishWishlists(wishID, currentWishlistID, userID);
+            return;
+        }
+    }
+
+    changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, !placed, function(result) {
+        if(result.wish_deleted) {
+            toggleModal(false);
+        } else if(result.wishlists.length > 0) {
+            placeWishWishlists(result, wishID, currentWishlistID, userID);
+        } else {
+            toggleModal(false);
+        }
+    });
+}
+
+// Puts a wish on, or takes it off, a wishlist, then reloads the wishes shown.
+function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, add, onDone) {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+                manageWishWishlists(wishID, currentWishlistID, userID);
+            } else {
+                success(result.message);
+                onDone(result);
+                get_wishes(currentWishlistID, group_id, userID);
+                refreshCategories(currentWishlistID);
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open(add ? "post" : "delete", api_url + "auth/wishes/" + wishID + "/wishlists/" + targetWishlistID);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
@@ -73,7 +219,7 @@ function editWish(wishID, wishlistID, groupID, userID) {
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/wishes/" + wishID);
+    xhttp.open("get", api_url + "auth/wishes/" + wishID + "?wishlist=" + wishlistID);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
@@ -85,11 +231,13 @@ function editWishTwo(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     wishObject.image_delete = false;
     
     var html = '';
-    
+    var readonly = sharedFieldsLocked(wishObject) ? ' readonly' : '';
+
     html += `
         <form action="" ${onSubmit('editWishThree', String(wishID), String(wishlistID), String(groupID), String(userID), String(wishObjectBase64))}>
             <label for="wish_name">Edit wish:</label><br>
-            <input type="text" name="wish_name" id="wish_name" placeholder="Wish name" value="${wishObject.name}" autocomplete="off" required />
+            ${sharedFieldsLockedNotice(wishObject)}
+            <input type="text" name="wish_name" id="wish_name" placeholder="Wish name" value="${wishObject.name}" autocomplete="off" required${readonly} />
             <button id="register-button" type="submit" href="/">Next</button>
         </form>
     `;
@@ -116,6 +264,7 @@ function editWishThree(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     wishObjectBase64 = toBASE64(JSON.stringify(wishObject))
 
     var selectedCategoryID = wishObject.category_id ? wishObject.category_id : (wishObject.category ? wishObject.category.id : "");
+    var readonly = sharedFieldsLocked(wishObject) ? ' readonly' : '';
 
     var html = '';
 
@@ -127,11 +276,11 @@ function editWishThree(wishID, wishlistID, groupID, userID, wishObjectBase64) {
         <form action="" ${onSubmit('editWishFour', String(wishID), String(wishlistID), String(groupID), String(userID), String(wishObjectBase64))}>
             <label for="wish_note" style="">Optional details:</label><br>
 
-            <textarea name="wish_note" id="wish_note" placeholder="Wish note" value="" autocomplete="off" rows="3" />${escapeHTML(wishObject.note)}</textarea>
+            <textarea name="wish_note" id="wish_note" placeholder="Wish note" value="" autocomplete="off" rows="3"${readonly} />${escapeHTML(wishObject.note)}</textarea>
 
-            <input type="text" name="wish_url" id="wish_url" placeholder="Wish URL" value="${escapeHTML(wishObject.url)}" autocomplete="off" />
+            <input type="text" name="wish_url" id="wish_url" placeholder="Wish URL" value="${escapeHTML(wishObject.url)}" autocomplete="off"${readonly} />
 
-            <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" placeholder="Wish price in ${wishObject.currency}" value="${wishObject.price}" autocomplete="off" />
+            <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" placeholder="Wish price in ${wishObject.currency}" value="${wishObject.price}" autocomplete="off"${readonly} />
 
             ${categoryPickerHTML(selectedCategoryID)}
 
@@ -158,6 +307,13 @@ function editWishFour(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     }
 
     wishObjectBase64 = toBASE64(JSON.stringify(wishObject))
+
+    // The image shows on every wishlist too, so there is nothing more to
+    // change here.
+    if(sharedFieldsLocked(wishObject)) {
+        editWishFive(wishID, userID, wishlistID, groupID, wishObjectBase64);
+        return;
+    }
 
     var imageHTML = '';
     var deleteButtonHTML = 'clickable button-grouping-part';
@@ -208,6 +364,20 @@ function editWishFour(wishID, wishlistID, groupID, userID, wishObjectBase64) {
     if(wishObject.image) {
         GetWishImage(wishID);
     }
+}
+
+// A wish's name, note, link, price and image show on every wishlist it is
+// on, so someone who can't change it on all of them can only set its
+// category on this one.
+function sharedFieldsLocked(wishObject) {
+    return wishObject.editable_everywhere === false;
+}
+
+function sharedFieldsLockedNotice(wishObject) {
+    if(!sharedFieldsLocked(wishObject)) {
+        return '';
+    }
+    return '<p class="text-body">This wish is also on wishlists you can\'t change, so you can only change its category here.</p>';
 }
 
 function toggleEditWishImage(buttonName) {
@@ -264,8 +434,10 @@ function editWishFive(wishID, userID, wishlistID, groupID, wishObjectBase64) {
         return;
     }
 
-    var wish_image = document.getElementById('wish_image').files[0];
-    var imageDeleteString = document.getElementById('image_delete').value;
+    var imageInput = document.getElementById('wish_image');
+    var imageDeleteInput = document.getElementById('image_delete');
+    var wish_image = imageInput ? imageInput.files[0] : undefined;
+    var imageDeleteString = imageDeleteInput ? imageDeleteInput.value : 'false';
     var imageDelete = false
 
     if(imageDeleteString == 'true') {
@@ -338,7 +510,7 @@ function editWishSix(form_data, wishID, userID, wishlistID, groupID) {
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("post", api_url + "auth/wishes/" + wishID);
+    xhttp.open("post", api_url + "auth/wishes/" + wishID + "?wishlist=" + wishlistID);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send(form_data);
@@ -570,6 +742,10 @@ registerActions({
     openURLModal,
     openURLModalTwo,
     deleteWish,
+    deleteWishEverywhere,
+    removeWishFromWishlist,
+    manageWishWishlists,
+    toggleWishWishlist,
     editWish,
     editWishTwo,
     editWishThree,

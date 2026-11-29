@@ -11,25 +11,128 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// GetWishlistIDFromWish returns the wishlist an enabled wish was first placed
-// on, or nil when the wish doesn't exist or isn't on any list.
-func GetWishlistIDFromWish(wishID uuid.UUID) (*uuid.UUID, error) {
+// ErrWishNotOnWishlist means an enabled wish isn't placed on that wishlist, or
+// the wishlist is deleted.
+var ErrWishNotOnWishlist = errors.New("wish is not on that wishlist")
+
+// ErrWishAlreadyOnWishlist means the wish is already placed on that wishlist.
+var ErrWishAlreadyOnWishlist = errors.New("wish is already on that wishlist")
+
+// GetWishlistsByWishID returns the live wishlists an enabled wish is on, in
+// the order it was placed on them. A deleted wishlist is left out: nobody can
+// see or change a wish through it, so it mustn't count when deciding who may
+// change the wish.
+func GetWishlistsByWishID(wishID uuid.UUID) ([]models.Wishlist, error) {
+	var wishlists []models.Wishlist
+
+	err := Instance.
+		Joins("JOIN wishlist_wishes ON wishlist_wishes.wishlist_id = wishlists.id").
+		Joins("JOIN wishes ON wishes.id = wishlist_wishes.wish_id AND wishes.deleted_at IS NULL").
+		Where("wishlists.enabled = ? AND wishes.enabled = ? AND wishes.id = ?", true, true, wishID).
+		Order("wishlist_wishes.created_at ASC").
+		Find(&wishlists).Error
+	if err != nil {
+		return []models.Wishlist{}, err
+	}
+
+	return wishlists, nil
+}
+
+// GetWishPlacements returns every placement of a wish, on live and deleted
+// wishlists alike, so a deleted wish's categories can all be tidied up.
+func GetWishPlacements(wishID uuid.UUID) ([]models.WishlistWish, error) {
+	var placements []models.WishlistWish
+
+	err := Instance.
+		Where("wishlist_wishes.wish_id = ?", wishID).
+		Order("wishlist_wishes.created_at ASC").
+		Find(&placements).Error
+	if err != nil {
+		return []models.WishlistWish{}, err
+	}
+
+	return placements, nil
+}
+
+// GetWishOnWishlist returns an enabled wish as it is placed on a live
+// wishlist: its WishlistID and CategoryID are that placement's, not the
+// first placement's that the wishes table mirrors. It returns nil when the
+// wish isn't on that wishlist.
+func GetWishOnWishlist(wishID uuid.UUID, wishlistID uuid.UUID) (*models.Wish, error) {
 	var placement models.WishlistWish
 
 	record := Instance.
-		Joins("JOIN wishes ON wishes.id = wishlist_wishes.wish_id").
-		Where("wishlist_wishes.wish_id = ? AND wishes.enabled = ? AND wishes.deleted_at IS NULL", wishID, true).
-		Order("wishlist_wishes.created_at ASC").
-		Limit(1).
+		Joins("JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.deleted_at IS NULL").
+		Where("wishlist_wishes.wish_id = ? AND wishlist_wishes.wishlist_id = ? AND wishlists.enabled = ?", wishID, wishlistID, true).
 		Find(&placement)
-
 	if record.Error != nil {
 		return nil, record.Error
 	} else if record.RowsAffected != 1 {
 		return nil, nil
 	}
 
-	return &placement.WishlistID, nil
+	wish, err := GetWishByWishID(wishID)
+	if err != nil || wish == nil {
+		return nil, err
+	}
+
+	wish.WishlistID = placement.WishlistID
+	wish.CategoryID = placement.CategoryID
+	return wish, nil
+}
+
+// AddWishToWishlist places a wish on another wishlist with the given
+// category there. Placing it twice returns ErrWishAlreadyOnWishlist.
+func AddWishToWishlist(wishID uuid.UUID, wishlistID uuid.UUID, categoryID *uuid.UUID) error {
+	placement := models.WishlistWish{WishlistID: wishlistID, WishID: wishID, CategoryID: categoryID}
+	placement.ID = uuid.New()
+
+	record := Instance.Create(&placement)
+	if isUniqueViolation(record.Error) {
+		return ErrWishAlreadyOnWishlist
+	} else if record.Error != nil {
+		return record.Error
+	} else if record.RowsAffected != 1 {
+		return errors.New("placement not added to database")
+	}
+	return nil
+}
+
+// RemoveWishFromWishlist takes a wish off one wishlist, and points the
+// columns the wishes table mirrors at its next placement, if it has one.
+func RemoveWishFromWishlist(wishID uuid.UUID, wishlistID uuid.UUID) error {
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		record := tx.Unscoped().
+			Where("wishlist_wishes.wish_id = ? AND wishlist_wishes.wishlist_id = ?", wishID, wishlistID).
+			Delete(&models.WishlistWish{})
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected != 1 {
+			return ErrWishNotOnWishlist
+		}
+		return syncWishMirror(tx, wishID)
+	})
+}
+
+// syncWishMirror copies a wish's first placement into wishes.wishlist_id and
+// wishes.category_id, which an older version reads. A wish with no
+// placement left keeps its last values.
+func syncWishMirror(tx *gorm.DB, wishID uuid.UUID) error {
+	var first models.WishlistWish
+	record := tx.
+		Where("wishlist_wishes.wish_id = ?", wishID).
+		Order("wishlist_wishes.created_at ASC").
+		Limit(1).
+		Find(&first)
+	if record.Error != nil {
+		return record.Error
+	} else if record.RowsAffected != 1 {
+		return nil
+	}
+
+	return tx.Model(&models.Wish{}).
+		Where("wishes.id = ?", wishID).
+		UpdateColumns(map[string]interface{}{"wishlist_id": first.WishlistID, "category_id": first.CategoryID}).Error
 }
 
 // Get wish by wish ID
@@ -49,40 +152,50 @@ func GetWishByWishID(wishID uuid.UUID) (*models.Wish, error) {
 	return &wish, nil
 }
 
-// UpdateWishInDB saves the wish and copies its category onto its placement on
-// Wish.WishlistID, the one list callers can name until a wish can be on several.
+// UpdateWishInDB saves the wish's own fields and its category on the
+// wishlist in Wish.WishlistID (see GetWishOnWishlist). The mirrored
+// wishes.wishlist_id and wishes.category_id are left to syncWishMirror, so
+// saving a wish read through its second wishlist doesn't point them there.
 func UpdateWishInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
 	wish = wishOriginal
 
 	err = Instance.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&wish).Error; err != nil {
+		if err := tx.Omit("wishlist_id", "category_id").Save(&wish).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.WishlistWish{}).
+		if err := tx.Model(&models.WishlistWish{}).
 			Where("wishlist_wishes.wish_id = ? AND wishlist_wishes.wishlist_id = ?", wish.ID, wish.WishlistID).
-			Update("category_id", wish.CategoryID).Error
+			Update("category_id", wish.CategoryID).Error; err != nil {
+			return err
+		}
+		return syncWishMirror(tx, wish.ID)
 	})
 
 	return wish, err
 }
 
-// Get wishes from wishlist
-// GetWishIDsFromWishlist returns the IDs of every wish on a wishlist, enabled
-// or not, so cleanup of per-wish files can't miss any.
-func GetWishIDsFromWishlist(wishlistID uuid.UUID) ([]uuid.UUID, error) {
+// GetWishIDsOnlyOnWishlist returns the IDs of the wishes on a wishlist,
+// enabled or not, that no other live wishlist shows, so cleanup of per-wish
+// files can't miss any and leaves those of shared wishes alone.
+func GetWishIDsOnlyOnWishlist(wishlistID uuid.UUID) ([]uuid.UUID, error) {
 	var wishIDs []uuid.UUID
 	err := Instance.
 		Model(&models.WishlistWish{}).
 		Where("wishlist_wishes.wishlist_id = ?", wishlistID).
+		Where(`NOT EXISTS (SELECT 1 FROM wishlist_wishes others
+			JOIN wishlists ON wishlists.id = others.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL
+			WHERE others.wish_id = wishlist_wishes.wish_id AND others.wishlist_id <> ?)`, true, wishlistID).
 		Pluck("wishlist_wishes.wish_id", &wishIDs).Error
 	return wishIDs, err
 }
 
+// GetWishesFromWishlist returns the enabled wishes on a wishlist as placed on
+// it: each one's WishlistID and CategoryID are this wishlist's placement.
 func GetWishesFromWishlist(WishlistID uuid.UUID) (bool, []models.Wish, error) {
 	var wishes []models.Wish
 	wishRecords := Instance.
 		Order("wishes.created_at ASC").
-		Joins("JOIN wishlist_wishes ON wishlist_wishes.wish_id = wishes.id AND wishlist_wishes.deleted_at IS NULL").
+		Joins("JOIN wishlist_wishes ON wishlist_wishes.wish_id = wishes.id").
 		Where("wishes.enabled = ? AND wishlist_wishes.wishlist_id = ?", true, WishlistID).
 		Joins("JOIN users ON users.id = wishes.owner_id").
 		Where("users.enabled = ?", true).
@@ -92,6 +205,21 @@ func GetWishesFromWishlist(WishlistID uuid.UUID) (bool, []models.Wish, error) {
 		return false, []models.Wish{}, wishRecords.Error
 	} else if wishRecords.RowsAffected < 1 {
 		return false, []models.Wish{}, nil
+	}
+
+	var placements []models.WishlistWish
+	if err := Instance.
+		Where("wishlist_wishes.wishlist_id = ?", WishlistID).
+		Find(&placements).Error; err != nil {
+		return false, []models.Wish{}, err
+	}
+	categories := make(map[uuid.UUID]*uuid.UUID, len(placements))
+	for _, placement := range placements {
+		categories[placement.WishID] = placement.CategoryID
+	}
+	for i := range wishes {
+		wishes[i].WishlistID = WishlistID
+		wishes[i].CategoryID = categories[wishes[i].ID]
 	}
 
 	return true, wishes, nil
@@ -206,26 +334,6 @@ func DeleteWishClaimByUserAndWish(WishID uuid.UUID, UserID uuid.UUID) error {
 		return errors.New("Failed to delete wish claim membership in database.")
 	}
 	return nil
-}
-
-// Get wish by wish ID
-func GetWishlistByWishID(wishID uuid.UUID) (bool, models.Wishlist, error) {
-	var wishlist models.Wishlist
-
-	wishlistRecords := Instance.
-		Where("wishlists.enabled = ?", true).
-		Joins("JOIN wishlist_wishes ON wishlist_wishes.wishlist_id = wishlists.id AND wishlist_wishes.deleted_at IS NULL").
-		Joins("JOIN wishes ON wishes.id = wishlist_wishes.wish_id").
-		Where("wishes.enabled = ? AND wishes.id = ?", true, wishID).
-		Find(&wishlist)
-
-	if wishlistRecords.Error != nil {
-		return false, models.Wishlist{}, wishlistRecords.Error
-	} else if wishlistRecords.RowsAffected != 1 {
-		return false, models.Wishlist{}, nil
-	}
-
-	return true, wishlist, nil
 }
 
 // CreateWishInDB stores the wish and places it on Wish.WishlistID, with
