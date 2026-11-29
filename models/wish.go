@@ -19,8 +19,11 @@ type Wish struct {
 // WishlistWish places a wish on a wishlist, so one wish can be shown on
 // several of its owner's lists while sharing one claim (#183). The category
 // lives here rather than on the wish because a WishCategory belongs to a
-// single wishlist. Wish.WishlistID and Wish.CategoryID still mirror the wish's
-// first placement, so an older version can run against the same database.
+// single wishlist. The wishes table's wishlist_id and category_id columns
+// still mirror the wish's first placement, so an older version can run
+// against the same database. In memory, a Wish read through a wishlist
+// (database.GetWishesFromWishlist, database.GetWishOnWishlist) carries that
+// wishlist's placement in WishlistID and CategoryID instead.
 // Placements are removed with a hard delete: the unique index would otherwise
 // keep a soft-deleted row from ever being placed on that list again.
 type WishlistWish struct {
@@ -69,6 +72,27 @@ type WishObject struct {
 	CurrencyPadding bool                         `json:"currency_padding"`
 	CurrencyLeft    bool                         `json:"currency_left"`
 	Category        *WishCategoryObject          `json:"category"`
+	// Wishlists, WishlistCount and EditableEverywhere are only filled in for
+	// someone who may change the wish on the wishlist it is shown on: anyone
+	// else mustn't learn which other lists its owner keeps. Wishlists holds
+	// the lists among them the viewer can see; WishlistCount counts them all.
+	Wishlists          []WishlistMinimal `json:"wishlists"`
+	WishlistCount      int               `json:"wishlist_count"`
+	EditableEverywhere bool              `json:"editable_everywhere"`
+}
+
+type WishlistMinimal struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// WishPlacementObject is a wishlist a wish is on, or could be put on, as
+// the "show on wishlists" picker lists it.
+type WishPlacementObject struct {
+	ID      uuid.UUID `json:"id"`
+	Name    string    `json:"name"`
+	Placed  bool      `json:"placed"`
+	CanEdit bool      `json:"can_edit"`
 }
 
 // WishCategory groups similar wishes within a single wishlist so they can be

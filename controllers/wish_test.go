@@ -1290,18 +1290,17 @@ func TestDeleteWish_ClaimableWithClaimNotifiesWithoutFailing(t *testing.T) {
 }
 
 func TestDeleteWish_CollaboratorCheckDBFailure(t *testing.T) {
-	// Migrate without the WishlistCollaborator table. ConvertWishToWishObject
-	// itself queries that table (to build the collaborators list) and fails
-	// first, before the handler's own VerifyWishlistCollaboratorToWishlist
-	// call would - either way it exercises a DB-failure 500 branch.
+	// Migrate without the WishlistCollaborator table: someone who doesn't own
+	// the wishlist is checked against it, and that check fails.
 	setupControllersDB(t, &models.User{}, &models.Wishlist{}, &models.Wish{}, &models.WishClaim{}, &models.WishCategory{})
 	owner := createTestUser(t)
+	other := createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
 	wish := createTestWish(t, owner.ID, wishlist.ID)
 
 	w, ctx := wishCtx("DELETE", "/api/wishes/"+wish.ID.String(), "")
 	ctx.Params = gin.Params{{Key: "wish_id", Value: wish.ID.String()}}
-	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
+	ctx.Request.Header.Set("Authorization", authHeader(t, other.ID, false))
 	DeleteWish(ctx)
 	if w.Code != 500 {
 		t.Fatalf("status = %d, want 500 when the wishlist_collaborators table is unavailable; body=%s", w.Code, w.Body.String())
@@ -1401,9 +1400,8 @@ func TestRegisterWishClaim_LosingARaceIsAlreadyClaimed(t *testing.T) {
 }
 
 func TestRegisterWishClaim_DanglingWishlistID(t *testing.T) {
-	// A wish whose WishlistID points at no real wishlist row (GetWishlistIDFromWish,
-	// which only needs the Wish table, succeeds; GetWishlistByWishlistID then
-	// reports "not found").
+	// A wish placed on no real wishlist row is on no wishlist, like a wish
+	// that doesn't exist.
 	setupControllersDB(t, &models.User{}, &models.Wish{})
 	owner := createTestUser(t)
 	claimant := createTestUser(t)
@@ -1418,8 +1416,8 @@ func TestRegisterWishClaim_DanglingWishlistID(t *testing.T) {
 	ctx.Params = gin.Params{{Key: "wish_id", Value: created.ID.String()}}
 	ctx.Request.Header.Set("Authorization", authHeader(t, claimant.ID, false))
 	RegisterWishClaim(ctx)
-	if w.Code != 400 {
-		t.Fatalf("status = %d, want 400 for a wish with a dangling wishlist reference; body=%s", w.Code, w.Body.String())
+	if w.Code != 404 {
+		t.Fatalf("status = %d, want 404 for a wish with a dangling wishlist reference; body=%s", w.Code, w.Body.String())
 	}
 }
 
@@ -1939,10 +1937,10 @@ func TestDeleteWish_InjectedFailures(t *testing.T) {
 		return wishTestReq{handler: DeleteWish, method: "DELETE", path: "/api/wishes/" + wish.ID.String(), params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: owner.ID}
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
-		// The handler's own checks are the first collaborator and wishlist
-		// queries.
-		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", skip: 0, want: 500, wantErr: "Failed to verify wishlist collaborator status."},
-		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 0, want: 500, wantErr: "Failed to verify ownership of wishlist."},
+		{name: "wish lookup", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to get wish."},
+		{name: "wishlists lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get the wishlists of the wish."},
+		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "placements lookup", fixture: fixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to delete wish."},
 		{name: "disable wish", fixture: fixture, op: "update", table: "wishes", want: 500, wantErr: "Failed to delete wish."},
 		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
 	})
@@ -1998,7 +1996,7 @@ func TestDeleteWish_NotifiesClaimersAfterAnsweringWhateverTheClaims(t *testing.T
 	release := make(chan struct{})
 	original := deletedWishNotifier
 	t.Cleanup(func() { deletedWishNotifier = original })
-	deletedWishNotifier = func(wish models.Wish) {
+	deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist) {
 		started <- wish.ID
 		<-release
 	}
@@ -2031,11 +2029,11 @@ func TestNotifyDeletedWishClaimersEmailsTheClaimer(t *testing.T) {
 	free := createTestWish(t, owner.ID, wishlist.ID)
 	wishTestSeedClaim(t, claimed.ID, claimant.ID)
 
-	notifyDeletedWishClaimers(free)
+	notifyDeletedWishClaimers(free, wishlistsOfWish(t, free.ID), nil)
 	if got := srv.messageCount(); got != 0 {
 		t.Errorf("a free wish sent %d e-mails, want none", got)
 	}
-	notifyDeletedWishClaimers(claimed)
+	notifyDeletedWishClaimers(claimed, wishlistsOfWish(t, claimed.ID), nil)
 	if got := srv.messageCount(); got != 1 {
 		t.Errorf("a claimed wish sent %d e-mails, want one to its claimer", got)
 	}
@@ -2050,7 +2048,7 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 		table string
 	}{
 		{name: "claims lookup", op: "query", table: "wish_claims"},
-		{name: "wishlist lookup", op: "query", table: "wishlists"},
+		{name: "access check", op: "query", table: "wishlists"},
 		{name: "claimant lookup", op: "query", table: "users"},
 	}
 	for _, c := range cases {
@@ -2058,8 +2056,9 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 			setupControllersDB(t)
 			_, claimant, _, wish := claimSetup(t)
 			wishTestSeedClaim(t, wish.ID, claimant.ID)
+			wishlists := wishlistsOfWish(t, wish.ID)
 			failDBOperation(t, c.op, c.table, 0)
-			notifyDeletedWishClaimers(wish)
+			notifyDeletedWishClaimers(wish, wishlists, nil)
 		})
 	}
 }
@@ -2070,7 +2069,7 @@ func TestRegisterWishClaim_InjectedFailures(t *testing.T) {
 		return wishTestReq{handler: RegisterWishClaim, method: "POST", body: `{"wishlist_id":"` + wishlist.ID.String() + `"}`, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: claimant.ID}
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
-		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist object."},
+		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist."},
 		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify ownership of wishlist."},
 		{name: "membership check", fixture: fixture, op: "query", table: "wishlist_memberships", want: 500, wantErr: "Failed to verify membership to wishlist."},
 		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
@@ -2105,7 +2104,7 @@ func TestRemoveWishClaim_InjectedFailures(t *testing.T) {
 		return wishTestReq{handler: RemoveWishClaim, method: "POST", body: `{"wishlist_id":"` + wishlist.ID.String() + `"}`, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: claimant.ID}
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
-		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist object."},
+		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist."},
 		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify ownership of wishlist."},
 		{name: "membership check", fixture: fixture, op: "query", table: "wishlist_memberships", want: 500, wantErr: "Failed to verify membership to wishlist."},
 		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
@@ -2175,7 +2174,9 @@ func wishTestUpdateFixture(bodyFormat string) func(t *testing.T) wishTestReq {
 func TestAPIUpdateWish_InjectedFailures(t *testing.T) {
 	same := wishTestUpdateFixture(`{"name":%q}`)
 	wishTestRunFailures(t, []wishTestFailCase{
-		{name: "ownership check", fixture: same, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify ownership of wishlist."},
+		{name: "wishlists lookup", fixture: same, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get the wishlists of the wish."},
+		{name: "ownership check", fixture: same, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "placement lookup", fixture: same, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to get wish."},
 		// The first wishes query loads the original wish.
 		{name: "unique name check", fixture: wishTestUpdateFixture(`{"name":"Renamed %s"}`), op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to verify wish name."},
 		{name: "category resolution", fixture: wishTestUpdateFixture(`{"name":%q,"category_name":"Books"}`), op: "query", table: "wish_categories", want: 500, wantErr: "Failed to resolve wish category."},
@@ -2279,7 +2280,8 @@ func TestAPIGetWish_InjectedFailures(t *testing.T) {
 		return wishTestReq{handler: APIGetWish, method: "GET", params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: owner.ID}
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
-		{name: "access check", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify access to wishlist."},
+		{name: "wishlists lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist."},
+		{name: "access check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify access to wishlist."},
 		{name: "wish lookup", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to get wish from database."},
 		{name: "convert wish", fixture: fixture, op: "query", table: "users", want: 500, wantErr: "Failed to convert wish to wish object."},
 	})
@@ -2292,9 +2294,9 @@ func TestAPIGetWish_WishDisappearsMidRequest(t *testing.T) {
 	wish := createTestWish(t, owner.ID, wishlist.ID)
 	header := authHeader(t, owner.ID, false)
 
-	// Disable the wish just before the ownership check - after the handler
-	// has resolved its wishlist, but before it loads the wish itself.
-	onDBOperation(t, "query", "wishlists", 0, func(tx *gorm.DB) {
+	// Disable the wish just before the access check - after the handler has
+	// resolved its wishlist, but before it loads the wish itself.
+	onDBOperation(t, "query", "wishlists", 1, func(tx *gorm.DB) {
 		if err := tx.Exec("UPDATE wishes SET enabled = ? WHERE id = ?", false, wish.ID).Error; err != nil {
 			t.Errorf("failed to disable wish: %v", err)
 		}
@@ -2319,11 +2321,11 @@ func TestNotifyWishDeletedOnlyWithSMTP(t *testing.T) {
 		started := make(chan uuid.UUID, 1)
 		original := deletedWishNotifier
 		t.Cleanup(func() { deletedWishNotifier = original })
-		deletedWishNotifier = func(wish models.Wish) { started <- wish.ID }
+		deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist) { started <- wish.ID }
 
 		wish := models.Wish{}
 		wish.ID = uuid.New()
-		NotifyWishDeleted(wish)
+		NotifyWishDeleted(wish, nil, nil)
 
 		select {
 		case id := <-started:
@@ -2453,4 +2455,400 @@ func TestGetWishesFromWishlist_WishlistDeletedMidRequest(t *testing.T) {
 	if got := parseWishBody(t, w)["error"]; got != "Failed to find wishlist." {
 		t.Errorf("error = %v", got)
 	}
+}
+
+// wishlistsOfWish returns the live wishlists a wish is on.
+func wishlistsOfWish(t *testing.T, wishID uuid.UUID) []models.Wishlist {
+	t.Helper()
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		t.Fatalf("failed to get the wishlists of the wish: %v", err)
+	}
+	return wishlists
+}
+
+// --- A wish on several wishlists (#183) ---
+
+// sharedWishFixture is a wish on two of its owner's claimable wishlists, each
+// shared with its own group, with a collaborator on the first list only.
+type sharedWishFixture struct {
+	owner, collaborator, memberA, memberB models.User
+	listA, listB                          models.Wishlist
+	wish                                  models.Wish
+}
+
+func sharedWishSetup(t *testing.T) sharedWishFixture {
+	t.Helper()
+	f := sharedWishFixture{
+		owner:        createTestUser(t),
+		collaborator: createTestUser(t),
+		memberA:      createTestUser(t),
+		memberB:      createTestUser(t),
+	}
+	f.listA = makeClaimable(t, createTestWishlist(t, f.owner.ID))
+	f.listB = makeClaimable(t, createTestWishlist(t, f.owner.ID))
+	groupA := createTestGroup(t, f.owner.ID)
+	addGroupMembership(t, groupA.ID, f.memberA.ID)
+	addWishlistMembership(t, f.listA.ID, groupA.ID)
+	groupB := createTestGroup(t, f.owner.ID)
+	addGroupMembership(t, groupB.ID, f.memberB.ID)
+	addWishlistMembership(t, f.listB.ID, groupB.ID)
+	addWishCollaborator(t, f.listA.ID, f.collaborator.ID)
+
+	f.wish = createTestWish(t, f.owner.ID, f.listA.ID)
+	if err := database.AddWishToWishlist(f.wish.ID, f.listB.ID, nil); err != nil {
+		t.Fatalf("failed to put the wish on the second list: %v", err)
+	}
+	return f
+}
+
+func wishPlacementParams(wishID, wishlistID uuid.UUID) gin.Params {
+	return gin.Params{{Key: "wish_id", Value: wishID.String()}, {Key: "wishlist_id", Value: wishlistID.String()}}
+}
+
+// wishesOnList returns the wishes of a wishlist as the user sees them.
+func wishesOnList(t *testing.T, wishlistID, userID uuid.UUID) []interface{} {
+	t.Helper()
+	w := wishTestSend(t, wishTestReq{handler: GetWishesFromWishlist, method: "GET", path: "/api/wishes?wishlist=" + wishlistID.String()}, authHeader(t, userID, false))
+	if w.Code != 200 {
+		t.Fatalf("GetWishesFromWishlist status = %d; body=%s", w.Code, w.Body.String())
+	}
+	wishes, _ := parseWishBody(t, w)["wishes"].([]interface{})
+	return wishes
+}
+
+func TestSharedWishShowsOnEachListWithItsOwnCategory(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	categoryB := createTestWishCategory(t, f.listB.ID, f.owner.ID)
+	onB, err := database.GetWishOnWishlist(f.wish.ID, f.listB.ID)
+	if err != nil || onB == nil {
+		t.Fatalf("GetWishOnWishlist = (%v, %v)", onB, err)
+	}
+	onB.CategoryID = &categoryB.ID
+	if _, err := database.UpdateWishInDB(*onB); err != nil {
+		t.Fatalf("failed to categorise the wish on list B: %v", err)
+	}
+
+	onA := wishesOnList(t, f.listA.ID, f.owner.ID)
+	if len(onA) != 1 || onA[0].(map[string]interface{})["category"] != nil {
+		t.Errorf("list A = %v, want the wish without a category", onA)
+	}
+	wishOnB := wishesOnList(t, f.listB.ID, f.owner.ID)
+	if len(wishOnB) != 1 {
+		t.Fatalf("list B = %v, want the wish", wishOnB)
+	}
+	shown := wishOnB[0].(map[string]interface{})
+	if category, _ := shown["category"].(map[string]interface{}); category == nil || category["id"] != categoryB.ID.String() {
+		t.Errorf("category on list B = %v, want %s", shown["category"], categoryB.ID)
+	}
+	if shown["wishlist_count"] != float64(2) || shown["editable_everywhere"] != true || len(shown["wishlists"].([]interface{})) != 2 {
+		t.Errorf("owner sees (count %v, editable %v, lists %v), want both lists", shown["wishlist_count"], shown["editable_everywhere"], shown["wishlists"])
+	}
+
+	// A group member doesn't learn about the owner's other lists, and the
+	// collaborator on list A learns there is one they can't change or see.
+	member := wishesOnList(t, f.listB.ID, f.memberB.ID)[0].(map[string]interface{})
+	if member["wishlist_count"] != float64(0) || len(member["wishlists"].([]interface{})) != 0 {
+		t.Errorf("group member sees (count %v, lists %v), want nothing", member["wishlist_count"], member["wishlists"])
+	}
+	collaborator := wishesOnList(t, f.listA.ID, f.collaborator.ID)[0].(map[string]interface{})
+	if collaborator["wishlist_count"] != float64(2) || collaborator["editable_everywhere"] != false || len(collaborator["wishlists"].([]interface{})) != 1 {
+		t.Errorf("collaborator sees (count %v, editable %v, lists %v), want 2, false and only list A", collaborator["wishlist_count"], collaborator["editable_everywhere"], collaborator["wishlists"])
+	}
+}
+
+func TestAddWishToWishlist(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	listC := createTestWishlist(t, f.owner.ID)
+	add := func(userID, wishID, wishlistID uuid.UUID) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: AddWishToWishlist, method: "POST", params: wishPlacementParams(wishID, wishlistID)}, authHeader(t, userID, false))
+	}
+
+	w := add(f.owner.ID, f.wish.ID, listC.ID)
+	if w.Code != 201 {
+		t.Fatalf("status = %d, want 201; body=%s", w.Code, w.Body.String())
+	}
+	if wishes := wishesOnList(t, listC.ID, f.owner.ID); len(wishes) != 1 {
+		t.Errorf("list C = %v, want the wish", wishes)
+	}
+	options := parseWishBody(t, w)["wishlists"].([]interface{})
+	placed := 0
+	for _, option := range options {
+		if option.(map[string]interface{})["placed"] == true {
+			placed++
+		}
+	}
+	if len(options) != 3 || placed != 3 {
+		t.Errorf("options = %v, want the owner's three lists, all ticked", options)
+	}
+
+	if w := add(f.owner.ID, f.wish.ID, listC.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "The wish is already on that wishlist." {
+		t.Errorf("adding twice = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// A name already on the list is refused, as creating it there would be.
+	listD := createTestWishlist(t, f.owner.ID)
+	clash := createTestWish(t, f.owner.ID, listD.ID)
+	clash.Name = f.wish.Name
+	if _, err := database.UpdateWishInDB(clash); err != nil {
+		t.Fatalf("failed to rename wish: %v", err)
+	}
+	if w := add(f.owner.ID, f.wish.ID, listD.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "There is already a wish with that name in that wishlist." {
+		t.Errorf("adding onto a name clash = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// The collaborator may change list A and their own list, but a wish
+	// only goes on lists with one owner.
+	collaboratorList := createTestWishlist(t, f.collaborator.ID)
+	if w := add(f.collaborator.ID, f.wish.ID, collaboratorList.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "A wish can only be on wishlists with the same owner." {
+		t.Errorf("adding onto another owner's list = %d %s, want 400", w.Code, w.Body.String())
+	}
+	// Someone who may change none of the wish's lists can't spread it.
+	if w := add(f.memberA.ID, f.wish.ID, listD.ID); w.Code != 400 {
+		t.Errorf("adding by a group member = %d %s, want 400", w.Code, w.Body.String())
+	}
+	// And the collaborator can't put it on an owner's list they don't help with.
+	if w := add(f.collaborator.ID, f.wish.ID, listD.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "You are not an owner or collaborator of that wishlist." {
+		t.Errorf("adding onto a list the collaborator can't change = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+func TestGetWishPlacementOptions(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	createTestWishlist(t, f.owner.ID)
+
+	w := wishTestSend(t, wishTestReq{handler: GetWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.collaborator.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	body := parseWishBody(t, w)
+	options := body["wishlists"].([]interface{})
+	if len(options) != 1 || options[0].(map[string]interface{})["id"] != f.listA.ID.String() || body["hidden_wishlists"] != float64(1) {
+		t.Errorf("collaborator's options = %v (hidden %v), want only list A and one hidden list", options, body["hidden_wishlists"])
+	}
+
+	if w := wishTestSend(t, wishTestReq{handler: GetWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.memberA.ID, false)); w.Code != 400 {
+		t.Errorf("group member status = %d, want 400", w.Code)
+	}
+}
+
+func TestRemoveWishFromWishlist(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	remove := func(userID, wishlistID uuid.UUID) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: RemoveWishFromWishlist, method: "DELETE", params: wishPlacementParams(f.wish.ID, wishlistID)}, authHeader(t, userID, false))
+	}
+
+	// The collaborator on list A can't touch list B, but may take the wish
+	// off list A; it stays on list B.
+	if w := remove(f.collaborator.ID, f.listB.ID); w.Code != 400 {
+		t.Errorf("collaborator removing from list B = %d, want 400", w.Code)
+	}
+	w := remove(f.collaborator.ID, f.listA.ID)
+	if w.Code != 200 || parseWishBody(t, w)["wish_deleted"] != false {
+		t.Fatalf("collaborator removing from list A = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if wishes := wishesOnList(t, f.listA.ID, f.owner.ID); len(wishes) != 0 {
+		t.Errorf("list A = %v, want it empty", wishes)
+	}
+	if wishes := wishesOnList(t, f.listB.ID, f.owner.ID); len(wishes) != 1 {
+		t.Errorf("list B = %v, want the wish kept", wishes)
+	}
+	if w := remove(f.owner.ID, f.listA.ID); w.Code != 400 {
+		t.Errorf("removing again = %d, want 400", w.Code)
+	}
+
+	// Taking it off its last list deletes it.
+	w = remove(f.owner.ID, f.listB.ID)
+	if w.Code != 200 || parseWishBody(t, w)["wish_deleted"] != true {
+		t.Fatalf("removing from the last list = %d %s, want 200 and a deleted wish", w.Code, w.Body.String())
+	}
+	if stored, err := database.GetWishByWishID(f.wish.ID); err != nil || stored != nil {
+		t.Errorf("wish after removal from its last list = (%v, %v), want it deleted", stored, err)
+	}
+}
+
+func TestDeleteWishEverywhereNeedsEveryList(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	req := wishTestReq{handler: DeleteWish, method: "DELETE", params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}
+
+	w := wishTestSend(t, req, authHeader(t, f.collaborator.ID, false))
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "This wish is also on wishlists you can't change. Remove it from this wishlist instead." {
+		t.Errorf("collaborator delete = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// A wishlist the wish isn't on can't be used to read another list.
+	other := createTestWishlist(t, f.owner.ID)
+	notOn := req
+	notOn.path = "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + other.ID.String()
+	if w := wishTestSend(t, notOn, authHeader(t, f.owner.ID, false)); w.Code != 400 {
+		t.Errorf("delete answering for a list the wish isn't on = %d, want 400", w.Code)
+	}
+
+	onB := req
+	onB.path = "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + f.listB.ID.String()
+	if w := wishTestSend(t, onB, authHeader(t, f.owner.ID, false)); w.Code != 201 {
+		t.Fatalf("owner delete = %d %s, want 201", w.Code, w.Body.String())
+	}
+	for _, list := range []models.Wishlist{f.listA, f.listB} {
+		if wishes := wishesOnList(t, list.ID, f.owner.ID); len(wishes) != 0 {
+			t.Errorf("list %s = %v, want it empty", list.ID, wishes)
+		}
+	}
+}
+
+func TestAPIUpdateWishOnASharedWish(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	update := func(userID, wishlistID uuid.UUID, body string) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + wishlistID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, userID, false))
+	}
+
+	// The collaborator on list A may set its category there, but not change
+	// what list B shows too.
+	if w := update(f.collaborator.ID, f.listA.ID, fmt.Sprintf(`{"name":"Renamed wish"}`)); w.Code != 400 || parseWishBody(t, w)["error"] != "This wish is also on wishlists you can't change, so only its category can be changed here." {
+		t.Errorf("collaborator rename = %d %s, want 400", w.Code, w.Body.String())
+	}
+	w := update(f.collaborator.ID, f.listA.ID, fmt.Sprintf(`{"name":%q,"category_name":"Books"}`, f.wish.Name))
+	if w.Code != 201 {
+		t.Fatalf("collaborator category change = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if onA, _ := database.GetWishOnWishlist(f.wish.ID, f.listA.ID); onA == nil || onA.CategoryID == nil {
+		t.Errorf("wish on list A = %+v, want a category", onA)
+	}
+	if onB, _ := database.GetWishOnWishlist(f.wish.ID, f.listB.ID); onB == nil || onB.CategoryID != nil {
+		t.Errorf("wish on list B = %+v, want no category", onB)
+	}
+	if w := update(f.collaborator.ID, f.listB.ID, fmt.Sprintf(`{"name":%q}`, f.wish.Name)); w.Code != 400 {
+		t.Errorf("collaborator updating through list B = %d, want 400", w.Code)
+	}
+
+	// A new name must be free on every list the wish is on.
+	taken := createTestWish(t, f.owner.ID, f.listB.ID)
+	if w := update(f.owner.ID, f.listA.ID, fmt.Sprintf(`{"name":%q}`, taken.Name)); w.Code != 400 || parseWishBody(t, w)["error"] != "There is already a wish with that name in this wishlist." {
+		t.Errorf("rename onto a name on list B = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := update(f.owner.ID, f.listA.ID, `{"name":"Renamed shared wish"}`); w.Code != 201 {
+		t.Fatalf("owner rename = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if onB, _ := database.GetWishOnWishlist(f.wish.ID, f.listB.ID); onB == nil || onB.Name != "Renamed shared wish" {
+		t.Errorf("wish on list B = %+v, want the new name", onB)
+	}
+}
+
+func TestClaimOnASharedWish(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	claim := func(userID, wishlistID uuid.UUID) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: RegisterWishClaim, method: "POST", body: `{"wishlist_id":"` + wishlistID.String() + `"}`, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, userID, false))
+	}
+
+	// A member of list A's group can't claim through list B.
+	if w := claim(f.memberA.ID, f.listB.ID); w.Code != 400 {
+		t.Errorf("claim through a list the member can't see = %d, want 400", w.Code)
+	}
+	if w := claim(f.memberA.ID, f.listA.ID); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	// The claim holds on list B too, but list B's viewers don't share list A
+	// with the claimer, so they aren't told who it is.
+	shown := wishesOnList(t, f.listB.ID, f.memberB.ID)[0].(map[string]interface{})
+	claims := shown["wishclaim"].([]interface{})
+	if len(claims) != 1 {
+		t.Fatalf("claims on list B = %v, want one", claims)
+	}
+	if user := claims[0].(map[string]interface{})["user"].(map[string]interface{}); user["first_name"] != "Hidden" || user["id"] != uuid.Nil.String() {
+		t.Errorf("claimer shown on list B = %v, want a hidden user", user)
+	}
+	if w := claim(f.memberB.ID, f.listB.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "Wish is already claimed." {
+		t.Errorf("second claim through list B = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// On list A, which the claimer can see, they are named.
+	user := wishesOnList(t, f.listA.ID, f.memberA.ID)[0].(map[string]interface{})["wishclaim"].([]interface{})[0].(map[string]interface{})["user"].(map[string]interface{})
+	if user["id"] != f.memberA.ID.String() || user["first_name"] == "Hidden" {
+		t.Errorf("claimer shown on list A = %v, want the claimer", user)
+	}
+}
+
+func TestCollaboratorOnAnyListCannotClaimASharedWish(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	group := createTestGroup(t, f.owner.ID)
+	addGroupMembership(t, group.ID, f.collaborator.ID)
+	addWishlistMembership(t, f.listB.ID, group.ID)
+
+	w := wishTestSend(t, wishTestReq{handler: RegisterWishClaim, method: "POST", body: `{"wishlist_id":"` + f.listB.ID.String() + `"}`, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.collaborator.ID, false))
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "You cannot claim wishes on wishlists where you are a collaborator." {
+		t.Errorf("collaborator claim through list B = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+// A claimer is told when a wish leaves the last list they could see it on,
+// and not while it is still on one.
+func TestNotifyDeletedWishClaimersOnlyTellsClaimersWhoLostTheWish(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	f := sharedWishSetup(t)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listB}, []models.Wishlist{f.listA})
+	if got := srv.messageCount(); got != 0 {
+		t.Errorf("removal from a list the claimer can't see sent %d e-mails, want none", got)
+	}
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA}, []models.Wishlist{f.listB})
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("removal from the claimer's only list sent %d e-mails, want one", got)
+	}
+}
+
+func TestWishPlacementHandlers_InjectedFailures(t *testing.T) {
+	addFixture := func(t *testing.T) wishTestReq {
+		f := sharedWishSetup(t)
+		listC := createTestWishlist(t, f.owner.ID)
+		return wishTestReq{handler: AddWishToWishlist, method: "POST", params: wishPlacementParams(f.wish.ID, listC.ID), userID: f.owner.ID}
+	}
+	removeFixture := func(t *testing.T) wishTestReq {
+		f := sharedWishSetup(t)
+		return wishTestReq{handler: RemoveWishFromWishlist, method: "DELETE", params: wishPlacementParams(f.wish.ID, f.listB.ID), userID: f.owner.ID}
+	}
+	removeLastFixture := func(t *testing.T) wishTestReq {
+		owner := createTestUser(t)
+		wishlist := createTestWishlist(t, owner.ID)
+		wish := createTestWish(t, owner.ID, wishlist.ID)
+		return wishTestReq{handler: RemoveWishFromWishlist, method: "DELETE", params: wishPlacementParams(wish.ID, wishlist.ID), userID: owner.ID}
+	}
+	optionsFixture := func(t *testing.T) wishTestReq {
+		f := sharedWishSetup(t)
+		return wishTestReq{handler: GetWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}, userID: f.owner.ID}
+	}
+	wishTestRunFailures(t, []wishTestFailCase{
+		{name: "add: wish lookup", fixture: addFixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to get wish."},
+		{name: "add: wishlists lookup", fixture: addFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get the wishlists of the wish."},
+		{name: "add: access check", fixture: addFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
+		// After the ownership checks of the wish's two lists.
+		{name: "add: target access check", fixture: addFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "add: target lookup", fixture: addFixture, op: "query", table: "wishlists", skip: 4, want: 500, wantErr: "Failed to get wishlist."},
+		{name: "add: unique name check", fixture: addFixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to verify wish name."},
+		{name: "add: placement", fixture: addFixture, op: "create", table: "wishlist_wishes", want: 500, wantErr: "Failed to add wish to wishlist."},
+		{name: "add: options", fixture: addFixture, op: "query", table: "wishlists", skip: 5, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+
+		{name: "remove: access check", fixture: removeFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "remove: wish lookup", fixture: removeFixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to get wish."},
+		{name: "remove: wishlists lookup", fixture: removeFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get the wishlists of the wish."},
+		{name: "remove: placement", fixture: removeFixture, op: "delete", table: "wishlist_wishes", want: 500, wantErr: "Failed to remove wish from wishlist."},
+		{name: "remove: remaining access check", fixture: removeFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "remove: options", fixture: removeFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+		{name: "remove last: delete", fixture: removeLastFixture, op: "query", table: "wishlist_wishes", skip: 1, want: 500, wantErr: "Failed to delete wish."},
+
+		{name: "options: wishlists lookup", fixture: optionsFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get the wishlists of the wish."},
+		{name: "options: access check", fixture: optionsFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "options: owner's lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+	})
 }

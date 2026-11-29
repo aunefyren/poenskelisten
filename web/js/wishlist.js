@@ -428,11 +428,36 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     }
 
     if(user_id == owner_id || collaborator || user_id == wishlist_ownerID) {
+        // A wish can be on several of its owner's wishlists; the list icon
+        // says which and opens the picker that changes them.
+        var wishlistCount = wish_object.wishlist_count ? wish_object.wishlist_count : 1;
+        var wishlistsTitle = "Show on other wishlists";
+        if(wishlistCount > 1) {
+            var otherNames = [];
+            for(var k = 0; k < wish_object.wishlists.length; k++) {
+                if(wish_object.wishlists[k].id != wishlist_id) {
+                    otherNames.push(wish_object.wishlists[k].name);
+                }
+            }
+            var unnamed = wishlistCount - 1 - otherNames.length;
+            if(unnamed > 0) {
+                otherNames.push(unnamed + (unnamed == 1 ? " wishlist" : " wishlists") + " you can't see");
+            }
+            wishlistsTitle = "Also on: " + otherNames.join(", ");
+        }
+
+        html += `<div class="profile-icon clickable wish-wishlists-icon" title="${escapeHTML(wishlistsTitle)}" ${onClick('manageWishWishlists', String(wish_object.id), String(wishlist_id), String(user_id))}>`;
+        html += '<img class="icon-img " src="/assets/list.svg">'
+        if(wishlistCount > 1) {
+            html += '<span class="wish-wishlists-count unselectable">' + wishlistCount + '</span>'
+        }
+        html += '</div>'
+
         html += `<div class="profile-icon clickable" title="Edit wish" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/edit.svg">'
         html += '</div>'
 
-        html += `<div class="profile-icon clickable" title="Delete wish" ${onClick('deleteWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
+        html += `<div class="profile-icon clickable" title="Delete wish" ${onClick('deleteWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), wishlistCount, wish_object.editable_everywhere !== false)}>`;
         html += '<img class="icon-img " src="/assets/trash-2.svg">'
         html += '</div>'
     } else if(wish_object.wishclaim.length > 0 && wish_object.wish_claimable) {

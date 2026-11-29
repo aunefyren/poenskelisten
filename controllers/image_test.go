@@ -1460,3 +1460,26 @@ func TestDeleteUserProfileImageRemoveFailure(t *testing.T) {
 		t.Errorf("profile image should still exist: %v", err)
 	}
 }
+
+// The image is the wish's, so a public list makes it public wherever else
+// the wish is.
+func TestGetWishImageOfAWishAlsoOnAPublicWishlist(t *testing.T) {
+	setupControllersDB(t)
+	imageTestSetup(t)
+	owner := createTestUser(t)
+	private := imageTestPrivateWishlist(t, owner.ID)
+	public := imageTestPublicWishlist(t, owner.ID)
+	wish := createTestWish(t, owner.ID, private.ID)
+	params := gin.Params{{Key: "wish_id", Value: wish.ID.String()}}
+
+	if code, body := getWithParams(APIGetWishImage, "/api/wishes/x/image", params, nil); code != 401 {
+		t.Fatalf("status = %d, want 401 for a wish on a private list only; body=%v", code, body)
+	}
+
+	if err := database.AddWishToWishlist(wish.ID, public.ID, nil); err != nil {
+		t.Fatalf("failed to put the wish on the public list: %v", err)
+	}
+	if code, body := getWithParams(APIGetWishImage, "/api/wishes/x/image", params, nil); code != 200 {
+		t.Errorf("status = %d, want 200 for a wish also on a public list; body=%v", code, body)
+	}
+}

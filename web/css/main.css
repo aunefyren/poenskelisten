@@ -545,6 +545,42 @@ button:disabled {
   box-sizing: border-box;
 }
 
+/* A wish on several wishlists shows how many on its list icon. */
+.wish-wishlists-icon {
+  position: relative;
+}
+
+.wish-wishlists-count {
+  position: absolute;
+  right: -0.45em;
+  bottom: -0.35em;
+  min-width: 1.5em;
+  height: 1.5em;
+  padding: 0 0.2em;
+  box-sizing: border-box;
+  border-radius: 0.75em;
+  border: 0.1em solid var(--white);
+  background-color: var(--mediumblue);
+  color: var(--white);
+  font-size: 0.8em;
+  font-weight: bold;
+  line-height: 1.3em;
+  text-align: center;
+}
+
+.wish-wishlists-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  margin: 0.5em 0;
+}
+
+.wish-wishlists-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
 .icon-border {
   border: 0.15em solid var(--black);
   box-sizing: border-box;
