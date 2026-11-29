@@ -550,6 +550,24 @@ button:disabled {
   position: relative;
 }
 
+/* A heading over each owner's wishlists in the "show on wishlists" pickers. */
+.wish-wishlists-picker-group {
+  margin: 0.5em 0 0.15em 0;
+  font-size: 0.85em;
+  font-weight: bold;
+  opacity: 0.8;
+}
+
+/* An expired wishlist in the "show on wishlists" pickers. */
+.wish-wishlists-picker-expired {
+  opacity: 0.5;
+}
+
+.wish-wishlists-picker-note {
+  font-size: 0.85em;
+  font-style: italic;
+}
+
 .wish-wishlists-count {
   position: absolute;
   right: -0.45em;
@@ -941,6 +959,17 @@ hr {
   border-radius: 1em;
   font-size: 0.75rem;
   color: var(--white);
+}
+
+/* How many of a wish are wanted, and claimed; styled like the price tag. */
+.wish-quantity {
+  background-color: var(--mediumblue);
+  white-space: nowrap;
+}
+
+.wish-quantity-preview {
+  margin: 0.25em 0 0.5em 0;
+  font-size: 0.85rem;
 }
 
 .user-active-profile-photo-img, .wish-image-thumbnail-img {

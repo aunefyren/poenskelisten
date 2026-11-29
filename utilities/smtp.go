@@ -5,6 +5,7 @@ import (
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/models"
 	"html"
+	"strconv"
 	"strings"
 
 	"github.com/go-mail/mail"
@@ -84,6 +85,28 @@ func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishli
 	}
 
 	return nil
+}
+
+// SendSMTPOverclaimedWish tells someone on a claim of a wish that its owner
+// now wants fewer than have been claimed. wish carries the new Quantity and
+// the units claimed in ClaimedQuantity.
+func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", "A wish you claimed on "+config.ConfigFile.PoenskelistenName+" now asks for fewer")
+	m.SetBody("text/html", "Hello <b>"+user.FirstName+"</b>!<br><br>The wish '"+wish.Name+"' on the wishlist '"+wishlist.Name+"' now asks for "+strconv.Itoa(wish.Quantity)+", but "+strconv.Itoa(wish.ClaimedQuantity)+" have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+link+"' target='_blank'>this link</a>.")
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
 }
 
 // htmlAppName is the configured app name, escaped for an HTML mail body. The

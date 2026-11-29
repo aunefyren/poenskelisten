@@ -282,6 +282,88 @@ func TestCreateWishClaimInDBCountsUnits(t *testing.T) {
 	}
 }
 
+func TestUnitsUnavailableErrorSaysHowManyAreLeft(t *testing.T) {
+	setupTestDB(t)
+	owner, first, second := createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Socks")
+	setWishQuantity(t, wish.ID, 3)
+	if err := claimWish(wish.ID, first.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	err := claimWish(wish.ID, second.ID, 2)
+	var unavailable *UnitsUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Available != 1 || err.Error() != ErrWishAlreadyClaimed.Error() {
+		t.Errorf("err = %v, want a UnitsUnavailableError with 1 available", err)
+	}
+}
+
+func TestUpdateWishClaimQuantity(t *testing.T) {
+	setupTestDB(t)
+	owner, first, second, stranger := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Socks")
+	setWishQuantity(t, wish.ID, 4)
+	if err := claimWish(wish.ID, first.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimWish(wish.ID, second.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	units := func(userID uuid.UUID) int {
+		t.Helper()
+		claim, err := claimOfUser(Instance, wish.ID, userID)
+		if err != nil || claim == nil {
+			t.Fatalf("claim of %s = (%v, %v)", userID, claim, err)
+		}
+		return claim.Quantity
+	}
+
+	// Up to what the other claim leaves, and no further.
+	if err := UpdateWishClaimQuantity(wish.ID, first.ID, 3); err != nil {
+		t.Fatalf("raise to 3 of 4: %v", err)
+	}
+	err := UpdateWishClaimQuantity(wish.ID, first.ID, 4)
+	var unavailable *UnitsUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Available != 3 {
+		t.Errorf("raise past what is left err = %v, want 3 available", err)
+	}
+	if got := units(first.ID); got != 3 {
+		t.Errorf("units after a refused raise = %d, want 3", got)
+	}
+
+	// Lowering always works, even on a wish now over-claimed.
+	setWishQuantity(t, wish.ID, 1)
+	if err := UpdateWishClaimQuantity(wish.ID, first.ID, 2); err != nil {
+		t.Errorf("lowering an over-claimed claim: %v", err)
+	}
+	if got := units(first.ID); got != 2 {
+		t.Errorf("units after lowering = %d, want 2", got)
+	}
+
+	if err := UpdateWishClaimQuantity(wish.ID, stranger.ID, 1); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("change without a claim err = %v, want ErrWishClaimNotFound", err)
+	}
+	if err := UpdateWishClaimQuantity(uuid.New(), first.ID, 1); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("change on a missing wish err = %v, want ErrWishClaimNotFound", err)
+	}
+
+	// Someone who joined a claim can't change it.
+	claim, err := claimOfUser(Instance, wish.ID, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := models.WishClaimParticipant{ClaimID: claim.ID, UserID: stranger.ID}
+	joined.ID = uuid.New()
+	if err := Instance.Create(&joined).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateWishClaimQuantity(wish.ID, stranger.ID, 1); !errors.Is(err, ErrNotWishClaimOrganizer) {
+		t.Errorf("change by a participant err = %v, want ErrNotWishClaimOrganizer", err)
+	}
+}
+
 func TestCreateWishClaimInDBUnknownWish(t *testing.T) {
 	setupTestDB(t)
 	claimer := createTestUser(t)
@@ -585,6 +667,10 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 		},
 		"VerifyUserOwnershipToWish": func() error {
 			_, err := VerifyUserOwnershipToWish(uuid.New(), uuid.New())
+			return err
+		},
+		"UserManagesAnyWishlistOfWish": func() error {
+			_, err := UserManagesAnyWishlistOfWish(uuid.New(), uuid.New())
 			return err
 		},
 		"LeaveWishClaim": func() error {
@@ -1167,6 +1253,11 @@ func TestWishClaimWritesReportFaults(t *testing.T) {
 		{name: "claim: quantity", kind: "query", table: "wishes", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
 		{name: "claim: units", kind: "query", table: "wish_claims", skip: 1, call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
 		{name: "claim: participant", kind: "create", table: "wish_claim_participants", call: func(f fixture) error { return claimWish(f.wish.ID, f.second.ID, 1) }},
+		{name: "change: lock", claimed: true, kind: "update", table: "wishes", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
+		{name: "change: own claim", claimed: true, kind: "query", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
+		{name: "change: units left", claimed: true, kind: "query", table: "wishes", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 2) }},
+		// The same number skips the count and goes straight to saving.
+		{name: "change: save", claimed: true, kind: "update", table: "wish_claims", call: func(f fixture) error { return UpdateWishClaimQuantity(f.wish.ID, f.claimer.ID, 1) }},
 		{name: "read: participants", claimed: true, kind: "query", table: "wish_claim_participants", call: func(f fixture) error {
 			_, err := GetWishClaimFromWish(f.wish.ID)
 			return err
@@ -1238,5 +1329,37 @@ func injectFaultOnce(t *testing.T, kind, table string, skip int) {
 	})
 	if err != nil {
 		t.Fatalf("failed to register fault callback: %v", err)
+	}
+}
+
+func TestUserManagesAnyWishlistOfWish(t *testing.T) {
+	setupTestDB(t)
+	owner, collaborator, stranger, otherOwner := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	shared := createTestWishlist(t, otherOwner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Managed")
+	if err := AddWishToWishlist(wish.ID, shared.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateWishlistCollaboratorInDB(models.WishlistCollaborator{GormModel: models.GormModel{ID: uuid.New()}, WishlistID: shared.ID, UserID: collaborator.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name string
+		user models.User
+		want bool
+	}{{"owner of one list", owner, true}, {"owner of the other list", otherOwner, true}, {"collaborator on one list", collaborator, true}, {"stranger", stranger, false}} {
+		if got, err := UserManagesAnyWishlistOfWish(c.user.ID, wish.ID); err != nil || got != c.want {
+			t.Errorf("%s: (%v, %v), want %v", c.name, got, err, c.want)
+		}
+	}
+
+	// A deleted wishlist doesn't count.
+	if err := DeleteWishlist(shared.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := UserManagesAnyWishlistOfWish(collaborator.ID, wish.ID); err != nil || got {
+		t.Errorf("collaborator on a deleted list: (%v, %v), want false", got, err)
 	}
 }

@@ -38,6 +38,22 @@ func GetWishlistsByWishID(wishID uuid.UUID) ([]models.Wishlist, error) {
 	return wishlists, nil
 }
 
+// UserManagesAnyWishlistOfWish reports whether the user owns or
+// collaborates on any live wishlist the wish is on. Deleted wishlists don't
+// count, as they don't for changing the wish.
+func UserManagesAnyWishlistOfWish(userID uuid.UUID, wishID uuid.UUID) (bool, error) {
+	var count int64
+	err := Instance.Model(&models.WishlistWish{}).
+		Joins("JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL", true).
+		Where("wishlist_wishes.wish_id = ?", wishID).
+		Where(`(wishlists.owner_id = ? OR EXISTS (SELECT 1 FROM wishlist_collaborators
+			JOIN users ON users.id = wishlist_collaborators.user_id AND users.enabled = ?
+			WHERE wishlist_collaborators.wishlist_id = wishlists.id AND wishlist_collaborators.user_id = ?
+			AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL))`, userID, true, userID, true).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // GetWishPlacements returns every placement of a wish, on live and deleted
 // wishlists alike, so a deleted wish's categories can all be tidied up.
 func GetWishPlacements(wishID uuid.UUID) ([]models.WishlistWish, error) {
@@ -331,8 +347,24 @@ func isUniqueViolation(err error) bool {
 }
 
 // ErrWishAlreadyClaimed means the wish has fewer unclaimed units left than
-// the claim asks for.
+// the claim asks for. The error returned is a *UnitsUnavailableError, which
+// says how many the claim could have.
 var ErrWishAlreadyClaimed = errors.New("Wish is already claimed.")
+
+// UnitsUnavailableError refuses a claim, or a bigger claim, for want of
+// units: Available is the most the claim could cover. errors.Is matches it
+// to ErrWishAlreadyClaimed.
+type UnitsUnavailableError struct {
+	Available int
+}
+
+func (e *UnitsUnavailableError) Error() string { return ErrWishAlreadyClaimed.Error() }
+
+func (e *UnitsUnavailableError) Is(target error) bool { return target == ErrWishAlreadyClaimed }
+
+// ErrNotWishClaimOrganizer means someone on a shared claim who doesn't
+// organize it tried to change how many units it covers.
+var ErrNotWishClaimOrganizer = errors.New("Only the organizer of a claim can change it.")
 
 // ErrAlreadyOnWishClaim means the user is already on a live claim of the
 // wish; they change that claim rather than add another.
@@ -437,7 +469,7 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim) (models.WishClaim, error)
 		if left, err := unclaimedUnits(tx, wishClaimDB.WishID); err != nil {
 			return err
 		} else if wishClaimDB.Quantity > left {
-			return ErrWishAlreadyClaimed
+			return &UnitsUnavailableError{Available: max(left, 0)}
 		}
 
 		record := tx.Create(&wishClaimDB)
@@ -454,6 +486,41 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim) (models.WishClaim, error)
 		return models.WishClaim{}, err
 	}
 	return wishClaimDB, nil
+}
+
+// UpdateWishClaimQuantity changes how many units the user's live claim of a
+// wish covers. Only its organizer may change it. Fewer units are always
+// allowed, even on a wish whose owner has since lowered its quantity; more
+// are refused with a *UnitsUnavailableError when too few are left.
+func UpdateWishClaimQuantity(wishID uuid.UUID, userID uuid.UUID, quantity int) error {
+	quantity = max(quantity, 1)
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
+			return ErrWishClaimNotFound
+		} else if err != nil {
+			return err
+		}
+		claim, err := claimOfUser(tx, wishID, userID)
+		if err != nil {
+			return err
+		} else if claim == nil {
+			return ErrWishClaimNotFound
+		} else if claim.UserID != userID {
+			return ErrNotWishClaimOrganizer
+		}
+
+		if quantity > claim.Quantity {
+			left, err := unclaimedUnits(tx, wishID)
+			if err != nil {
+				return err
+			} else if quantity-claim.Quantity > left {
+				return &UnitsUnavailableError{Available: claim.Quantity + max(left, 0)}
+			}
+		}
+		return tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ?", claim.ID).
+			Update("quantity", quantity).Error
+	})
 }
 
 // GetWishClaimFromWish returns the live claims of a wish, oldest first, each

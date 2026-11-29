@@ -237,6 +237,25 @@ func TestSendSMTPDeletedClaimedWish(t *testing.T) {
 	}
 }
 
+func TestSendSMTPOverclaimedWish(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	user := testUserForSMTP()
+	wish := models.WishObject{Name: "Set of socks", Quantity: 2, ClaimedQuantity: 3}
+	wishlist := models.WishlistUser{Name: "Birthday list"}
+	wishlist.ID = uuid.New()
+
+	if err := SendSMTPOverclaimedWish(user, wish, wishlist); err != nil {
+		t.Fatalf("SendSMTPOverclaimedWish returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"Set of socks", "Birthday list", "now asks for 2, but 3 have been claimed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestSendSMTPVerificationEmailDialFailure(t *testing.T) {
 	orig := config.ConfigFile
 	t.Cleanup(func() { config.ConfigFile = orig })
@@ -280,6 +299,9 @@ func TestSMTPSendersDialFailure(t *testing.T) {
 	if err := SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err == nil {
 		t.Error("SendSMTPDeletedClaimedWish: expected an error when the SMTP server is unreachable")
 	}
+	if err := SendSMTPOverclaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err == nil {
+		t.Error("SendSMTPOverclaimedWish: expected an error when the SMTP server is unreachable")
+	}
 }
 
 // TestSMTPSendersUseTestAddressInTestEnvironment makes sure the reset and
@@ -306,6 +328,12 @@ func TestSMTPSendersUseTestAddressInTestEnvironment(t *testing.T) {
 	}
 	if msg := srv.lastMessage(); !strings.Contains(msg, "sink@example.com") || strings.Contains(msg, "recipient@example.com") {
 		t.Errorf("deleted-claim mail not redirected to the test address:\n%s", msg)
+	}
+	if err := SendSMTPOverclaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err != nil {
+		t.Fatalf("SendSMTPOverclaimedWish returned error: %v", err)
+	}
+	if msg := srv.lastMessage(); !strings.Contains(msg, "sink@example.com") || strings.Contains(msg, "recipient@example.com") {
+		t.Errorf("over-claimed mail not redirected to the test address:\n%s", msg)
 	}
 }
 

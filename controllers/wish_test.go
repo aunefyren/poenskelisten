@@ -1355,9 +1355,9 @@ func TestRegisterWishClaim_OwnerRefusedWhateverTheClaim(t *testing.T) {
 	}
 }
 
-// Someone already on a claim of the wish gets the same answer as a claimer
-// who finds no units left. Two claims sent at once are kept apart in the
-// database (TestCreateWishClaimInDBConcurrentClaims).
+// Someone already on a claim of the wish is told so, rather than offered a
+// second claim. Two claims sent at once are kept apart in the database
+// (TestCreateWishClaimInDBConcurrentClaims).
 func TestRegisterWishClaim_SecondClaimIsAlreadyClaimed(t *testing.T) {
 	setupControllersDB(t)
 	_, claimant, _, wish := claimSetup(t)
@@ -1370,8 +1370,8 @@ func TestRegisterWishClaim_SecondClaimIsAlreadyClaimed(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("claim %d: status = %d, want %d; body=%s", round+1, w.Code, want, w.Body.String())
 		}
-		if want == 400 && parseWishBody(t, w)["error"] != "Wish is already claimed." {
-			t.Errorf("claim %d: body = %s, want 'Wish is already claimed.'", round+1, w.Body.String())
+		if want == 400 && parseWishBody(t, w)["error"] != "You have already claimed this wish." {
+			t.Errorf("claim %d: body = %s, want 'You have already claimed this wish.'", round+1, w.Body.String())
 		}
 	}
 	claims, err := database.GetWishClaimFromWish(wish.ID)
@@ -2589,11 +2589,11 @@ func TestAddWishToWishlist(t *testing.T) {
 		t.Errorf("adding onto a name clash = %d %s, want 400", w.Code, w.Body.String())
 	}
 
-	// The collaborator may change list A and their own list, but a wish
-	// only goes on lists with one owner.
+	// The collaborator may change list A and their own list, but the wish's
+	// owner doesn't manage the collaborator's list, so it can't go there.
 	collaboratorList := createTestWishlist(t, f.collaborator.ID)
-	if w := add(f.collaborator.ID, f.wish.ID, collaboratorList.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "A wish can only be on wishlists with the same owner." {
-		t.Errorf("adding onto another owner's list = %d %s, want 400", w.Code, w.Body.String())
+	if w := add(f.collaborator.ID, f.wish.ID, collaboratorList.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "The wish's owner doesn't own or collaborate on that wishlist." {
+		t.Errorf("adding onto a list the wish's owner doesn't manage = %d %s, want 400", w.Code, w.Body.String())
 	}
 	// Someone who may change none of the wish's lists can't spread it.
 	if w := add(f.memberA.ID, f.wish.ID, listD.ID); w.Code != 400 {
@@ -2895,7 +2895,8 @@ func TestWishPlacementHandlers_InjectedFailures(t *testing.T) {
 		{name: "add: target lookup", fixture: addFixture, op: "query", table: "wishlists", skip: 4, want: 500, wantErr: "Failed to get wishlist."},
 		{name: "add: unique name check", fixture: addFixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to verify wish name."},
 		{name: "add: placement", fixture: addFixture, op: "create", table: "wishlist_wishes", want: 500, wantErr: "Failed to add wish to wishlist."},
-		{name: "add: options", fixture: addFixture, op: "query", table: "wishlists", skip: 5, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+		{name: "add: wish owner's access check", fixture: addFixture, op: "query", table: "wishlists", skip: 5, want: 500, wantErr: "Failed to verify wishlist access."},
+		{name: "add: options", fixture: addFixture, op: "query", table: "wishlists", skip: 6, want: 500, wantErr: "Failed to get the wishlists for the wish."},
 
 		{name: "remove: access check", fixture: removeFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify wishlist access."},
 		{name: "remove: wish lookup", fixture: removeFixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to get wish."},
@@ -2959,14 +2960,6 @@ func TestRegisterWishAlsoOnOtherWishlistsRefuses(t *testing.T) {
 			user:    func(f sharedWishFixture) uuid.UUID { return f.collaborator.ID },
 			also:    func(_ *testing.T, f sharedWishFixture) string { return f.listB.ID.String() },
 			wantErr: "You are not an owner or collaborator of that wishlist.",
-		},
-		{
-			name: "another owner's list",
-			user: func(f sharedWishFixture) uuid.UUID { return f.collaborator.ID },
-			also: func(t *testing.T, f sharedWishFixture) string {
-				return createTestWishlist(t, f.collaborator.ID).ID.String()
-			},
-			wantErr: "A wish can only be on wishlists with the same owner.",
 		},
 		{
 			name: "a name already on the other list",
@@ -3037,14 +3030,654 @@ func TestNewWishOnSeveralWishlists_InjectedFailures(t *testing.T) {
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
 		// After the ownership check of the wishlist the wish is created on.
-		{name: "create: owner lookup", fixture: createFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist owner."},
-		{name: "create: other list access check", fixture: createFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to verify wishlist access."},
-		{name: "create: other list owner lookup", fixture: createFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get wishlist owner."},
+		{name: "create: other list access check", fixture: createFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
 		{name: "create: other list name check", fixture: createFixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to verify wish name."},
 		{name: "create: placements", fixture: createFixture, op: "create", table: "wishlist_wishes", want: 500, wantErr: "Failed to create wishlist."},
 
 		{name: "options: access check", fixture: optionsFixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify wishlist access."},
 		{name: "options: wishlist lookup", fixture: optionsFixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist."},
 		{name: "options: owner's lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to get the wishlists for the wish."},
+		{name: "options: shared lists", fixture: optionsFixture, op: "query", table: "wishlists", skip: 3, want: 500, wantErr: "Failed to get the wishlists for the wish."},
 	})
+}
+
+// --- Quantity (#181) ---
+
+// setWishQuantityForTest sets how many of a wish its owner wants.
+func setWishQuantityForTest(t *testing.T, wishID uuid.UUID, quantity int) {
+	t.Helper()
+	if err := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", wishID).Update("quantity", quantity).Error; err != nil {
+		t.Fatalf("failed to set the quantity: %v", err)
+	}
+}
+
+// claimUnits claims units of a wish through its wishlist.
+func claimUnits(t *testing.T, wish models.Wish, wishlist models.Wishlist, userID uuid.UUID, units int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"wishlist_id":%q,"quantity":%d}`, wishlist.ID.String(), units)
+	return wishTestSend(t, wishTestReq{handler: RegisterWishClaim, method: "POST", body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, userID, false))
+}
+
+// changeClaim changes how many units the caller's claim of a wish covers.
+func changeClaim(t *testing.T, wish models.Wish, wishlist models.Wishlist, userID uuid.UUID, units int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"wishlist_id":%q,"quantity":%d}`, wishlist.ID.String(), units)
+	return wishTestSend(t, wishTestReq{handler: UpdateWishClaim, method: "PATCH", body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, userID, false))
+}
+
+// secondClaimant adds another member to the group a claimSetup list is in.
+func secondClaimant(t *testing.T, wishlist models.Wishlist) models.User {
+	t.Helper()
+	user := createTestUser(t)
+	group := createTestGroup(t, user.ID)
+	addGroupMembership(t, group.ID, user.ID)
+	addWishlistMembership(t, wishlist.ID, group.ID)
+	return user
+}
+
+func TestRegisterWishSetsTheQuantity(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	create := func(body string) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{handler: RegisterWish, method: "POST", path: "/api/wishes?wishlist=" + wishlist.ID.String(), body: body}, authHeader(t, owner.ID, false))
+	}
+
+	for _, body := range []string{`{"name":"Set of socks","quantity":0}`, `{"name":"Set of socks","quantity":100}`} {
+		if w := create(body); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+			t.Errorf("%s = %d %s, want 400 and the quantity error", body, w.Code, w.Body.String())
+		}
+	}
+	if w := create(`{"name":"Set of socks","quantity":3}`); w.Code != 201 {
+		t.Fatalf("create = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := create(`{"name":"Headphones"}`); w.Code != 201 {
+		t.Fatalf("create without a quantity = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	quantities := map[string]float64{}
+	for _, shown := range wishesOnList(t, wishlist.ID, owner.ID) {
+		wish := shown.(map[string]interface{})
+		quantities[wish["name"].(string)] = wish["quantity"].(float64)
+	}
+	if quantities["Set of socks"] != 3 || quantities["Headphones"] != 1 {
+		t.Errorf("quantities = %v, want 3 socks and 1 pair of headphones", quantities)
+	}
+}
+
+// Claimers see how many are wanted and claimed; the owner sees only how many
+// they want.
+func TestWishObjectShowsQuantityAndClaimedUnits(t *testing.T) {
+	setupControllersDB(t)
+	owner, claimant, wishlist, wish := claimSetup(t)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	wish.Quantity = 3
+
+	for _, c := range []struct {
+		viewer      models.User
+		wantClaimed int
+	}{{claimant, 2}, {owner, 0}} {
+		wishObject, err := ConvertWishToWishObject(wish, &c.viewer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wishObject.Quantity != 3 || wishObject.ClaimedQuantity != c.wantClaimed {
+			t.Errorf("viewer %s sees quantity %d, claimed %d; want 3 and %d", c.viewer.FirstName, wishObject.Quantity, wishObject.ClaimedQuantity, c.wantClaimed)
+		}
+	}
+}
+
+func TestRegisterWishClaimTakesUnits(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	other := secondClaimant(t, wishlist)
+	third := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("claim of 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim of 2 of 3 = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 2); w.Code != 400 || parseWishBody(t, w)["error"] != "Only 1 of this wish can still be claimed." {
+		t.Errorf("claim of 2 with 1 left = %d %s, want 400 naming the 1 left", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 1); w.Code != 201 {
+		t.Fatalf("claim of the last one = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, third.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "Wish is already claimed." {
+		t.Errorf("claim with none left = %d %s, want 400 'Wish is already claimed.'", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateWishClaim(t *testing.T) {
+	setupControllersDB(t)
+	owner, claimant, wishlist, wish := claimSetup(t)
+	other := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 1); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	w := changeClaim(t, wish, wishlist, claimant.ID, 3)
+	if w.Code != 200 || parseWishBody(t, w)["message"] != "Claim updated." {
+		t.Fatalf("raise to 3 = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if wishes, _ := parseWishBody(t, w)["wishes"].([]interface{}); len(wishes) != 1 || wishes[0].(map[string]interface{})["claimed_quantity"] != float64(3) {
+		t.Errorf("wishes after the change = %v, want the wish with 3 claimed", wishes)
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 1); w.Code != 200 {
+		t.Errorf("lower to 1 = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := claimUnits(t, wish, wishlist, other.ID, 2); w.Code != 201 {
+		t.Fatalf("other's claim of 2 = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 2); w.Code != 400 || parseWishBody(t, w)["error"] != "Only 1 of this wish can still be claimed." {
+		t.Errorf("raise past what is left = %d %s, want 400 naming the 1 the claim can cover", w.Code, w.Body.String())
+	}
+
+	if w := changeClaim(t, wish, wishlist, secondClaimant(t, wishlist).ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You haven't claimed this wish." {
+		t.Errorf("change without a claim = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, owner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You cannot claim wishes on your own wishlist." {
+		t.Errorf("change by the owner = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := changeClaim(t, wish, wishlist, claimant.ID, 100); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("change to 100 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+}
+
+// Someone who joined a claim is told only the organizer changes it.
+func TestUpdateWishClaimByAParticipant(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	partner := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	joinClaimForTest(t, wish.ID, partner.ID)
+
+	if w := changeClaim(t, wish, wishlist, partner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "Only the person who organizes this claim can change how many it covers." {
+		t.Errorf("change by a participant = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateWishClaim_InjectedFailures(t *testing.T) {
+	fixture := func(t *testing.T) wishTestReq {
+		_, claimant, wishlist, wish := claimSetup(t)
+		wishTestSeedClaim(t, wish.ID, claimant.ID)
+		return wishTestReq{handler: UpdateWishClaim, method: "PATCH", body: `{"wishlist_id":"` + wishlist.ID.String() + `","quantity":1}`, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}, userID: claimant.ID}
+	}
+	wishTestRunFailures(t, []wishTestFailCase{
+		{name: "save", fixture: fixture, op: "update", table: "wish_claims", want: 500, wantErr: "Failed to update claim."},
+		// After the owner check's read of the wish.
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+	})
+}
+
+// captureQuantityLowered turns e-mail on and records the wishes
+// NotifyWishQuantityLowered is called for.
+func captureQuantityLowered(t *testing.T) chan models.Wish {
+	t.Helper()
+	restoreConfig(t)
+	config.ConfigFile.SMTPEnabled = true
+	lowered := make(chan models.Wish, 4)
+	original := quantityLoweredNotifier
+	t.Cleanup(func() { quantityLoweredNotifier = original })
+	quantityLoweredNotifier = func(wish models.Wish) { lowered <- wish }
+	return lowered
+}
+
+// The owner may lower a quantity below what is claimed, and gets the same
+// answer as for a wish nobody claimed; the claimers are told instead.
+func TestAPIUpdateWishLowersTheQuantity(t *testing.T) {
+	setupControllersDB(t)
+	lowered := captureQuantityLowered(t)
+	owner, claimant, wishlist, claimed := claimSetup(t)
+	free := createTestWish(t, owner.ID, wishlist.ID)
+	for _, wish := range []models.Wish{claimed, free} {
+		setWishQuantityForTest(t, wish.ID, 3)
+	}
+	if w := claimUnits(t, claimed, wishlist, claimant.ID, 3); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	update := func(wish models.Wish, quantity int) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"name":%q,"quantity":%d}`, wish.Name, quantity)
+		return wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + wish.ID.String() + "?wishlist=" + wishlist.ID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, owner.ID, false))
+	}
+
+	if w := update(claimed, 0); w.Code != 400 || parseWishBody(t, w)["error"] != wishQuantityError {
+		t.Errorf("update to 0 = %d %s, want 400 and the quantity error", w.Code, w.Body.String())
+	}
+
+	answers := []string{}
+	for _, wish := range []models.Wish{claimed, free} {
+		w := update(wish, 1)
+		if w.Code != 201 {
+			t.Fatalf("lowering %s = %d %s, want 201", wish.Name, w.Code, w.Body.String())
+		}
+		body := parseWishBody(t, w)
+		answer := body["wish"].(map[string]interface{})
+		answers = append(answers, fmt.Sprint(body["message"], answer["quantity"], answer["claimed_quantity"], answer["wishclaim"]))
+	}
+	if answers[0] != answers[1] {
+		t.Errorf("answers differ between a claimed and a free wish: %q / %q", answers[0], answers[1])
+	}
+	for _, wish := range []models.Wish{claimed, free} {
+		select {
+		case got := <-lowered:
+			if got.Quantity != 1 {
+				t.Errorf("notified with quantity %d, want 1", got.Quantity)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no notification for %s", wish.Name)
+		}
+	}
+
+	// Raising it tells nobody.
+	if w := update(free, 2); w.Code != 201 {
+		t.Fatalf("raise = %d %s, want 201", w.Code, w.Body.String())
+	}
+	select {
+	case got := <-lowered:
+		t.Errorf("raising the quantity notified for %s", got.Name)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The quantity shows on every list the wish is on, so a collaborator on only
+// one of them can't change it.
+func TestAPIUpdateWishQuantityIsShared(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	body := fmt.Sprintf(`{"name":%q,"quantity":2}`, f.wish.Name)
+	w := wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + f.listA.ID.String(), body: body, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.collaborator.ID, false))
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "This wish is also on wishlists you can't change, so only its category can be changed here." {
+		t.Errorf("collaborator quantity change = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+// Only a wish with more claimed than wanted e-mails its claimers.
+func TestNotifyOverclaimedWishClaimers(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	_, claimant, wishlist, wish := claimSetup(t)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	wish.Quantity = 2
+	notifyOverclaimedWishClaimers(wish)
+	if got := srv.messageCount(); got != 0 {
+		t.Errorf("a wish claimed as much as wanted sent %d e-mails, want none", got)
+	}
+	wish.Quantity = 1
+	notifyOverclaimedWishClaimers(wish)
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("an over-claimed wish sent %d e-mails, want one to its claimer", got)
+	}
+}
+
+func TestNotifyOverclaimedWishClaimersFailuresAreNotFatal(t *testing.T) {
+	cases := []struct {
+		name  string
+		op    string
+		table string
+		skip  int
+	}{
+		{name: "claims lookup", op: "query", table: "wish_claims"},
+		{name: "wishlists lookup", op: "query", table: "wishlists"},
+		{name: "list check", op: "query", table: "wishlists", skip: 1},
+		// The claims read looks the participant up first.
+		{name: "claimer lookup", op: "query", table: "users", skip: 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			_, claimant, _, wish := claimSetup(t)
+			wishTestSeedClaim(t, wish.ID, claimant.ID)
+			wish.Quantity = 0
+			failDBOperation(t, c.op, c.table, c.skip)
+			notifyOverclaimedWishClaimers(wish)
+		})
+	}
+}
+
+// With hidden claimers, others still see how many are claimed, just not by
+// whom: the count is what keeps them from buying too many.
+func TestHideClaimersStillShowsTheCount(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	wishlistTestSave(t, wishlist, func(w *models.Wishlist) { w.HideClaimers = boolPtr(true) })
+	other := secondClaimant(t, wishlist)
+	setWishQuantityForTest(t, wish.ID, 3)
+	if w := claimUnits(t, wish, wishlist, claimant.ID, 2); w.Code != 201 {
+		t.Fatalf("claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	shown := wishesOnList(t, wishlist.ID, other.ID)[0].(map[string]interface{})
+	if shown["quantity"] != float64(3) || shown["claimed_quantity"] != float64(2) {
+		t.Errorf("other claimer sees quantity %v, claimed %v; want 3 and 2", shown["quantity"], shown["claimed_quantity"])
+	}
+	claim := shown["wishclaim"].([]interface{})[0].(map[string]interface{})
+	if user := claim["user"].(map[string]interface{}); user["first_name"] != "Hidden" || user["id"] != uuid.Nil.String() {
+		t.Errorf("claimer shown = %v, want a hidden user", user)
+	}
+	if claim["quantity"] != float64(2) {
+		t.Errorf("claim quantity = %v, want 2", claim["quantity"])
+	}
+}
+
+// The pickers show expired wishlists apart, so the options say which are.
+func TestWishPlacementOptionsMarkExpiredWishlists(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	past, future := time.Now().Add(-48*time.Hour), time.Now().Add(48*time.Hour)
+	live := wishlistTestSave(t, createTestWishlist(t, owner.ID), func(w *models.Wishlist) {
+		w.Expires = boolPtr(true)
+		w.Date = &future
+	})
+	expired := wishlistTestSave(t, createTestWishlist(t, owner.ID), func(w *models.Wishlist) {
+		w.Expires = boolPtr(true)
+		w.Date = &past
+	})
+	lasting := wishlistTestSave(t, createTestWishlist(t, owner.ID), func(w *models.Wishlist) {
+		w.Expires = boolPtr(false)
+		w.Date = &past
+	})
+	wish := createTestWish(t, owner.ID, live.ID)
+
+	w := wishTestSend(t, wishTestReq{handler: GetWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, owner.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d %s, want 200", w.Code, w.Body.String())
+	}
+	got := map[string]bool{}
+	for _, option := range parseWishBody(t, w)["wishlists"].([]interface{}) {
+		option := option.(map[string]interface{})
+		got[option["id"].(string)] = option["expired"].(bool)
+	}
+	want := map[string]bool{live.ID.String(): false, expired.ID.String(): true, lasting.ID.String(): false}
+	for id, expiredWant := range want {
+		if expiredGot, ok := got[id]; !ok || expiredGot != expiredWant {
+			t.Errorf("wishlist %s expired = %v (listed %v), want %v", id, expiredGot, ok, expiredWant)
+		}
+	}
+}
+
+// --- Wishes on shared wishlists the wish's owner collaborates on ---
+
+// sharedListFixture is a wisher who keeps a private wishlist and helps with
+// a shared one someone else owns. A friend sees the shared list and family
+// the private one; neither sees the other list.
+type sharedListFixture struct {
+	listOwner, wisher, friend, family models.User
+	shared, private                   models.Wishlist
+	wish                              models.Wish
+}
+
+func sharedListSetup(t *testing.T) sharedListFixture {
+	t.Helper()
+	f := sharedListFixture{listOwner: createTestUser(t), wisher: createTestUser(t), friend: createTestUser(t), family: createTestUser(t)}
+	f.shared = makeClaimable(t, createTestWishlist(t, f.listOwner.ID))
+	sharedGroup := createTestGroup(t, f.listOwner.ID)
+	addGroupMembership(t, sharedGroup.ID, f.friend.ID)
+	addWishlistMembership(t, f.shared.ID, sharedGroup.ID)
+	addWishCollaborator(t, f.shared.ID, f.wisher.ID)
+
+	f.private = makeClaimable(t, createTestWishlist(t, f.wisher.ID))
+	privateGroup := createTestGroup(t, f.wisher.ID)
+	addGroupMembership(t, privateGroup.ID, f.family.ID)
+	addWishlistMembership(t, f.private.ID, privateGroup.ID)
+
+	f.wish = createTestWish(t, f.wisher.ID, f.private.ID)
+	return f
+}
+
+func placeWish(t *testing.T, userID, wishID, wishlistID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishTestSend(t, wishTestReq{handler: AddWishToWishlist, method: "POST", params: wishPlacementParams(wishID, wishlistID)}, authHeader(t, userID, false))
+}
+
+func unplaceWish(t *testing.T, userID, wishID, wishlistID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishTestSend(t, wishTestReq{handler: RemoveWishFromWishlist, method: "DELETE", params: wishPlacementParams(wishID, wishlistID)}, authHeader(t, userID, false))
+}
+
+// shownWish returns the wish as a user sees it on a wishlist, or nil.
+func shownWish(t *testing.T, wishlistID, userID, wishID uuid.UUID) map[string]interface{} {
+	t.Helper()
+	for _, shown := range wishesOnList(t, wishlistID, userID) {
+		if wish := shown.(map[string]interface{}); wish["id"] == wishID.String() {
+			return wish
+		}
+	}
+	return nil
+}
+
+// placementOption returns a wishlist's entry in a picker answer, or nil.
+func placementOption(t *testing.T, w *httptest.ResponseRecorder, wishlistID uuid.UUID) map[string]interface{} {
+	t.Helper()
+	options, _ := parseWishBody(t, w)["wishlists"].([]interface{})
+	for _, option := range options {
+		if option := option.(map[string]interface{}); option["id"] == wishlistID.String() {
+			return option
+		}
+	}
+	return nil
+}
+
+// A collaborator can show their own wish on the shared list they help with.
+// One claim holds on both lists, its name hidden where the claimer can't see,
+// and the shared list's owner manages it there without seeing the claim.
+func TestWishOnASharedWishlistItsOwnerCollaboratesOn(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedListSetup(t)
+
+	// The wisher's picker offers the shared list, saying whose it is.
+	options := wishTestSend(t, wishTestReq{handler: GetWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.wisher.ID, false))
+	if option := placementOption(t, options, f.shared.ID); option == nil || option["placed"] != false || option["can_edit"] != true || option["owner_id"] != f.listOwner.ID.String() || option["owner_name"] != f.listOwner.FirstName+" "+f.listOwner.LastName {
+		t.Fatalf("shared list in the picker = %v, want it offered as the list owner's", option)
+	}
+	if option := placementOption(t, options, f.private.ID); option == nil || option["placed"] != true || option["owner_id"] != f.wisher.ID.String() {
+		t.Errorf("private list in the picker = %v, want it ticked as the wisher's", option)
+	}
+
+	if w := placeWish(t, f.wisher.ID, f.wish.ID, f.shared.ID); w.Code != 201 {
+		t.Fatalf("putting the wish on the shared list = %d %s, want 201", w.Code, w.Body.String())
+	}
+
+	// The list owner sees it on their list, can't change what shows on the
+	// wisher's private list too, and can't spread it to their own lists.
+	onShared := shownWish(t, f.shared.ID, f.listOwner.ID, f.wish.ID)
+	if onShared == nil || onShared["editable_everywhere"] != false {
+		t.Fatalf("wish on the shared list for its owner = %v, want it shown, not editable everywhere", onShared)
+	}
+	rename := `{"name":"Renamed by the list owner"}`
+	if w := wishTestSend(t, wishTestReq{handler: APIUpdateWish, method: "POST", path: "/api/wishes/" + f.wish.ID.String() + "?wishlist=" + f.shared.ID.String(), body: rename, params: gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}}}, authHeader(t, f.listOwner.ID, false)); w.Code != 400 {
+		t.Errorf("list owner renaming the wish = %d %s, want 400", w.Code, w.Body.String())
+	}
+	ownersOther := createTestWishlist(t, f.listOwner.ID)
+	if w := placeWish(t, f.listOwner.ID, f.wish.ID, ownersOther.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "The wish's owner doesn't own or collaborate on that wishlist." {
+		t.Errorf("list owner spreading the wish to their own list = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// The friend claims it through the shared list; it holds on the private
+	// list too, where family can't tell who claimed it.
+	if w := claimUnits(t, f.wish, f.shared, f.friend.ID, 1); w.Code != 201 {
+		t.Fatalf("friend's claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	onPrivate := shownWish(t, f.private.ID, f.family.ID, f.wish.ID)
+	claims, _ := onPrivate["wishclaim"].([]interface{})
+	if len(claims) != 1 || claims[0].(map[string]interface{})["user"].(map[string]interface{})["first_name"] != "Hidden" {
+		t.Errorf("claims family sees = %v, want one hidden claim", claims)
+	}
+	if w := claimUnits(t, f.wish, f.private, f.family.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "Wish is already claimed." {
+		t.Errorf("family claiming it again = %d %s, want 400", w.Code, w.Body.String())
+	}
+
+	// Neither the wisher nor the list owner learns about the claim.
+	for _, c := range []struct {
+		viewer   models.User
+		wishlist models.Wishlist
+	}{{f.wisher, f.private}, {f.wisher, f.shared}, {f.listOwner, f.shared}} {
+		shown := shownWish(t, c.wishlist.ID, c.viewer.ID, f.wish.ID)
+		if claims, _ := shown["wishclaim"].([]interface{}); len(claims) != 0 || shown["claimed_quantity"] != float64(0) {
+			t.Errorf("a manager sees claims %v (%v claimed)", claims, shown["claimed_quantity"])
+		}
+	}
+}
+
+// Someone who manages one of a wish's lists sees no claims of it on another
+// list they only view, and can't claim it there.
+func TestManagersOfAnotherListOfTheWishSeeNoClaims(t *testing.T) {
+	setupControllersDB(t)
+
+	t.Run("collaborator on one of the owner's lists", func(t *testing.T) {
+		f := sharedWishSetup(t)
+		wishTestSeedClaim(t, f.wish.ID, f.memberB.ID)
+		group := createTestGroup(t, f.owner.ID)
+		addGroupMembership(t, group.ID, f.collaborator.ID)
+		addWishlistMembership(t, f.listB.ID, group.ID)
+
+		shown := shownWish(t, f.listB.ID, f.collaborator.ID, f.wish.ID)
+		if claims, _ := shown["wishclaim"].([]interface{}); len(claims) != 0 || shown["claimed_quantity"] != float64(0) || shown["wish_claimable"] != false {
+			t.Errorf("collaborator on list A sees on list B: claims %v, %v claimed, claimable %v; want none and not claimable", claims, shown["claimed_quantity"], shown["wish_claimable"])
+		}
+		// Someone who manages none of its lists still sees the claim.
+		if claims, _ := shownWish(t, f.listB.ID, f.memberB.ID, f.wish.ID)["wishclaim"].([]interface{}); len(claims) != 1 {
+			t.Errorf("member of list B sees %d claims, want 1", len(claims))
+		}
+	})
+
+	t.Run("owner of the shared list viewing the private one", func(t *testing.T) {
+		f := sharedListSetup(t)
+		if w := placeWish(t, f.wisher.ID, f.wish.ID, f.shared.ID); w.Code != 201 {
+			t.Fatalf("placing = %d %s", w.Code, w.Body.String())
+		}
+		privateGroup := createTestGroup(t, f.wisher.ID)
+		addGroupMembership(t, privateGroup.ID, f.listOwner.ID)
+		addWishlistMembership(t, f.private.ID, privateGroup.ID)
+		if w := claimUnits(t, f.wish, f.private, f.family.ID, 1); w.Code != 201 {
+			t.Fatalf("family's claim = %d %s", w.Code, w.Body.String())
+		}
+
+		shown := shownWish(t, f.private.ID, f.listOwner.ID, f.wish.ID)
+		if claims, _ := shown["wishclaim"].([]interface{}); len(claims) != 0 || shown["wish_claimable"] != false {
+			t.Errorf("shared list's owner sees on the private list: claims %v, claimable %v; want none", claims, shown["wish_claimable"])
+		}
+		if w := claimUnits(t, f.wish, f.private, f.listOwner.ID, 1); w.Code != 400 || parseWishBody(t, w)["error"] != "You cannot claim wishes on your own wishlist." {
+			t.Errorf("shared list's owner claiming through the private list = %d %s, want 400", w.Code, w.Body.String())
+		}
+	})
+}
+
+// The scenario of moving a wish: put it on the shared list, then take it off
+// the private one. It lives on in the shared list, where both managers may
+// now change it, and family, who lost sight of their claim, is told.
+func TestMoveWishToASharedWishlist(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	original := deletedWishNotifier
+	t.Cleanup(func() { deletedWishNotifier = original })
+	notified := make(chan struct{}, 1)
+	deletedWishNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist) {
+		notifyDeletedWishClaimers(wish, from, remaining)
+		notified <- struct{}{}
+	}
+
+	f := sharedListSetup(t)
+	if w := claimUnits(t, f.wish, f.private, f.family.ID, 1); w.Code != 201 {
+		t.Fatalf("family's claim = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if w := placeWish(t, f.wisher.ID, f.wish.ID, f.shared.ID); w.Code != 201 {
+		t.Fatalf("putting the wish on the shared list = %d %s, want 201", w.Code, w.Body.String())
+	}
+	w := unplaceWish(t, f.wisher.ID, f.wish.ID, f.private.ID)
+	if w.Code != 200 || parseWishBody(t, w)["wish_deleted"] != false {
+		t.Fatalf("taking it off the private list = %d %s, want 200 and the wish kept", w.Code, w.Body.String())
+	}
+
+	if wishlists := wishlistsOfWish(t, f.wish.ID); len(wishlists) != 1 || wishlists[0].ID != f.shared.ID {
+		t.Fatalf("wish is on %v, want only the shared list", wishlists)
+	}
+	if stored, err := database.GetWishByWishID(f.wish.ID); err != nil || stored == nil || stored.OwnerID != f.wisher.ID || stored.WishlistID != f.shared.ID {
+		t.Errorf("stored wish = (%+v, %v), want the wisher's, mirrored onto the shared list", stored, err)
+	}
+	select {
+	case <-notified:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no notification for the removal")
+	}
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("removal sent %d e-mails, want one to family, who lost sight of the wish", got)
+	}
+	if shownWish(t, f.private.ID, f.family.ID, f.wish.ID) != nil {
+		t.Error("family still sees the wish on the private list")
+	}
+
+	// The friend sees it claimed, by someone they can't name.
+	onShared := shownWish(t, f.shared.ID, f.friend.ID, f.wish.ID)
+	claims, _ := onShared["wishclaim"].([]interface{})
+	if len(claims) != 1 || onShared["claimed_quantity"] != float64(1) || claims[0].(map[string]interface{})["user"].(map[string]interface{})["first_name"] != "Hidden" {
+		t.Errorf("friend sees claims %v (%v claimed), want one hidden claim", claims, onShared["claimed_quantity"])
+	}
+
+	// Only on the shared list now, it can be changed by both its managers.
+	for _, manager := range []models.User{f.wisher, f.listOwner} {
+		if shown := shownWish(t, f.shared.ID, manager.ID, f.wish.ID); shown == nil || shown["editable_everywhere"] != true {
+			t.Errorf("wish for %s on the shared list = %v, want it editable everywhere", manager.FirstName, shown)
+		}
+	}
+
+	// And the wisher can put it back on their private list.
+	if w := placeWish(t, f.wisher.ID, f.wish.ID, f.private.ID); w.Code != 201 {
+		t.Errorf("putting it back = %d %s, want 201", w.Code, w.Body.String())
+	}
+}
+
+// A collaborator creating a wish on the shared list can show it on their own
+// list at once; the list's owner can't send it to the collaborator's lists.
+func TestNewWishOnASharedWishlistAndYourOwn(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedListSetup(t)
+
+	options := wishTestSend(t, wishTestReq{handler: GetNewWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wishlist_id", Value: f.shared.ID.String()}}}, authHeader(t, f.wisher.ID, false))
+	if option := placementOption(t, options, f.private.ID); option == nil || option["can_edit"] != true {
+		t.Errorf("wisher's own list among the options = %v, want it offered", option)
+	}
+	ownerOptions := wishTestSend(t, wishTestReq{handler: GetNewWishPlacementOptions, method: "GET", params: gin.Params{{Key: "wishlist_id", Value: f.shared.ID.String()}}}, authHeader(t, f.listOwner.ID, false))
+	if option := placementOption(t, ownerOptions, f.private.ID); option != nil {
+		t.Errorf("list owner is offered the wisher's private list: %v", option)
+	}
+
+	create := func(userID uuid.UUID, name string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"name":%q,"also_wishlist_ids":[%q]}`, name, f.private.ID)
+		return wishTestSend(t, wishTestReq{handler: RegisterWish, method: "POST", path: "/api/wishes?wishlist=" + f.shared.ID.String(), body: body}, authHeader(t, userID, false))
+	}
+	if w := create(f.listOwner.ID, "List owner's wish"); w.Code != 400 || parseWishBody(t, w)["error"] != "You are not an owner or collaborator of that wishlist." {
+		t.Errorf("list owner creating onto the private list = %d %s, want 400", w.Code, w.Body.String())
+	}
+	if w := create(f.wisher.ID, "Wisher's new wish"); w.Code != 201 {
+		t.Fatalf("wisher creating on both = %d %s, want 201", w.Code, w.Body.String())
+	}
+	if shown := shownWish(t, f.private.ID, f.family.ID, wishIDNamed(t, f.shared.ID, f.wisher.ID, "Wisher's new wish")); shown == nil {
+		t.Error("the new wish isn't on the private list")
+	}
+}
+
+// wishIDNamed finds a wish by name on a wishlist as a user sees it.
+func wishIDNamed(t *testing.T, wishlistID, userID uuid.UUID, name string) uuid.UUID {
+	t.Helper()
+	for _, shown := range wishesOnList(t, wishlistID, userID) {
+		if wish := shown.(map[string]interface{}); wish["name"] == name {
+			return uuid.MustParse(wish["id"].(string))
+		}
+	}
+	t.Fatalf("no wish named %q", name)
+	return uuid.Nil
 }
