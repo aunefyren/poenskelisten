@@ -135,6 +135,7 @@ func Migrate() {
 	errWish := Instance.AutoMigrate(&models.Wish{})
 	errWishlistWish := Instance.AutoMigrate(&models.WishlistWish{})
 	errWishClaim := Instance.AutoMigrate(&models.WishClaim{})
+	errWishClaimParticipant := Instance.AutoMigrate(&models.WishClaimParticipant{})
 	errNews := Instance.AutoMigrate(&models.News{})
 	errMFARecoveryCode := Instance.AutoMigrate(&models.MFARecoveryCode{})
 	errSession := Instance.AutoMigrate(&models.Session{})
@@ -142,7 +143,7 @@ func Migrate() {
 	errAuthorizationCode := Instance.AutoMigrate(&models.AuthorizationCode{})
 	errOAuthConsent := Instance.AutoMigrate(&models.OAuthConsent{})
 
-	err := errors.Join(errUser, errInvite, errGroup, errGroupMembership, errWishlist, errWishlistMembership, errWishlistCollaborator, errWishCategory, errWish, errWishlistWish, errWishClaim, errNews, errMFARecoveryCode, errSession, errOAuthClient, errAuthorizationCode, errOAuthConsent)
+	err := errors.Join(errUser, errInvite, errGroup, errGroupMembership, errWishlist, errWishlistMembership, errWishlistCollaborator, errWishCategory, errWish, errWishlistWish, errWishClaim, errWishClaimParticipant, errNews, errMFARecoveryCode, errSession, errOAuthClient, errAuthorizationCode, errOAuthConsent)
 	if err != nil {
 		panic(err)
 	}
@@ -161,10 +162,10 @@ func Migrate() {
 		logger.Log.Error("failed to withdraw wishlists from the groups their owners aren't in. error: " + err.Error())
 	}
 
-	// Without it two claims sent at once can both be stored, but nothing else
-	// depends on it, so a failure is reported rather than stopping startup.
-	if err := EnsureOneClaimPerWish(); err != nil {
-		logger.Log.Error("failed to make the database refuse a second claim on a wish. error: " + err.Error())
+	// Claims are read through their participants, so a claim nobody is on
+	// would vanish from its wish.
+	if err := MigrateWishClaims(); err != nil {
+		panic(err)
 	}
 
 	logger.Log.Debug("database migration completed")

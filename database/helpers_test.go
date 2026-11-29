@@ -28,6 +28,7 @@ func allModels() []interface{} {
 		&models.Wish{},
 		&models.WishlistWish{},
 		&models.WishClaim{},
+		&models.WishClaimParticipant{},
 		&models.News{},
 		&models.MFARecoveryCode{},
 		&models.Session{},
@@ -63,8 +64,8 @@ func setupTestDB(t *testing.T) {
 	}
 
 	Instance = instance
-	if err := EnsureOneClaimPerWish(); err != nil {
-		t.Fatalf("failed to add the claim index: %v", err)
+	if err := MigrateWishClaims(); err != nil {
+		t.Fatalf("failed to migrate the claims: %v", err)
 	}
 }
 

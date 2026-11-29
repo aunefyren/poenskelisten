@@ -14,6 +14,14 @@ type Wish struct {
 	WishlistID uuid.UUID  `json:"" gorm:"type:varchar(100);"`
 	Wishlist   Wishlist   `json:"wishlist" gorm:"not null;"`
 	CategoryID *uuid.UUID `json:"" gorm:"type:varchar(100);default:null"`
+	// Quantity is how many of the wish its owner wants: live claims may
+	// cover that many units between them (#181).
+	Quantity int `json:"quantity" gorm:"not null;default:1"`
+	// ClaimVersion is bumped first by every write to the wish's claims, so
+	// the write holds the wish's row lock (Postgres, MySQL) or the database's
+	// write lock (SQLite) while it counts the units already claimed. Its
+	// value means nothing.
+	ClaimVersion int `json:"-" gorm:"not null;default:0"`
 }
 
 // WishlistWish places a wish on a wishlist, so one wish can be shown on
@@ -118,20 +126,47 @@ type WishCategoryObject struct {
 	SortOrder  int       `json:"sort_order"`
 }
 
+// The states of a WishClaim. Only an active claim counts toward the wish's
+// quantity or shows on its lists; the others are kept as history.
+const (
+	WishClaimActive   = "active"
+	WishClaimReleased = "released"
+)
+
+// WishClaim is one purchase of a wish: Quantity units of it, bought by the
+// people in its WishClaimParticipant rows. UserID is the organizer, the
+// participant who has been on it longest. Enabled mirrors State ==
+// WishClaimActive, so an older version reading the table sees the same live
+// claims.
 type WishClaim struct {
 	GormModel
-	WishID  uuid.UUID `json:"" gorm:"type:varchar(100);"`
-	Wish    Wish      `json:"wish" gorm:"not null;"`
-	UserID  uuid.UUID `json:"" gorm:"type:varchar(100);"`
-	User    User      `json:"user" gorm:"not null;"`
-	Enabled bool      `json:"enabled" gorm:"not null;default: true"`
+	WishID   uuid.UUID `json:"" gorm:"type:varchar(100);"`
+	Wish     Wish      `json:"wish" gorm:"not null;"`
+	UserID   uuid.UUID `json:"" gorm:"type:varchar(100);"`
+	User     User      `json:"user" gorm:"not null;"`
+	Enabled  bool      `json:"enabled" gorm:"not null;default: true"`
+	Quantity int       `json:"quantity" gorm:"not null;default:1"`
+	State    string    `json:"state" gorm:"type:varchar(20);not null;default:active;index"`
 }
 
+// WishClaimParticipant puts a user on a claim. Participants are removed with
+// a hard delete, so the unique index lets someone who left join again.
+type WishClaimParticipant struct {
+	GormModel
+	ClaimID uuid.UUID `json:"claim_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant"`
+	UserID  uuid.UUID `json:"user_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant;index"`
+}
+
+// WishClaimObject is a live claim as the API shows it. User is the organizer
+// and Participants everyone on the claim, the organizer included; either may
+// be masked as "Hidden User".
 type WishClaimObject struct {
 	GormModel
-	Wish    uuid.UUID   `json:"wish_id"`
-	User    UserMinimal `json:"user"`
-	Enabled bool        `json:"enabled"`
+	Wish         uuid.UUID     `json:"wish_id"`
+	User         UserMinimal   `json:"user"`
+	Participants []UserMinimal `json:"participants"`
+	Quantity     int           `json:"quantity"`
+	Enabled      bool          `json:"enabled"`
 }
 
 type WishClaimCreationRequest struct {

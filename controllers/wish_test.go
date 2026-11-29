@@ -733,10 +733,9 @@ func TestRemoveWishClaim_InvalidWishID(t *testing.T) {
 	}
 }
 
-func TestRemoveWishClaim_OwnershipCheckDBFailure(t *testing.T) {
-	// Migrate without the WishClaim table so
-	// database.VerifyUserOwnershipToWishClaimByWish fails, after every
-	// earlier ownership/membership check has passed.
+func TestRemoveWishClaim_ClaimTableMissing(t *testing.T) {
+	// Migrate without the WishClaim table so database.LeaveWishClaim fails,
+	// after every earlier ownership/membership check has passed.
 	setupControllersDB(t, &models.User{}, &models.Wishlist{}, &models.WishlistMembership{}, &models.WishlistCollaborator{}, &models.Group{}, &models.GroupMembership{}, &models.Wish{})
 	owner := createTestUser(t)
 	claimant := createTestUser(t)
@@ -1351,51 +1350,36 @@ func TestRegisterWishClaim_OwnerRefusedWhateverTheClaim(t *testing.T) {
 	if bodies[0] != bodies[1] {
 		t.Errorf("answers differ between a free and a claimed wish: %s / %s", bodies[0], bodies[1])
 	}
-	if mine, err := database.VerifyUserOwnershipToWishClaimByWish(owner.ID, free.ID); err != nil || mine {
-		t.Errorf("the owner's claim was stored (mine=%v, err=%v)", mine, err)
+	if isOnClaim(t, free.ID, owner.ID) {
+		t.Error("the owner's claim was stored")
 	}
 }
 
-// Two claims sent at once both found the wish free and were both stored. Here
-// a rival's claim lands between this request's check and its insert.
-func TestRegisterWishClaim_LosingARaceIsAlreadyClaimed(t *testing.T) {
+// Someone already on a claim of the wish gets the same answer as a claimer
+// who finds no units left. Two claims sent at once are kept apart in the
+// database (TestCreateWishClaimInDBConcurrentClaims).
+func TestRegisterWishClaim_SecondClaimIsAlreadyClaimed(t *testing.T) {
 	setupControllersDB(t)
-	_, claimant, wishlist, wish := claimSetup(t)
-	rival := createTestUser(t)
-	group := createTestGroup(t, rival.ID)
-	addGroupMembership(t, group.ID, rival.ID)
-	addWishlistMembership(t, wishlist.ID, group.ID)
-	// Hooked before the insert's own transaction, so the rival claim is
-	// committed on its own, as it would be from another request.
-	raced := false
-	err := database.Instance.Callback().Create().Before("gorm:begin_transaction").Register("test:rival-claim", func(db *gorm.DB) {
-		if raced || db.Statement.Table != "wish_claims" {
-			return
+	_, claimant, _, wish := claimSetup(t)
+
+	for round, want := range []int{201, 400} {
+		w, ctx := wishCtx("POST", "/api/wishes/"+wish.ID.String()+"/claim", `{}`)
+		ctx.Params = gin.Params{{Key: "wish_id", Value: wish.ID.String()}}
+		ctx.Request.Header.Set("Authorization", authHeader(t, claimant.ID, false))
+		RegisterWishClaim(ctx)
+		if w.Code != want {
+			t.Fatalf("claim %d: status = %d, want %d; body=%s", round+1, w.Code, want, w.Body.String())
 		}
-		raced = true
-		rivalClaim := models.WishClaim{WishID: wish.ID, UserID: rival.ID, Enabled: true}
-		rivalClaim.ID = uuid.New()
-		if err := db.Session(&gorm.Session{NewDB: true}).Create(&rivalClaim).Error; err != nil {
-			t.Errorf("failed to store the rival claim: %v", err)
+		if want == 400 && parseWishBody(t, w)["error"] != "Wish is already claimed." {
+			t.Errorf("claim %d: body = %s, want 'Wish is already claimed.'", round+1, w.Body.String())
 		}
-	})
+	}
+	claims, err := database.GetWishClaimFromWish(wish.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	w, ctx := wishCtx("POST", "/api/wishes/"+wish.ID.String()+"/claim", `{}`)
-	ctx.Params = gin.Params{{Key: "wish_id", Value: wish.ID.String()}}
-	ctx.Request.Header.Set("Authorization", authHeader(t, claimant.ID, false))
-	RegisterWishClaim(ctx)
-	if w.Code != 400 || parseWishBody(t, w)["error"] != "Wish is already claimed." {
-		t.Fatalf("status = %d, want 400 'Wish is already claimed.'; body=%s", w.Code, w.Body.String())
-	}
-	var live []models.WishClaim
-	if err := database.Instance.Where("wish_id = ? AND enabled = ?", wish.ID, true).Find(&live).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(live) != 1 || live[0].UserID != rival.ID {
-		t.Errorf("live claims = %+v, want only the rival's", live)
+	if len(claims) != 1 || claims[0].User.ID != claimant.ID {
+		t.Errorf("live claims = %+v, want only the claimant's first", claims)
 	}
 }
 
@@ -1421,8 +1405,8 @@ func TestRegisterWishClaim_DanglingWishlistID(t *testing.T) {
 	}
 }
 
-func TestRegisterWishClaim_ClaimStatusCheckDBFailure(t *testing.T) {
-	// Migrate without the WishClaim table so database.VerifyWishIsClaimed
+func TestRegisterWishClaim_ClaimTableMissing(t *testing.T) {
+	// Migrate without the WishClaim table so database.CreateWishClaimInDB
 	// fails, after every earlier ownership/membership check has passed.
 	setupControllersDB(t, &models.User{}, &models.Wishlist{}, &models.WishlistMembership{}, &models.WishlistCollaborator{}, &models.Group{}, &models.GroupMembership{}, &models.Wish{})
 	owner := createTestUser(t)
@@ -2046,10 +2030,14 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 		name  string
 		op    string
 		table string
+		skip  int
 	}{
 		{name: "claims lookup", op: "query", table: "wish_claims"},
 		{name: "access check", op: "query", table: "wishlists"},
-		{name: "claimant lookup", op: "query", table: "users"},
+		{name: "participant lookup", op: "query", table: "users"},
+		// The claims read looks the participant up first.
+		{name: "claimant lookup", op: "query", table: "users", skip: 1},
+		{name: "list check", op: "query", table: "wishlists", skip: 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -2057,7 +2045,7 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 			_, claimant, _, wish := claimSetup(t)
 			wishTestSeedClaim(t, wish.ID, claimant.ID)
 			wishlists := wishlistsOfWish(t, wish.ID)
-			failDBOperation(t, c.op, c.table, 0)
+			failDBOperation(t, c.op, c.table, c.skip)
 			notifyDeletedWishClaimers(wish, wishlists, nil)
 		})
 	}
@@ -2075,7 +2063,9 @@ func TestRegisterWishClaim_InjectedFailures(t *testing.T) {
 		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
 		{name: "wish ownership check", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to verify ownership of wishlist."},
 		{name: "create claim", fixture: fixture, op: "create", table: "wish_claims", want: 500, wantErr: "Failed to create claim."},
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		// The second query of wishes is the claim reading the wish's quantity.
+		{name: "read quantity", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to create claim."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -2092,7 +2082,7 @@ func TestRegisterWishClaim_ReturnsWishesNewestFirst(t *testing.T) {
 	if len(names) != 2 || names[0] != wish.Name {
 		t.Errorf("wishes = %v, want %q first", names, wish.Name)
 	}
-	if claimed, _ := database.VerifyWishIsClaimed(wish.ID); !claimed {
+	if !isOnClaim(t, wish.ID, claimant.ID) {
 		t.Error("expected the wish to be claimed")
 	}
 }
@@ -2154,7 +2144,7 @@ func TestRemoveWishClaim_ReturnsWishesNewestFirst(t *testing.T) {
 	if len(names) != 2 || names[0] != wish.Name {
 		t.Errorf("wishes = %v, want %q first", names, wish.Name)
 	}
-	if claimed, _ := database.VerifyWishIsClaimed(wish.ID); claimed {
+	if isOnClaim(t, wish.ID, claimant.ID) {
 		t.Error("expected the claim to be removed")
 	}
 }
@@ -2805,6 +2795,74 @@ func TestNotifyDeletedWishClaimersOnlyTellsClaimersWhoLostTheWish(t *testing.T) 
 	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA}, []models.Wishlist{f.listB})
 	if got := srv.messageCount(); got != 1 {
 		t.Errorf("removal from the claimer's only list sent %d e-mails, want one", got)
+	}
+}
+
+// joinClaimForTest puts a user on the live claim of a wish, as joining a
+// shared claim will.
+func joinClaimForTest(t *testing.T, wishID, userID uuid.UUID) {
+	t.Helper()
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claims = (%v, %v), want one to join", claims, err)
+	}
+	participant := models.WishClaimParticipant{ClaimID: claims[0].ID, UserID: userID}
+	participant.ID = uuid.New()
+	participant.CreatedAt = time.Now().Add(time.Minute)
+	if err := database.Instance.Create(&participant).Error; err != nil {
+		t.Fatalf("failed to join the claim: %v", err)
+	}
+}
+
+// Each person on a claim is named only on the lists they can see: someone
+// who sees only list A is hidden from list B's viewers, and the other way
+// round.
+func TestClaimParticipantsAreMaskedEachOnTheirOwn(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+	joinClaimForTest(t, f.wish.ID, f.memberB.ID)
+
+	shownTo := func(wishlistID, viewerID uuid.UUID) []map[string]interface{} {
+		t.Helper()
+		claims := wishesOnList(t, wishlistID, viewerID)[0].(map[string]interface{})["wishclaim"].([]interface{})
+		if len(claims) != 1 {
+			t.Fatalf("claims = %v, want one", claims)
+		}
+		people := []map[string]interface{}{}
+		for _, person := range claims[0].(map[string]interface{})["participants"].([]interface{}) {
+			people = append(people, person.(map[string]interface{}))
+		}
+		return people
+	}
+	named := func(person map[string]interface{}, user models.User) bool {
+		return person["id"] == user.ID.String() && person["first_name"] == user.FirstName
+	}
+	hidden := func(person map[string]interface{}) bool {
+		return person["id"] == uuid.Nil.String() && person["first_name"] == "Hidden"
+	}
+
+	if onA := shownTo(f.listA.ID, f.memberA.ID); len(onA) != 2 || !named(onA[0], f.memberA) || !hidden(onA[1]) {
+		t.Errorf("participants on list A = %v, want member A named and member B hidden", onA)
+	}
+	if onB := shownTo(f.listB.ID, f.memberB.ID); len(onB) != 2 || !hidden(onB[0]) || !named(onB[1], f.memberB) {
+		t.Errorf("participants on list B = %v, want member A hidden and member B named", onB)
+	}
+}
+
+// Everyone on a claim of a deleted wish is told, each about a list they can
+// see.
+func TestNotifyDeletedWishClaimersTellsEveryParticipant(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	f := sharedWishSetup(t)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+	joinClaimForTest(t, f.wish.ID, f.memberB.ID)
+
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA, f.listB}, nil)
+	if got := srv.messageCount(); got != 2 {
+		t.Errorf("deleting a wish two people claimed sent %d e-mails, want two", got)
 	}
 }
 
