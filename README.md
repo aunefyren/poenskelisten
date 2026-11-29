@@ -28,7 +28,7 @@ Share gift ideas, see which ones are already taken, and avoid the awkward “oh�
 - Claim wishes anonymously (others see it's taken - owner does not)
 - Ask for more than one of a wish ("3 × Set of four socks"), and let several people each claim some of them
 - Organise wishes into categories, and sort or group them on a wishlist
-- Show one wish on several of your wishlists, with one claim that holds on all of them
+- Show one wish on several of your wishlists, or on shared ones you collaborate on, with one claim that holds on all of them
 - Share a wishlist publicly with people who don't have an account
 - Sign in with a password, optionally with MFA (authenticator app), or through single sign-on (OpenID Connect)
 - Let an AI assistant read your wishlists and add, change or delete wishes through the built-in MCP server (optional)

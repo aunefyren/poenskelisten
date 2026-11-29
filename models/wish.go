@@ -25,7 +25,8 @@ type Wish struct {
 }
 
 // WishlistWish places a wish on a wishlist, so one wish can be shown on
-// several of its owner's lists while sharing one claim (#183). The category
+// several lists its owner owns or collaborates on while sharing one claim
+// (#183). The category
 // lives here rather than on the wish because a WishCategory belongs to a
 // single wishlist. The wishes table's wishlist_id and category_id columns
 // still mirror the wish's first placement, so an older version can run
@@ -51,8 +52,8 @@ type WishCreationRequest struct {
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
 	// Quantity is how many of the wish its owner wants; left out, it is 1.
 	Quantity *int `json:"quantity"`
-	// AlsoWishlistIDs are other wishlists of the same owner to show the new
-	// wish on, with no category there.
+	// AlsoWishlistIDs are other wishlists the caller owns or collaborates on
+	// to show the new wish on, with no category there.
 	AlsoWishlistIDs []uuid.UUID `json:"also_wishlist_ids"`
 }
 
@@ -108,12 +109,20 @@ type WishlistMinimal struct {
 }
 
 // WishPlacementObject is a wishlist a wish is on, or could be put on, as
-// the "show on wishlists" picker lists it.
+// the "show on wishlists" picker lists it: one the wish's owner owns or
+// collaborates on.
 type WishPlacementObject struct {
 	ID      uuid.UUID `json:"id"`
 	Name    string    `json:"name"`
 	Placed  bool      `json:"placed"`
 	CanEdit bool      `json:"can_edit"`
+	// Expired is set for a wishlist past its expiry date, which the picker
+	// shows apart from the live ones.
+	Expired bool `json:"expired"`
+	// OwnerID and OwnerName say whose wishlist it is: a wish can be on a
+	// shared wishlist its owner collaborates on.
+	OwnerID   uuid.UUID `json:"owner_id"`
+	OwnerName string    `json:"owner_name"`
 }
 
 // WishCategory groups similar wishes within a single wishlist so they can be

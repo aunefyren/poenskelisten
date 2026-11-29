@@ -82,13 +82,13 @@ function removeWishFromWishlist(wishID, wishlistID, userID) {
     if(!confirm("Are you sure you want to remove this wish from this wishlist? It stays on the others.")) {
         return;
     }
-    changeWishWishlist(wishID, wishlistID, wishlistID, userID, false, function() {
-        toggleModal(false);
+    changeWishWishlist(wishID, wishlistID, wishlistID, userID, false, function(result) {
+        success(result.message);
     });
 }
 
-// The "show on wishlists" picker: the owner's wishlists the user may change,
-// ticked where the wish is on them.
+// The "show on wishlists" picker: the wishlists the wish's owner owns or
+// collaborates on that the user may change, ticked where the wish is on them.
 function manageWishWishlists(wishID, wishlistID, userID) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -126,16 +126,20 @@ function placeWishWishlists(result, wishID, wishlistID, userID) {
 
     var html = '<label style="margin-top: 0.5em;">Show this wish on:</label><br>';
     html += '<div class="wish-wishlists-picker">';
-    for(var i = 0; i < result.wishlists.length; i++) {
-        var wishlist = result.wishlists[i];
-        var checkboxID = 'wish-wishlist-' + wishlist.id;
-        var checked = wishlist.placed ? ' checked' : '';
-        var disabled = wishlist.can_edit ? '' : ' disabled';
-        var title = wishlist.can_edit ? '' : ' title="You can\'t change this wishlist."';
-        html += `<div class="wish-wishlists-picker-row"${title}>`;
-        html += `<input class="clickable" type="checkbox" id="${checkboxID}"${checked}${disabled} ${onChange('toggleWishWishlist', String(wishID), String(wishlist.id), String(wishlistID), String(userID), wishlist.placed, placedCount)}>`;
-        html += `<label for="${checkboxID}" class="clickable">${escapeHTML(wishlist.name)}</label>`;
-        html += '</div>';
+    var groups = wishlistsByOwner(result.wishlists, userID);
+    for(var g = 0; g < groups.length; g++) {
+        html += wishlistGroupTitle(groups, g);
+        for(var i = 0; i < groups[g].wishlists.length; i++) {
+            var wishlist = groups[g].wishlists[i];
+            var checkboxID = 'wish-wishlist-' + wishlist.id;
+            var checked = wishlist.placed ? ' checked' : '';
+            var disabled = wishlist.can_edit ? '' : ' disabled';
+            var title = wishlist.can_edit ? (wishlist.expired ? ' title="This wishlist has expired."' : '') : ' title="You can\'t change this wishlist."';
+            html += `<div class="wish-wishlists-picker-row${wishlist.expired ? ' wish-wishlists-picker-expired' : ''}"${title}>`;
+            html += `<input class="clickable" type="checkbox" id="${checkboxID}"${checked}${disabled} ${onChange('toggleWishWishlist', String(wishID), String(wishlist.id), String(wishlistID), String(userID), wishlist.placed, placedCount)}>`;
+            html += `<label for="${checkboxID}" class="clickable">${wishlistPickerName(wishlist)}</label>`;
+            html += '</div>';
+        }
     }
     html += '</div>';
 
@@ -156,18 +160,76 @@ function toggleWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
         }
     }
 
+    // While the picker stays open, the ticked box is the answer: a status
+    // message would close it and scroll the page to the top.
     changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, !placed, function(result) {
-        if(result.wish_deleted) {
-            toggleModal(false);
-        } else if(result.wishlists.length > 0) {
+        if(!result.wish_deleted && result.wishlists.length > 0) {
             placeWishWishlists(result, wishID, currentWishlistID, userID);
         } else {
-            toggleModal(false);
+            success(result.message);
         }
     });
 }
 
+// The pickers' wishlists in groups by owner: the user's own first, then each
+// other owner's shared lists, live ones before expired ones in each.
+function wishlistsByOwner(wishlists, userID) {
+    var groups = [];
+    var byOwner = {};
+    for(var i = 0; i < wishlists.length; i++) {
+        var wishlist = wishlists[i];
+        var ownerID = wishlist.owner_id || '';
+        if(!byOwner[ownerID]) {
+            byOwner[ownerID] = {
+                own: ownerID == userID,
+                title: ownerID == userID ? "Your wishlists" : (wishlist.owner_name || "Someone") + "'s wishlists",
+                wishlists: []
+            };
+            groups.push(byOwner[ownerID]);
+        }
+        byOwner[ownerID].wishlists.push(wishlist);
+    }
+    groups.sort(function(a, b) {
+        if(a.own != b.own) {
+            return a.own ? -1 : 1;
+        }
+        return a.title.localeCompare(b.title);
+    });
+    for(var g = 0; g < groups.length; g++) {
+        groups[g].wishlists = liveWishlistsFirst(groups[g].wishlists);
+    }
+    return groups;
+}
+
+// A heading over a group of wishlists, when there is more than one group.
+function wishlistGroupTitle(groups, index) {
+    if(groups.length < 2) {
+        return '';
+    }
+    return '<div class="wish-wishlists-picker-group">' + escapeHTML(groups[index].title) + '</div>';
+}
+
+// Live wishlists first, then expired ones, each group in the order given.
+function liveWishlistsFirst(wishlists) {
+    var live = [];
+    var expired = [];
+    for(var i = 0; i < wishlists.length; i++) {
+        (wishlists[i].expired ? expired : live).push(wishlists[i]);
+    }
+    return live.concat(expired);
+}
+
+function wishlistPickerName(wishlist) {
+    var html = escapeHTML(wishlist.name);
+    if(wishlist.expired) {
+        html += ' <span class="wish-wishlists-picker-note">(expired)</span>';
+    }
+    return html;
+}
+
 // Puts a wish on, or takes it off, a wishlist, then reloads the wishes shown.
+// onDone says how it went, so it can keep a modal open without a status
+// message.
 function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, add, onDone) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -184,9 +246,8 @@ function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
                 error(result.error);
                 manageWishWishlists(wishID, currentWishlistID, userID);
             } else {
-                success(result.message);
                 onDone(result);
-                get_wishes(currentWishlistID, group_id, userID);
+                get_wishes(currentWishlistID, group_id, userID, true);
                 refreshCategories(currentWishlistID);
             }
         }
@@ -633,13 +694,13 @@ function createWishTwo(wishlistID, userID, currency, wishObjectBase64) {
 
     toggleModal(html);
     updateWishQuantityPreview(wishObject.name);
-    placeAlsoOnPicker(wishlistID, wishObject.also_wishlist_ids || []);
+    placeAlsoOnPicker(wishlistID, userID, wishObject.also_wishlist_ids || []);
 }
 
-// The "also show on" checklist of a new wish: the owner's other wishlists
-// the user may change. It loads after the form, and stays empty when there
-// are none.
-function placeAlsoOnPicker(wishlistID, selectedIDs) {
+// The "also show on" checklist of a new wish: the other wishlists the user,
+// who will own it, owns or collaborates on. It loads after the form, and
+// stays empty when there are none.
+function placeAlsoOnPicker(wishlistID, userID, selectedIDs) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -656,17 +717,25 @@ function placeAlsoOnPicker(wishlistID, selectedIDs) {
             }
 
             var html = '';
+            var others = [];
             for(var i = 0; i < result.wishlists.length; i++) {
-                var wishlist = result.wishlists[i];
-                if(wishlist.id == wishlistID || !wishlist.can_edit) {
-                    continue;
+                if(result.wishlists[i].id != wishlistID && result.wishlists[i].can_edit) {
+                    others.push(result.wishlists[i]);
                 }
-                var checkboxID = 'wish-also-on-' + wishlist.id;
-                var checked = selectedIDs.indexOf(wishlist.id) >= 0 ? ' checked' : '';
-                html += '<div class="wish-wishlists-picker-row">';
-                html += `<input class="clickable wish-also-on-checkbox" type="checkbox" id="${checkboxID}" value="${wishlist.id}"${checked}>`;
-                html += `<label for="${checkboxID}" class="clickable">${escapeHTML(wishlist.name)}</label>`;
-                html += '</div>';
+            }
+            var groups = wishlistsByOwner(others, userID);
+            for(var g = 0; g < groups.length; g++) {
+                html += wishlistGroupTitle(groups, g);
+                for(var i = 0; i < groups[g].wishlists.length; i++) {
+                    var wishlist = groups[g].wishlists[i];
+                    var checkboxID = 'wish-also-on-' + wishlist.id;
+                    var checked = selectedIDs.indexOf(wishlist.id) >= 0 ? ' checked' : '';
+                    var title = wishlist.expired ? ' title="This wishlist has expired."' : '';
+                    html += `<div class="wish-wishlists-picker-row${wishlist.expired ? ' wish-wishlists-picker-expired' : ''}"${title}>`;
+                    html += `<input class="clickable wish-also-on-checkbox" type="checkbox" id="${checkboxID}" value="${wishlist.id}"${checked}>`;
+                    html += `<label for="${checkboxID}" class="clickable">${wishlistPickerName(wishlist)}</label>`;
+                    html += '</div>';
+                }
             }
 
             if(html != '') {

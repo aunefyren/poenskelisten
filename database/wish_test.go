@@ -669,6 +669,10 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 			_, err := VerifyUserOwnershipToWish(uuid.New(), uuid.New())
 			return err
 		},
+		"UserManagesAnyWishlistOfWish": func() error {
+			_, err := UserManagesAnyWishlistOfWish(uuid.New(), uuid.New())
+			return err
+		},
 		"LeaveWishClaim": func() error {
 			return LeaveWishClaim(uuid.New(), uuid.New())
 		},
@@ -1325,5 +1329,37 @@ func injectFaultOnce(t *testing.T, kind, table string, skip int) {
 	})
 	if err != nil {
 		t.Fatalf("failed to register fault callback: %v", err)
+	}
+}
+
+func TestUserManagesAnyWishlistOfWish(t *testing.T) {
+	setupTestDB(t)
+	owner, collaborator, stranger, otherOwner := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	shared := createTestWishlist(t, otherOwner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Managed")
+	if err := AddWishToWishlist(wish.ID, shared.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateWishlistCollaboratorInDB(models.WishlistCollaborator{GormModel: models.GormModel{ID: uuid.New()}, WishlistID: shared.ID, UserID: collaborator.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name string
+		user models.User
+		want bool
+	}{{"owner of one list", owner, true}, {"owner of the other list", otherOwner, true}, {"collaborator on one list", collaborator, true}, {"stranger", stranger, false}} {
+		if got, err := UserManagesAnyWishlistOfWish(c.user.ID, wish.ID); err != nil || got != c.want {
+			t.Errorf("%s: (%v, %v), want %v", c.name, got, err, c.want)
+		}
+	}
+
+	// A deleted wishlist doesn't count.
+	if err := DeleteWishlist(shared.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := UserManagesAnyWishlistOfWish(collaborator.ID, wish.ID); err != nil || got {
+		t.Errorf("collaborator on a deleted list: (%v, %v), want false", got, err)
 	}
 }

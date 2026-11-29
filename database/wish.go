@@ -38,6 +38,22 @@ func GetWishlistsByWishID(wishID uuid.UUID) ([]models.Wishlist, error) {
 	return wishlists, nil
 }
 
+// UserManagesAnyWishlistOfWish reports whether the user owns or
+// collaborates on any live wishlist the wish is on. Deleted wishlists don't
+// count, as they don't for changing the wish.
+func UserManagesAnyWishlistOfWish(userID uuid.UUID, wishID uuid.UUID) (bool, error) {
+	var count int64
+	err := Instance.Model(&models.WishlistWish{}).
+		Joins("JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL", true).
+		Where("wishlist_wishes.wish_id = ?", wishID).
+		Where(`(wishlists.owner_id = ? OR EXISTS (SELECT 1 FROM wishlist_collaborators
+			JOIN users ON users.id = wishlist_collaborators.user_id AND users.enabled = ?
+			WHERE wishlist_collaborators.wishlist_id = wishlists.id AND wishlist_collaborators.user_id = ?
+			AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL))`, userID, true, userID, true).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // GetWishPlacements returns every placement of a wish, on live and deleted
 // wishlists alike, so a deleted wish's categories can all be tidied up.
 func GetWishPlacements(wishID uuid.UUID) ([]models.WishlistWish, error) {

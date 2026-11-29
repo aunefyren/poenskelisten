@@ -223,7 +223,10 @@ function placeWishlist(wishlist_object, public_url) {
 
 }
 
-function get_wishes(wishlist_id, group_id, user_id){
+// Loads and draws the wishes of a wishlist. Quiet skips the "Loading
+// wishes..." notice, which scrolls the page to the top: for a refresh behind
+// an open modal.
+function get_wishes(wishlist_id, group_id, user_id, quiet){
 
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -270,7 +273,7 @@ function get_wishes(wishlist_id, group_id, user_id){
 
             }
 
-        } else {
+        } else if(!quiet) {
             info("Loading wishes...");
         }
     };
@@ -436,7 +439,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     }
 
     if(user_id == owner_id || collaborator || user_id == wishlist_ownerID) {
-        // A wish can be on several of its owner's wishlists; the list icon
+        // A wish can be on several wishlists its owner manages; the list icon
         // says which and opens the picker that changes them.
         var wishlistCount = wish_object.wishlist_count ? wish_object.wishlist_count : 1;
         var wishlistsTitle = "Show on other wishlists";
