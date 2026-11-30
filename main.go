@@ -309,6 +309,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.GET("/wishes/:wish_id/wishlists", controllers.GetWishPlacementOptions)
 			auth.POST("/wishes/:wish_id/wishlists/:wishlist_id", controllers.AddWishToWishlist)
 			auth.DELETE("/wishes/:wish_id/wishlists/:wishlist_id", controllers.RemoveWishFromWishlist)
+			auth.POST("/wishes/:wish_id/wishlists/:wishlist_id/take-over", controllers.TakeOverWish)
 
 			auth.GET("/news", controllers.GetNews)
 			auth.GET("/news/:news_id", controllers.GetNewsPost)

@@ -100,22 +100,6 @@ func TestGetWishesFromWishlistRequiresEnabledOwner(t *testing.T) {
 	}
 }
 
-func TestVerifyUserOwnershipToWish(t *testing.T) {
-	setupTestDB(t)
-
-	owner := createTestUser(t)
-	stranger := createTestUser(t)
-	wishlist := createTestWishlist(t, owner.ID)
-	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Mine")
-
-	if ok, err := VerifyUserOwnershipToWish(owner.ID, wish.ID); err != nil || !ok {
-		t.Fatalf("expected owner to own wish (ok=%v err=%v)", ok, err)
-	}
-	if ok, err := VerifyUserOwnershipToWish(stranger.ID, wish.ID); err != nil || ok {
-		t.Fatalf("expected stranger not to own wish (ok=%v err=%v)", ok, err)
-	}
-}
-
 // claimWish stores a claim of units of a wish by userID.
 func claimWish(wishID, userID uuid.UUID, units int) error {
 	claim := models.WishClaim{WishID: wishID, UserID: userID, Quantity: units}
@@ -781,8 +765,11 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 			_, err := GetWishClaimFromWish(uuid.New())
 			return err
 		},
-		"VerifyUserOwnershipToWish": func() error {
-			_, err := VerifyUserOwnershipToWish(uuid.New(), uuid.New())
+		"SetWishOwner": func() error {
+			return SetWishOwner(uuid.New(), uuid.New(), uuid.New())
+		},
+		"SplitWishOffWishlist": func() error {
+			_, err := SplitWishOffWishlist(uuid.New(), uuid.New(), uuid.New(), models.Wish{}, nil, nil)
 			return err
 		},
 		"UserManagesAnyWishlistOfWish": func() error {
@@ -1583,5 +1570,387 @@ func TestEnsureWishPlacementsMixedCategories(t *testing.T) {
 	}
 	if _, wishes, err := GetWishesFromWishlist(otherList.ID); err != nil || len(wishes) != 1 {
 		t.Errorf("GetWishesFromWishlist(other) = (%d wishes, %v), want the shared wish", len(wishes), err)
+	}
+}
+
+func TestSetWishOwner(t *testing.T) {
+	setupTestDB(t)
+	// former added the wish to listOwner's list, and collaborates no more.
+	former := createTestUser(t)
+	listOwner := createTestUser(t)
+	wishlist := createTestWishlist(t, listOwner.ID)
+	wish := createWishForOwner(t, wishlist.ID, former.ID, "Handed over")
+
+	if err := SetWishOwner(wish.ID, former.ID, listOwner.ID); err != nil {
+		t.Fatalf("SetWishOwner: %v", err)
+	}
+	stored, err := GetWishByWishID(wish.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("GetWishByWishID = %v, %v", stored, err)
+	}
+	if stored.OwnerID != listOwner.ID {
+		t.Errorf("owner = %v, want %v", stored.OwnerID, listOwner.ID)
+	}
+
+	if err := SetWishOwner(uuid.New(), former.ID, listOwner.ID); !errors.Is(err, ErrWishNotFound) {
+		t.Errorf("SetWishOwner on an unknown wish = %v, want ErrWishNotFound", err)
+	}
+
+	// The owner changed since the caller read it: nothing happens.
+	third := createTestUser(t)
+	if err := SetWishOwner(wish.ID, former.ID, third.ID); !errors.Is(err, ErrWishNotFound) {
+		t.Errorf("SetWishOwner from a former owner = %v, want ErrWishNotFound", err)
+	}
+	if stored, err := GetWishByWishID(wish.ID); err != nil || stored == nil || stored.OwnerID != listOwner.ID {
+		t.Errorf("wish = %+v (%v), want it still %v's", stored, err, listOwner.ID)
+	}
+}
+
+// A former owner who has come to manage one of the wish's lists again keeps
+// it: the check is part of the update.
+func TestSetWishOwnerFormerOwnerManagesAgain(t *testing.T) {
+	cases := map[string]func(t *testing.T, former models.User, wishlist models.Wishlist, wish models.Wish){
+		"collaborates again": func(t *testing.T, former models.User, wishlist models.Wishlist, wish models.Wish) {
+			if err := CreateWishlistCollaboratorInDB(models.WishlistCollaborator{GormModel: models.GormModel{ID: uuid.New()}, WishlistID: wishlist.ID, UserID: former.ID, Enabled: true}); err != nil {
+				t.Fatalf("CreateWishlistCollaboratorInDB: %v", err)
+			}
+		},
+		"owns another of its lists": func(t *testing.T, former models.User, wishlist models.Wishlist, wish models.Wish) {
+			own := createTestWishlist(t, former.ID)
+			if err := AddWishToWishlist(wish.ID, own.ID, nil); err != nil {
+				t.Fatalf("AddWishToWishlist: %v", err)
+			}
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			setupTestDB(t)
+			former := createTestUser(t)
+			listOwner := createTestUser(t)
+			wishlist := createTestWishlist(t, listOwner.ID)
+			wish := createWishForOwner(t, wishlist.ID, former.ID, "Kept")
+			prepare(t, former, wishlist, wish)
+
+			if err := SetWishOwner(wish.ID, former.ID, listOwner.ID); !errors.Is(err, ErrWishNotFound) {
+				t.Errorf("SetWishOwner = %v, want ErrWishNotFound", err)
+			}
+			if stored, err := GetWishByWishID(wish.ID); err != nil || stored == nil || stored.OwnerID != former.ID {
+				t.Errorf("wish = %+v (%v), want it still the former owner's", stored, err)
+			}
+		})
+	}
+}
+
+// splitFixture is a wish of owner's on their list kept and on list, in
+// category there, with two claims: moved and stayed.
+func splitFixture(t *testing.T) (wish models.Wish, list models.Wishlist, kept models.Wishlist, category models.WishCategory, moved uuid.UUID, stayed uuid.UUID) {
+	t.Helper()
+	owner := createTestUser(t)
+	listOwner := createTestUser(t)
+	kept = createTestWishlist(t, owner.ID)
+	list = createTestWishlist(t, listOwner.ID)
+	category = createTestCategory(t, list.ID, "Books", 0)
+	wish = createWishForOwner(t, kept.ID, owner.ID, "Split")
+	if err := AddWishToWishlist(wish.ID, list.ID, &category.ID); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+	setWishQuantity(t, wish.ID, 2)
+	for _, id := range []*uuid.UUID{&moved, &stayed} {
+		claim := models.WishClaim{WishID: wish.ID, UserID: createTestUser(t).ID, Quantity: 1}
+		claim.ID = uuid.New()
+		if _, err := CreateWishClaimInDB(claim); err != nil {
+			t.Fatalf("CreateWishClaimInDB: %v", err)
+		}
+		*id = claim.ID
+	}
+	return
+}
+
+func claimWishID(t *testing.T, claimID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var claim models.WishClaim
+	if err := Instance.Where("id = ?", claimID).First(&claim).Error; err != nil {
+		t.Fatalf("failed to read claim: %v", err)
+	}
+	return claim.WishID
+}
+
+func TestSplitWishOffWishlist(t *testing.T) {
+	setupTestDB(t)
+	wish, list, kept, category, moved, stayed := splitFixture(t)
+	newOwner := list.OwnerID
+
+	split := models.Wish{Name: wish.Name, Enabled: true, OwnerID: newOwner, Quantity: 1}
+	split.ID = uuid.New()
+	split.CreatedAt = wish.CreatedAt
+	split, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, list.ID, split, []uuid.UUID{moved}, nil)
+	if err != nil {
+		t.Fatalf("SplitWishOffWishlist: %v", err)
+	}
+
+	onList, err := GetWishOnWishlist(split.ID, list.ID)
+	if err != nil || onList == nil {
+		t.Fatalf("the copy isn't on the list: %v, %v", onList, err)
+	}
+	if onList.CategoryID == nil || *onList.CategoryID != category.ID {
+		t.Errorf("copy's category = %v, want %v", onList.CategoryID, category.ID)
+	}
+	if onList.OwnerID != newOwner || !onList.CreatedAt.Equal(wish.CreatedAt) {
+		t.Errorf("copy = owner %v created %v, want %v created %v", onList.OwnerID, onList.CreatedAt, newOwner, wish.CreatedAt)
+	}
+
+	if original, err := GetWishOnWishlist(wish.ID, list.ID); err != nil || original != nil {
+		t.Errorf("the original is still on the list: %v, %v", original, err)
+	}
+	if original, err := GetWishOnWishlist(wish.ID, kept.ID); err != nil || original == nil {
+		t.Errorf("the original left its other list: %v, %v", original, err)
+	}
+	stored, err := GetWishByWishID(wish.ID)
+	if err != nil || stored == nil || stored.WishlistID != kept.ID {
+		t.Errorf("original's mirrored list = %v (%v), want %v", stored, err, kept.ID)
+	}
+
+	if got := claimWishID(t, moved); got != split.ID {
+		t.Errorf("moved claim is on %v, want the copy %v", got, split.ID)
+	}
+	if got := claimWishID(t, stayed); got != wish.ID {
+		t.Errorf("other claim is on %v, want the original %v", got, wish.ID)
+	}
+}
+
+// A wish deleted, or handed to someone else, since the caller checked it
+// isn't split.
+func TestSplitWishOffWishlistWishChanged(t *testing.T) {
+	cases := map[string]func(t *testing.T, wish models.Wish) uuid.UUID{
+		"deleted": func(t *testing.T, wish models.Wish) uuid.UUID {
+			if err := Instance.Model(&models.Wish{}).Where("id = ?", wish.ID).Update("enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			return wish.OwnerID
+		},
+		"another owner": func(t *testing.T, wish models.Wish) uuid.UUID {
+			return uuid.New()
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			setupTestDB(t)
+			wish, list, _, _, moved, _ := splitFixture(t)
+			formerOwner := change(t, wish)
+			split := models.Wish{Name: "Copy", Enabled: true, OwnerID: list.OwnerID}
+			split.ID = uuid.New()
+			if _, err := SplitWishOffWishlist(wish.ID, formerOwner, list.ID, split, []uuid.UUID{moved}, nil); !errors.Is(err, ErrWishNotFound) {
+				t.Fatalf("err = %v, want ErrWishNotFound", err)
+			}
+			if got := claimWishID(t, moved); got != wish.ID {
+				t.Errorf("claim moved to %v", got)
+			}
+			var copies int64
+			if err := Instance.Model(&models.Wish{}).Where("id = ?", split.ID).Count(&copies).Error; err != nil || copies != 0 {
+				t.Errorf("copies = %d (%v), want none", copies, err)
+			}
+		})
+	}
+}
+
+func TestSplitWishOffWishlistNotOnList(t *testing.T) {
+	setupTestDB(t)
+	wish, _, _, _, _, _ := splitFixture(t)
+	split := models.Wish{Name: "Copy", Enabled: true}
+	split.ID = uuid.New()
+	if _, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, uuid.New(), split, nil, nil); !errors.Is(err, ErrWishNotOnWishlist) {
+		t.Errorf("err = %v, want ErrWishNotOnWishlist", err)
+	}
+}
+
+// Each step failing rolls the whole split back.
+func TestSplitWishOffWishlistFailures(t *testing.T) {
+	cases := []struct {
+		name, kind, table string
+		skip              int
+	}{
+		{"lock claims", "update", "wishes", 0},
+		{"re-read the wish", "query", "wishes", 0},
+		{"read placement", "query", "wishlist_wishes", 0},
+		{"create copy", "create", "wishes", 0},
+		{"place copy", "create", "wishlist_wishes", 0},
+		{"remove placement", "delete", "wishlist_wishes", 0},
+		{"read first placement", "query", "wishlist_wishes", 1},
+		{"mirror", "update", "wishes", 1},
+		{"move claims", "update", "wish_claims", 0},
+		{"read shared claim", "query", "wish_claims", 0},
+		{"read its people", "query", "wish_claim_participants", 0},
+		{"create the share's claim", "create", "wish_claims", 0},
+		{"leave the claim", "delete", "wish_claim_participants", 0},
+		{"join the share's claim", "create", "wish_claim_participants", 0},
+		{"hand the claim over", "update", "wish_claims", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+			wish, list, _, _, moved, stayed := splitFixture(t)
+			// stayed is organized by someone who follows the copy, with
+			// someone who doesn't.
+			organizer := claimOrganizer(t, stayed)
+			joinTestClaim(t, wish.ID, stayed, createTestUser(t).ID)
+			split := models.Wish{Name: "Copy", Enabled: true, OwnerID: list.OwnerID}
+			split.ID = uuid.New()
+			injectFaultOnce(t, tc.kind, tc.table, tc.skip)
+			shares := []ClaimShare{{ClaimID: stayed, UserIDs: []uuid.UUID{organizer}}}
+			if _, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, list.ID, split, []uuid.UUID{moved}, shares); err == nil {
+				t.Fatal("SplitWishOffWishlist succeeded despite the fault")
+			}
+			if original, err := GetWishOnWishlist(wish.ID, list.ID); err != nil || original == nil {
+				t.Errorf("the original left the list: %v, %v", original, err)
+			}
+			if got := claimWishID(t, moved); got != wish.ID {
+				t.Errorf("claim moved to %v despite the failure", got)
+			}
+			if got := claimPeople(t, stayed); len(got) != 2 || got[0] != organizer || claimOrganizer(t, stayed) != organizer {
+				t.Errorf("shared claim's people = %v, organizer %v; want it unchanged", got, claimOrganizer(t, stayed))
+			}
+		})
+	}
+}
+
+func claimOrganizer(t *testing.T, claimID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var claim models.WishClaim
+	if err := Instance.Where("id = ?", claimID).First(&claim).Error; err != nil {
+		t.Fatalf("failed to read claim: %v", err)
+	}
+	return claim.UserID
+}
+
+// claimPeople returns who is on a claim, longest-standing first.
+func claimPeople(t *testing.T, claimID uuid.UUID) []uuid.UUID {
+	t.Helper()
+	var people []models.WishClaimParticipant
+	if err := Instance.Where("claim_id = ?", claimID).Order("created_at, id").Find(&people).Error; err != nil {
+		t.Fatalf("failed to read participants: %v", err)
+	}
+	ids := []uuid.UUID{}
+	for _, person := range people {
+		ids = append(ids, person.UserID)
+	}
+	return ids
+}
+
+// joinTestClaim opens a claim to others and puts userID on it.
+func joinTestClaim(t *testing.T, wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID) {
+	t.Helper()
+	if err := Instance.Model(&models.WishClaim{}).Where("id = ?", claimID).Update("open_to_join", true).Error; err != nil {
+		t.Fatalf("failed to open the claim: %v", err)
+	}
+	if err := JoinWishClaim(wishID, claimID, userID); err != nil {
+		t.Fatalf("JoinWishClaim: %v", err)
+	}
+}
+
+// Some of a shared claim's people follow the copy onto a claim of their own,
+// with the same units and openness; the others stay on the original.
+func TestSplitWishOffWishlistShares(t *testing.T) {
+	cases := []struct {
+		name string
+		// follow picks who follows the copy out of the organizer and the two
+		// who joined, in that order.
+		follow        func(people []uuid.UUID) []uuid.UUID
+		wantOrganizer func(people []uuid.UUID) (onCopy uuid.UUID, onOriginal uuid.UUID)
+	}{
+		{"organizer and one joiner follow",
+			func(p []uuid.UUID) []uuid.UUID { return []uuid.UUID{p[2], p[0]} },
+			func(p []uuid.UUID) (uuid.UUID, uuid.UUID) { return p[0], p[1] }},
+		{"a joiner follows",
+			func(p []uuid.UUID) []uuid.UUID { return []uuid.UUID{p[2]} },
+			func(p []uuid.UUID) (uuid.UUID, uuid.UUID) { return p[2], p[0] }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+			wish, list, _, _, _, stayed := splitFixture(t)
+			setWishQuantity(t, wish.ID, 3)
+			if err := Instance.Model(&models.WishClaim{}).Where("id = ?", stayed).Update("quantity", 2).Error; err != nil {
+				t.Fatal(err)
+			}
+			people := []uuid.UUID{claimOrganizer(t, stayed)}
+			for i := 0; i < 2; i++ {
+				joiner := createTestUser(t).ID
+				joinTestClaim(t, wish.ID, stayed, joiner)
+				people = append(people, joiner)
+			}
+			following := tc.follow(people)
+			wantCopyOrganizer, wantOriginalOrganizer := tc.wantOrganizer(people)
+
+			split := models.Wish{Name: "Copy", Enabled: true, OwnerID: list.OwnerID, Quantity: 3}
+			split.ID = uuid.New()
+			split, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, list.ID, split, nil, []ClaimShare{{ClaimID: stayed, UserIDs: following}})
+			if err != nil {
+				t.Fatalf("SplitWishOffWishlist: %v", err)
+			}
+
+			var onCopy []models.WishClaim
+			if err := Instance.Where("wish_id = ?", split.ID).Find(&onCopy).Error; err != nil || len(onCopy) != 1 {
+				t.Fatalf("claims on the copy = %+v (%v), want one", onCopy, err)
+			}
+			claim := onCopy[0]
+			if claim.Quantity != 2 || !claim.OpenToJoin || claim.State != models.WishClaimActive || !claim.Enabled {
+				t.Errorf("copy's claim = %+v, want 2 units, open and active", claim)
+			}
+			if claim.UserID != wantCopyOrganizer {
+				t.Errorf("copy's claim organizer = %v, want %v", claim.UserID, wantCopyOrganizer)
+			}
+			followers := map[uuid.UUID]bool{}
+			for _, id := range following {
+				followers[id] = true
+			}
+			got := claimPeople(t, claim.ID)
+			if len(got) != len(following) {
+				t.Errorf("copy's claim people = %v, want %v", got, following)
+			}
+			for _, id := range got {
+				if !followers[id] {
+					t.Errorf("%v is on the copy's claim but didn't follow it", id)
+				}
+			}
+			left := claimPeople(t, stayed)
+			if len(left) != len(people)-len(following) {
+				t.Errorf("original claim people = %v, want the %d who didn't follow", left, len(people)-len(following))
+			}
+			for _, id := range left {
+				if followers[id] {
+					t.Errorf("%v is still on the original claim", id)
+				}
+			}
+			if got := claimOrganizer(t, stayed); got != wantOriginalOrganizer {
+				t.Errorf("original claim organizer = %v, want %v", got, wantOriginalOrganizer)
+			}
+			if got := claimWishID(t, stayed); got != wish.ID {
+				t.Errorf("original claim is on %v, want the original wish", got)
+			}
+		})
+	}
+}
+
+// A share whose other people have all left since takes the whole claim, and
+// one whose people have all left changes nothing.
+func TestSplitWishOffWishlistSharesChangedMeanwhile(t *testing.T) {
+	setupTestDB(t)
+	wish, list, _, _, moved, stayed := splitFixture(t)
+	organizer := claimOrganizer(t, stayed)
+	split := models.Wish{Name: "Copy", Enabled: true, OwnerID: list.OwnerID, Quantity: 2}
+	split.ID = uuid.New()
+	shares := []ClaimShare{
+		{ClaimID: stayed, UserIDs: []uuid.UUID{organizer}},
+		{ClaimID: moved, UserIDs: []uuid.UUID{uuid.New()}},
+	}
+	split, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, list.ID, split, nil, shares)
+	if err != nil {
+		t.Fatalf("SplitWishOffWishlist: %v", err)
+	}
+	if got := claimWishID(t, stayed); got != split.ID {
+		t.Errorf("claim whose only person follows is on %v, want the copy", got)
+	}
+	if got := claimWishID(t, moved); got != wish.ID {
+		t.Errorf("claim nobody on follows is on %v, want the original", got)
 	}
 }

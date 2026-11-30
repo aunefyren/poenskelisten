@@ -1343,6 +1343,19 @@ func APIUnCollaborateWishlist(context *gin.Context) {
 		return
 	}
 
+	// The collaborator is gone whatever happens next: a wish that can't be
+	// taken over now stays theirs, and the owner can take it over later
+	// from the wishlist, so the answer is still a success.
+	message := "Wishlist collaborator removed."
+	tookOverAll := true
+	if wishlistCollaboratorRequest.TakeOverWishes {
+		if err := takeOverWishesOf(UserID, wishlistCollaboratorRequest.User, wishlist_id_int); err != nil {
+			logger.Log.Error("Failed to take over the wishes of a removed collaborator. Error: " + err.Error())
+			message = "The collaborator was removed, but some of their wishes couldn't be taken over. You can take them over from the wishlist."
+			tookOverAll = false
+		}
+	}
+
 	// get new wishlist list
 	wishlistObjects, err := GetWishlistObjects(UserID)
 	if err != nil {
@@ -1357,7 +1370,33 @@ func APIUnCollaborateWishlist(context *gin.Context) {
 		return wishlistObjects[j].CreatedAt.Before(wishlistObjects[i].CreatedAt)
 	})
 
-	context.JSON(http.StatusCreated, gin.H{"message": "Wishlist collaborator removed.", "wishlists": wishlistObjects})
+	context.JSON(http.StatusCreated, gin.H{"message": message, "took_over_all": tookOverAll, "wishlists": wishlistObjects})
+}
+
+// takeOverWishesOf makes ownerID, the wishlist's owner, the owner of every
+// wish on it that formerOwnerID added, once they no longer collaborate on it.
+// A wish that fails doesn't stop the others; the errors are joined.
+func takeOverWishesOf(ownerID uuid.UUID, formerOwnerID uuid.UUID, wishlistID uuid.UUID) error {
+	found, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		return err
+	} else if !found {
+		return database.ErrWishlistNotFound
+	}
+	_, wishes, err := database.GetWishesFromWishlist(wishlistID)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, wish := range wishes {
+		if wish.OwnerID != formerOwnerID {
+			continue
+		}
+		if _, err := takeOverWish(ownerID, wish, wishlist); err != nil {
+			failed = append(failed, fmt.Errorf("wish '%s': %w", wish.ID, err))
+		}
+	}
+	return errors.Join(failed...)
 }
 
 func GetPublicWishlist(context *gin.Context) {

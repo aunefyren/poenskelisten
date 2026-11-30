@@ -347,7 +347,6 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     var html = '';
     var wish_with_image = false;
 
-    var owner_id = wish_object.owner_id.id
     var wishlist_ownerID = wish_object.wishlist_owner.id
 
     var collaborator = false;
@@ -363,7 +362,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
 
     // Whoever may change the wish never sees its claims, so for them the
     // claimed count is always 0.
-    var manages = user_id == owner_id || collaborator || user_id == wishlist_ownerID;
+    var manages = collaborator || user_id == wishlist_ownerID;
     var quantity = wish_object.quantity ? wish_object.quantity : 1;
     var claimedQuantity = wish_object.claimed_quantity ? wish_object.claimed_quantity : 0;
 
@@ -438,7 +437,19 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         html += '</div>'
     }
 
-    if(user_id == owner_id || collaborator || user_id == wishlist_ownerID) {
+    if(collaborator || user_id == wishlist_ownerID) {
+        // A wish added by someone who no longer collaborates on the list,
+        // and so no longer manages it here, can be taken over by the list's
+        // owner. Only the owner and the collaborators can put a wish on a
+        // list, so a wish here that is neither the owner's nor a current
+        // collaborator's was added by someone since removed.
+        if(user_id == wishlist_ownerID && wish_object.owner_id.id != user_id && !wishOwnerCollaborates(wish_object)) {
+            var addedBy = wish_object.owner_id.first_name + " " + wish_object.owner_id.last_name;
+            html += `<button type="button" class="profile-icon clickable icon-button" title="${escapeHTML("Added by " + addedBy + ", who no longer collaborates on this wishlist. Click to take it over.")}" aria-label="Take over this wish" ${onClick('takeOverWish', String(wish_object.id), String(wishlist_id), String(user_id), addedBy)}>`;
+            html += '<img class="icon-img " src="/assets/user-plus.svg" alt="">'
+            html += '</button>'
+        }
+
         // A wish can be on several wishlists its owner manages; the list icon
         // says which and opens the picker that changes them.
         var wishlistCount = wish_object.wishlist_count ? wish_object.wishlist_count : 1;
@@ -797,6 +808,77 @@ function send_claim(method, wish_id, path, body, wishlist_id, user_id, pending) 
     return false;
 }
 
+function wishOwnerCollaborates(wish_object) {
+    for(var i = 0; i < wish_object.collaborators.length; i++) {
+        if(wish_object.collaborators[i].user.id == wish_object.owner_id.id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Asks the wishlist's owner before making them the owner of a wish someone
+// since removed from its collaborators added to it.
+function takeOverWish(wish_id, wishlist_id, user_id, added_by) {
+    var html = `
+        <form action="" ${onSubmit('takeOverWishTwo', String(wish_id), String(wishlist_id), String(user_id))}>
+            <div class="title-two">Take over wish</div>
+            <p class="text-body">${escapeHTML("You become the owner of this wish, added by " + added_by + ". If it is also on a wishlist you don't manage, it is copied onto yours instead.")}</p>
+
+            <div class="alert alert-danger form-error" id="take-over-error" role="alert" style="display: none;"></div>
+
+            <button id="take-over-submit" type="submit">Take over wish</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+        </form>
+    `;
+    toggleModal(html);
+    return false;
+}
+
+// Shows why the take-over failed inside the form, which stays open.
+function showTakeOverError(message) {
+    var errorBox = document.getElementById("take-over-error");
+    errorBox.textContent = message;
+    errorBox.style.display = "block";
+    document.getElementById("take-over-submit").disabled = false;
+}
+
+function takeOverWishTwo(wish_id, wishlist_id, user_id) {
+    var submit = document.getElementById("take-over-submit");
+    if(submit.disabled) {
+        return false;
+    }
+    submit.disabled = true;
+    document.getElementById("take-over-error").style.display = "none";
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                showTakeOverError("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                showTakeOverError(result.error);
+            } else {
+                toggleModal();
+                success(result.message);
+                placeWishes(result.wishes, wishlist_id, user_id);
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "auth/wishes/" + wish_id + "/wishlists/" + wishlist_id + "/take-over");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
 function reset_wishlist_info_box(user_id, wishlist_id) {
     var html = `
     <div class="loading-icon-wrapper" id="loading-icon-wrapper-wishlist">
@@ -911,4 +993,6 @@ registerActions({
     unclaim_wish,
     toggle_wish_modal,
     copyPublicLink,
+    takeOverWish,
+    takeOverWishTwo,
 });
