@@ -322,6 +322,8 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			admin.DELETE("/users/:user_id", controllers.APIDeleteUser)
 			admin.DELETE("/users/:user_id/mfa", controllers.APIAdminDeleteUserMFA)
 			admin.DELETE("/users/:user_id/sessions", controllers.APIAdminRevokeUserSessions)
+			admin.POST("/users/:user_id/admin", controllers.APIAdminSetUserAdmin)
+			admin.POST("/users/:user_id/password/reset", controllers.APIAdminIssuePasswordReset)
 
 			admin.GET("/oauth/clients", controllers.APIAdminListOAuthClients)
 			admin.DELETE("/oauth/clients/:client_id", controllers.APIAdminRevokeOAuthClient)

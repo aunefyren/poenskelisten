@@ -982,3 +982,78 @@ func APIDeleteUser(context *gin.Context) {
 
 	context.JSON(http.StatusOK, gin.H{"user": user, "message": "User deleted."})
 }
+
+// APIAdminSetUserAdmin grants or withdraws a user's administrator rights. An
+// admin can't change their own, so nobody removes the last admin by mistake.
+// Withdrawing them also signs the user out everywhere: access tokens carry the
+// admin claim, and would otherwise keep it until they expire. A promotion
+// takes effect at the user's next token refresh.
+func APIAdminSetUserAdmin(context *gin.Context) {
+	adminID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	targetID, err := utilities.ParseID(context.Param("user_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse user ID."})
+		context.Abort()
+		return
+	}
+
+	var request models.UserAdminRequest
+	if !bindJSON(context, &request) {
+		return
+	}
+	if request.Admin == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Missing administrator status."})
+		context.Abort()
+		return
+	}
+
+	if targetID == adminID {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You can't change your own administrator status."})
+		context.Abort()
+		return
+	}
+
+	user, err := database.GetAllUserInformation(targetID)
+	if errors.Is(err, database.ErrUserNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find user."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to get user. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get user."})
+		context.Abort()
+		return
+	}
+
+	if err := database.SetUserAdmin(user.ID, *request.Admin); err != nil {
+		logger.Log.Error("Failed to update administrator status. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update administrator status."})
+		context.Abort()
+		return
+	}
+
+	if !*request.Admin {
+		logger.Log.Info("Admin " + adminID.String() + " withdrew administrator rights from user " + user.ID.String() + ".")
+		if user.Admin {
+			if err := revokeAllForUser(user.ID); err != nil {
+				logger.Log.Error("Failed to revoke user sessions. Error: " + err.Error())
+				context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to revoke user sessions."})
+				context.Abort()
+				return
+			}
+		}
+		context.JSON(http.StatusOK, gin.H{"message": "User is no longer an administrator."})
+		return
+	}
+
+	logger.Log.Info("Admin " + adminID.String() + " made user " + user.ID.String() + " an administrator.")
+	context.JSON(http.StatusOK, gin.H{"message": "User is now an administrator."})
+}

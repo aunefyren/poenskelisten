@@ -815,7 +815,7 @@ hr {
   width: auto;
 }
 
-.invites, .currency-module, .security-module, .oauth-clients-module {
+.invites, .users-module, .currency-module, .security-module, .oauth-clients-module {
   width: auto;
   max-width: 100%;
   margin: 1em;
@@ -860,6 +860,30 @@ hr {
 
 .invite-list {
   overflow-y: scroll;
+}
+
+.user-list {
+  width: 100%;
+  overflow-y: auto;
+}
+
+.user-list .user-deleted {
+  opacity: 0.5;
+}
+
+.user-list .user-tags {
+  font-size: 0.8em;
+}
+
+.password-reset-result {
+  width: 100%;
+  text-align: center;
+}
+
+.password-reset-result input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 0.8em;
 }
 
 .unselectable {

@@ -411,3 +411,30 @@ func TestEmailLookupPrefersExactMatch(t *testing.T) {
 		t.Errorf("GetUserInformationByEmail(ambiguous) error = %v, want ErrUserEmailAmbiguous", err)
 	}
 }
+
+func TestSetUserAdmin(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUser(t)
+	other := createTestUser(t)
+
+	for _, admin := range []bool{true, false} {
+		if err := SetUserAdmin(user.ID, admin); err != nil {
+			t.Fatalf("SetUserAdmin(%v): %v", admin, err)
+		}
+		reloaded, err := GetAllUserInformation(user.ID)
+		if err != nil {
+			t.Fatalf("failed to reload user: %v", err)
+		}
+		if reloaded.Admin != admin {
+			t.Errorf("admin = %v, want %v", reloaded.Admin, admin)
+		}
+	}
+
+	// Only the named user changes.
+	if err := SetUserAdmin(user.ID, true); err != nil {
+		t.Fatalf("SetUserAdmin: %v", err)
+	}
+	if reloaded, _ := GetAllUserInformation(other.ID); reloaded.Admin {
+		t.Error("another user was made an administrator")
+	}
+}

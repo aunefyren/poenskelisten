@@ -10,6 +10,7 @@ function load_page(result) {
             var first_name = login_data.data.first_name
             var last_name = login_data.data.last_name
             admin = login_data.data.admin;
+            adminSelfID = login_data.data.id;
         } catch {
             var email = ""
             var first_name = ""
@@ -60,6 +61,16 @@ function load_page(result) {
                 </div>
                 <button type="submit" data-on-click="generate_invite" id="generate_invite_button" style=""><img src="assets/plus.svg" class="btn_logo"><p2>Generate</p2></button>
             
+            </div>
+
+            <div class="users-module" id="users-module">
+                <h3 id="users-module-title">Users:</h3>
+                <div class="user-list" id="user-list">
+                </div>
+                <div>
+                    <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="users-show-deleted" name="users-show-deleted" value="confirm" data-on-change="place_users">
+                    <label for="users-show-deleted" class="clickable">Show deleted users</label>
+                </div>
             </div>
 
             <div class="currency-module" id="currency-module">
@@ -116,6 +127,7 @@ function load_page(result) {
         } else {
             get_server_info();
             get_invites();
+            get_users();
             get_currency();
             get_oauth_clients();
         }
@@ -641,6 +653,94 @@ function revoke_oauth_client(clientID) {
     return false;
 }
 
+// Every account the admin can manage, including the ones no invite code
+// leads to: the first user, OIDC-created users and, when invites aren't
+// required, self-registered ones.
+var adminUsers = [];
+
+// The signed-in admin, who can't change their own administrator rights.
+var adminSelfID = null;
+
+function get_users() {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                adminUsers = result.users || [];
+                place_users();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/users?includeDisabled=true");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
+function userDisplayName(user) {
+    return (user.first_name + " " + user.last_name).trim();
+}
+
+function place_users() {
+    var showDeleted = document.getElementById("users-show-deleted").checked;
+    var users = adminUsers.filter(function(user) {
+        return showDeleted || user.enabled;
+    });
+    users.sort(function(a, b) {
+        return userDisplayName(a).localeCompare(userDisplayName(b)) || String(a.email).localeCompare(String(b.email));
+    });
+
+    var enabledCount = adminUsers.filter(function(user) { return user.enabled; }).length;
+    document.getElementById("users-module-title").innerHTML = "Users (" + enabledCount + "):";
+
+    var html = "";
+    if(users.length == 0) {
+        html = `<div class="invitation-object"><p style="margin: 0.5em; text-align: center;">...</p></div>`;
+    }
+    for(var i = 0; i < users.length; i++) {
+        var user = users[i];
+        var tags = [];
+        if(!user.enabled) {
+            tags.push("Deleted");
+        }
+        if(user.admin) {
+            tags.push("Admin");
+        }
+        if(user.mfa_enabled) {
+            tags.push("Two-factor");
+        }
+        if(user.auth_source == "oidc") {
+            tags.push("Single sign-on");
+        }
+
+        // A deleted account can't be fetched or acted on any more.
+        var open = user.enabled ? `class="invitation-object clickable" ${onClick('GetUserData', String(user.id))}` : `class="invitation-object user-deleted"`;
+        html += `
+            <div ${open}>
+                <div class="leaderboard-object-code">${escapeHTML(userDisplayName(user))}</div>
+                <div class="leaderboard-object-user">${escapeHTML(user.email || "")}</div>
+        `;
+        if(tags.length > 0) {
+            html += `<div class="leaderboard-object-user user-tags">${escapeHTML(tags.join(" · "))}</div>`;
+        }
+        html += `</div>`;
+    }
+
+    document.getElementById("user-list").innerHTML = html;
+}
+
 function GetUserData(userID) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -670,8 +770,8 @@ function GetUserData(userID) {
 }
 
 function PlaceUserDataInModal(user_object) {
-    displayName = "Name:  " + user_object.first_name + " " + user_object.last_name
-    email = "Email: " + user_object.email
+    displayName = "Name:  " + escapeHTML(user_object.first_name + " " + user_object.last_name)
+    email = "Email: " + escapeHTML(user_object.email)
 
     // parse date object
     try {
@@ -698,6 +798,17 @@ function PlaceUserDataInModal(user_object) {
         var mfa_string = "Two-factor: Disabled"
     }
 
+    // Not offered on your own account: the server refuses it, so nobody
+    // removes the last admin by mistake.
+    var adminButton = ""
+    if(user_object.id != adminSelfID) {
+        if(user_object.admin) {
+            adminButton = `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Remove administrator rights</button>`
+        } else {
+            adminButton = `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Make administrator</button>`
+        }
+    }
+
     var mfaButton = ""
     if(user_object.mfa_enabled) {
         mfaButton = `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete two-factor authentication</button>`
@@ -721,6 +832,9 @@ function PlaceUserDataInModal(user_object) {
             <button id="register-button" ${onClick('deleteUser', String(user_object.id))} type="" href="/">Delete user</button>
             ${mfaButton}
             <button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Sign out everywhere</button>
+            ${adminButton}
+            <button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Create a password reset link</button>
+            <div id="password-reset-result" class="password-reset-result"></div>
         </div>
     `;
 
@@ -786,6 +900,7 @@ function adminDeleteUserMFA(userID) {
             } else {
                 toggleModal(false);
                 success(result.message);
+                get_users();
             }
         }
     };
@@ -818,6 +933,7 @@ function adminRevokeUserSessions(userID) {
             } else {
                 toggleModal(false);
                 success(result.message);
+                get_users();
             }
         }
     };
@@ -827,6 +943,89 @@ function adminRevokeUserSessions(userID) {
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
     return;
+}
+
+function adminSetUserAdmin(userID, makeAdmin) {
+    var question = makeAdmin
+        ? "Make this user an administrator? They will get full control of this instance."
+        : "Remove this user's administrator rights? They will be signed out everywhere.";
+    if(!confirm(question)) {
+        return;
+    }
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                toggleModal(false);
+                success(result.message);
+                get_users();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "admin/users/" + userID + "/admin");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(JSON.stringify({admin: makeAdmin}));
+    return;
+}
+
+// Shows the link in the window, for the admin to pass on: the user may have
+// no working e-mail, or the instance no SMTP.
+function adminIssuePasswordReset(userID) {
+    if(!confirm("Create a password reset link for this user? Their current password keeps working until the link is used.")) {
+        return;
+    }
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                var note = "Give this link to the user. It works once, for 24 hours.";
+                if(result.emailed) {
+                    note += " It was also sent to them by e-mail.";
+                }
+                document.getElementById("password-reset-result").innerHTML = `
+                    <p>${escapeHTML(note)}</p>
+                    <input type="text" id="password-reset-link" readonly value="${escapeHTML(result.link)}" data-on-click="selectPasswordResetLink">
+                `;
+                selectPasswordResetLink();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "admin/users/" + userID + "/password/reset");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return;
+}
+
+function selectPasswordResetLink() {
+    var input = document.getElementById("password-reset-link");
+    input.focus();
+    input.select();
 }
 
 function deleteUser(userID) {
@@ -850,6 +1049,7 @@ function deleteUser(userID) {
             } else {
                 toggleModal(false);
                 get_invites();
+                get_users();
             }
         }
     };
@@ -869,7 +1069,11 @@ registerActions({
     update_currency,
     revoke_oauth_client,
     GetUserData,
+    place_users,
     adminDeleteUserMFA,
     adminRevokeUserSessions,
+    adminSetUserAdmin,
+    adminIssuePasswordReset,
+    selectPasswordResetLink,
     deleteUser,
 });

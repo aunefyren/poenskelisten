@@ -2381,3 +2381,127 @@ func TestRegisterUserRejectsBeforeHashing(t *testing.T) {
 		})
 	}
 }
+
+func runSetUserAdmin(t *testing.T, callerID uuid.UUID, targetID string, body string) (int, map[string]interface{}) {
+	t.Helper()
+	return runJSONHandler(APIAdminSetUserAdmin, "POST", "/api/admin/users/"+targetID+"/admin", body, map[string]string{
+		"Authorization": authHeader(t, callerID, true),
+	}, gin.Params{{Key: "user_id", Value: targetID}})
+}
+
+func TestAdminSetUserAdminPromotes(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+
+	code, parsed := runSetUserAdmin(t, admin.ID, target.ID.String(), `{"admin": true}`)
+	if code != 200 || parsed["message"] != "User is now an administrator." {
+		t.Fatalf("status = %d body = %v, want 200 and the promotion message", code, parsed)
+	}
+	reloaded, err := database.GetAllUserInformation(target.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if !reloaded.Admin {
+		t.Error("user should be an administrator")
+	}
+	// A promotion leaves the user's sessions alone.
+	if marker, _ := database.GetUserSessionsInvalidatedAt(target.ID); marker != nil {
+		t.Errorf("sessions invalidated at %v, want untouched", marker)
+	}
+}
+
+func TestAdminSetUserAdminDemotionSignsOut(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	if err := database.SetUserAdmin(target.ID, true); err != nil {
+		t.Fatalf("failed to promote user: %v", err)
+	}
+
+	code, parsed := runSetUserAdmin(t, admin.ID, target.ID.String(), `{"admin": false}`)
+	if code != 200 || parsed["message"] != "User is no longer an administrator." {
+		t.Fatalf("status = %d body = %v, want 200 and the demotion message", code, parsed)
+	}
+	reloaded, err := database.GetAllUserInformation(target.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.Admin {
+		t.Error("user should no longer be an administrator")
+	}
+	// Their access tokens still carry the admin claim: they must be refused.
+	if marker, _ := database.GetUserSessionsInvalidatedAt(target.ID); marker == nil {
+		t.Error("a demoted admin should be signed out everywhere")
+	}
+}
+
+func TestAdminSetUserAdminRefusals(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+
+	cases := []struct {
+		name     string
+		targetID string
+		body     string
+		want     string
+	}{
+		{"own status", admin.ID.String(), `{"admin": false}`, "You can't change your own administrator status."},
+		{"missing field", target.ID.String(), `{}`, "Missing administrator status."},
+		{"malformed ID", "not-a-uuid", `{"admin": true}`, "Failed to parse user ID."},
+		{"unknown user", uuid.NewString(), `{"admin": true}`, "Failed to find user."},
+	}
+	for _, c := range cases {
+		code, parsed := runSetUserAdmin(t, admin.ID, c.targetID, c.body)
+		if code != 400 || parsed["error"] != c.want {
+			t.Errorf("%s: status = %d body = %v, want 400 %q", c.name, code, parsed, c.want)
+		}
+	}
+
+	code, _ := runJSONHandler(APIAdminSetUserAdmin, "POST", "/api/admin/users/"+target.ID.String()+"/admin", `{"admin": true}`, nil, gin.Params{{Key: "user_id", Value: target.ID.String()}})
+	if code != 400 {
+		t.Errorf("status = %d, want 400 without auth", code)
+	}
+	reloaded, err := database.GetAllUserInformation(target.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.Admin {
+		t.Error("a refused request must not change the user")
+	}
+}
+
+func TestAdminSetUserAdminUpdateFails(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	failDBOperation(t, "update", "users", 0)
+
+	code, parsed := runSetUserAdmin(t, admin.ID, target.ID.String(), `{"admin": true}`)
+	if code != 500 || parsed["error"] != "Failed to update administrator status." {
+		t.Errorf("status = %d body = %v, want 500", code, parsed)
+	}
+}
+
+func TestAdminSetUserAdminRevokeFails(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	if err := database.SetUserAdmin(target.ID, true); err != nil {
+		t.Fatalf("failed to promote user: %v", err)
+	}
+	// The demotion itself is the first update; the sign-out the second.
+	failDBOperation(t, "update", "users", 1)
+
+	code, parsed := runSetUserAdmin(t, admin.ID, target.ID.String(), `{"admin": false}`)
+	if code != 500 || parsed["error"] != "Failed to revoke user sessions." {
+		t.Errorf("status = %d body = %v, want 500", code, parsed)
+	}
+}
+
+func TestAdminSetUserAdminDatabaseErrors(t *testing.T) {
+	runDatabaseErrorCases(t, []dbErrorCase{
+		{name: "APIAdminSetUserAdmin", handler: APIAdminSetUserAdmin, method: "POST", path: "/api/admin/users/00000000-0000-0000-0000-00000000000a/admin", body: `{"admin": true}`, params: gin.Params{{Key: "user_id", Value: "00000000-0000-0000-0000-00000000000a"}}, admin: true},
+	})
+}

@@ -5,6 +5,9 @@ import (
 	"aunefyren/poenskelisten/database"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 func TestIssuePasswordResetLink(t *testing.T) {
@@ -115,5 +118,104 @@ func TestResetUserMFAStoreFails(t *testing.T) {
 	}
 	if !reloaded.IsMFAEnabled() {
 		t.Error("MFA should still be enabled after a failed reset")
+	}
+}
+
+// runAdminPasswordReset takes the Authorization header made beforehand: a
+// token only validates against the external URL it was minted for, which some
+// tests then change.
+func runAdminPasswordReset(header string, targetID string) (int, map[string]interface{}) {
+	return runJSONHandler(APIAdminIssuePasswordReset, "POST", "/api/admin/users/"+targetID+"/password/reset", "", map[string]string{
+		"Authorization": header,
+	}, gin.Params{{Key: "user_id", Value: targetID}})
+}
+
+func TestAdminIssuePasswordReset(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	header := authHeader(t, admin.ID, true)
+	config.ConfigFile.SMTPEnabled = false
+
+	code, parsed := runAdminPasswordReset(header, target.ID.String())
+	if code != 200 {
+		t.Fatalf("status = %d body = %v, want 200", code, parsed)
+	}
+	reloaded, err := database.GetAllUserInformation(target.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.ResetCode == nil || parsed["link"] != config.ConfigFile.PoenskelistenExternalURL+"/login?reset_code="+*reloaded.ResetCode {
+		t.Errorf("link = %v, want it to carry the stored reset code", parsed["link"])
+	}
+	if parsed["emailed"] != false {
+		t.Errorf("emailed = %v, want false with SMTP off", parsed["emailed"])
+	}
+	// The current password keeps working until the link is used.
+	if reloaded.Password == nil || *reloaded.Password != *target.Password {
+		t.Error("issuing a link must not change the password")
+	}
+}
+
+func TestAdminIssuePasswordResetRefusals(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	header := authHeader(t, admin.ID, true)
+
+	cases := []struct {
+		name      string
+		targetID  string
+		configure func()
+		want      string
+	}{
+		{"malformed ID", "not-a-uuid", func() {}, "Failed to parse user ID."},
+		{"unknown user", uuid.NewString(), func() {}, "Failed to find user."},
+		{"no external URL", target.ID.String(), func() { config.ConfigFile.PoenskelistenExternalURL = "" }, "The website administrator has not setup an external website URL."},
+		{"password login disabled", target.ID.String(), func() {
+			config.ConfigFile.LocalLoginDisabled = true
+			config.ConfigFile.OIDCEnabled = true
+			config.ConfigFile.OIDCIssuerURL = "https://idp.example.com"
+			config.ConfigFile.OIDCClientID = "client"
+		}, "Password login is disabled."},
+	}
+	externalURL := config.ConfigFile.PoenskelistenExternalURL
+	for _, c := range cases {
+		config.ConfigFile.PoenskelistenExternalURL = externalURL
+		config.ConfigFile.LocalLoginDisabled = false
+		c.configure()
+		code, parsed := runAdminPasswordReset(header, c.targetID)
+		if code != 400 || parsed["error"] != c.want {
+			t.Errorf("%s: status = %d body = %v, want 400 %q", c.name, code, parsed, c.want)
+		}
+	}
+	reloaded, err := database.GetAllUserInformation(target.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.ResetCode != nil {
+		t.Error("a refused request must not issue a reset code")
+	}
+}
+
+func TestAdminIssuePasswordResetDatabaseErrors(t *testing.T) {
+	runDatabaseErrorCases(t, []dbErrorCase{
+		{name: "APIAdminIssuePasswordReset", handler: APIAdminIssuePasswordReset, method: "POST", path: "/api/admin/users/00000000-0000-0000-0000-00000000000a/password/reset", params: gin.Params{{Key: "user_id", Value: "00000000-0000-0000-0000-00000000000a"}}, admin: true},
+	})
+}
+
+func TestAdminIssuePasswordResetCodeFails(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	header := authHeader(t, admin.ID, true)
+	failDBOperation(t, "update", "users", 0)
+
+	code, parsed := runAdminPasswordReset(header, target.ID.String())
+	if code != 500 || parsed["error"] != "Failed to generate reset code." {
+		t.Errorf("status = %d body = %v, want 500", code, parsed)
 	}
 }
