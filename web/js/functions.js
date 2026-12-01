@@ -795,7 +795,7 @@ function isNameError(result) {
     return !!result && result.field === "name";
 }
 
-// Whether a group or wishlist name is shorter than the server accepts. The
+// Whether a group name is shorter than the server accepts. The
 // server trims the name and counts its UTF-8 bytes, so this does the same:
 // counting characters would refuse names the server takes, like "Øyå".
 function nameTooShort(name) {

@@ -48,8 +48,8 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
 
-        if(nameTooShort(wishlistName)) {
-            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+        if(wishlistName.trim() === "") {
+            showFormError("wishlist-form-error", "The wishlist needs a name.");
             document.getElementById("wishlist_name").focus();
             return false;
         }
@@ -452,9 +452,6 @@ function editWishlist(userID, wishlistID){
             if(result.error) {
                 error(result.error);
             } else {
-                // The stored name, which the server takes back unchecked
-                // even if it's shorter than it would accept now.
-                result.wishlist.saved_name = result.wishlist.name;
                 editWishlistTwo(userID, wishlistID, toBASE64(JSON.stringify(result.wishlist)))
             }
         }
@@ -500,8 +497,8 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
 
-        if(wishlistName.trim() !== wishlistObject.saved_name && nameTooShort(wishlistName)) {
-            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+        if(wishlistName.trim() === "") {
+            showFormError("wishlist-form-error", "The wishlist needs a name.");
             document.getElementById("wishlist_name").focus();
             return false;
         }
