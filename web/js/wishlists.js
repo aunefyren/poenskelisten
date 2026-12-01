@@ -70,7 +70,7 @@ function load_page(result) {
                         </div>
 
                         <div id="wishlist-input" class="wishlist-input">
-                            <button id="register-button" ${onClick('createNewWishlist', false, String(user_id))} type="" href="/">Create new wishlist</button>
+                            <button id="register-button" ${onClick('createNewWishlist', false, String(user_id))} type="" href="/">Create wishlist</button>
                         </div>
       
                     </div>

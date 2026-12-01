@@ -809,7 +809,7 @@ button:disabled {
   float: none;
   display: block !important;
   text-align: left;
-  border-top: 0.05em solid rgba(224, 225, 221, 0.12);
+  border-top: 1px solid color-mix(in srgb, var(--eggshell) 12%, transparent);
   width: 100%;
   width: -webkit-fill-available;
   width: -moz-available;
@@ -1126,7 +1126,7 @@ hr {
 
 /* Small or short screens (phones, landscape, an open on-screen keyboard): use
    the whole screen for the modal, keeping just enough room for the close button. */
-@media only screen and (max-width: 700px), only screen and (max-height: 36em) {
+@media screen and (max-width: 36em), screen and (max-height: 36em) {
   .modal {
     padding: 4em 0.5em 0.5em 0.5em;
   }
@@ -1551,7 +1551,7 @@ button.button-grouping-part {
   margin: 0;
   border: none;
   border-radius: 0;
-  font-weight: 400;
+  font-weight: 300;
 }
 
 @media (hover: hover) {
@@ -1599,7 +1599,7 @@ button.button-secondary {
   margin-top: 0;
   border-color: transparent;
   background: transparent;
-  font-weight: 400;
+  font-weight: 300;
   text-decoration: underline;
 }
 
@@ -1658,6 +1658,10 @@ button.button-secondary {
   text-align: right;
   white-space: normal;
   width: auto;
+  /* It names a URL, which must wrap rather than push past the box on phones. */
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Technical values (URLs, paths, IDs) wrap as monospace instead of clipping. */
@@ -1736,7 +1740,7 @@ button.button-secondary {
    so the narrowest phones keep the regular size. */
 @media (pointer: coarse) {
   .bottom-right-button .icon-img.clickable {
-    padding: 0.35em;
+    padding: 0.25em;
   }
 
   input[type=checkbox] {
@@ -1768,7 +1772,7 @@ button.button-secondary {
   }
 
   .module {
-    margin: 1.25em 0;
+    margin: 1em 0;
   }
 
   .wishlist-info, .group-info {
@@ -1846,14 +1850,20 @@ button.button-secondary {
     font-size: 1rem;
   }
 
+  /* The add button sits on a white strip pinned to the bottom of the screen,
+     its hairline mirroring the navbar's: chrome, not a floating shadow. */
   .wish-input, .group-input, .wishlist-input {
     position: sticky;
-    bottom: max(0.75em, env(safe-area-inset-bottom, 0px));
+    bottom: 0;
     z-index: 5;
+    box-sizing: border-box;
+    padding: 0.5em 0 max(0.5em, env(safe-area-inset-bottom, 0px)) 0;
+    border-top: 1px solid var(--darkblue);
+    background-color: var(--white);
   }
 
   .wish-input > button, .group-input > button, .wishlist-input > button {
-    box-shadow: 0 0.25em 1em rgba(13, 27, 42, 0.3);
+    margin: 0 auto;
   }
 
   /* Admin modules use the whole width, one under the other. */
@@ -1866,7 +1876,7 @@ button.button-secondary {
   }
 
   #admin-page h3 {
-    font-size: 1.35rem;
+    font-size: 1.25rem;
   }
 
   /* Each checkbox sits on one line with its label instead of above it. */
