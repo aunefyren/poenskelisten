@@ -88,6 +88,12 @@ type UserUpdateRequest struct {
 	PasswordOriginal string `json:"password_original" sanitize:"none"`
 }
 
+// UserAdminRequest grants (true) or withdraws (false) administrator rights.
+// A pointer, so a body without the field is refused rather than read as false.
+type UserAdminRequest struct {
+	Admin *bool `json:"admin"`
+}
+
 type UserUpdatePasswordRequest struct {
 	ResetCode      string `json:"reset_code" sanitize:"trim"`
 	Password       string `json:"password" sanitize:"none"`

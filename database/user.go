@@ -171,6 +171,17 @@ func GetAllUserInformationByEmailCaseInsensitive(email string) (models.User, err
 	return users[0], nil
 }
 
+// SetUserAdmin grants or withdraws administrator rights. Callers check first
+// that the user exists: RowsAffected can't tell, as MySQL counts only rows
+// whose value changed.
+func SetUserAdmin(userID uuid.UUID, admin bool) error {
+	return Instance.
+		Model(&models.User{}).
+		Where("id = ? AND enabled = ?", userID, true).
+		Update("admin", admin).
+		Error
+}
+
 // Generate a random reset code and return it
 // If valid bool, the reset time will be in the future
 func GenerateRandomResetCodeForUser(userID uuid.UUID, valid bool) (string, error) {

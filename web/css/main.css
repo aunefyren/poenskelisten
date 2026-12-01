@@ -885,7 +885,7 @@ hr {
   width: auto;
 }
 
-.invites, .currency-module, .security-module, .oauth-clients-module, .sso-users-module {
+.invites, .users-module, .currency-module, .security-module, .oauth-clients-module {
   width: auto;
   max-width: 100%;
   margin: 1em;
@@ -932,7 +932,21 @@ hr {
   overflow-y: scroll;
 }
 
-/* An account in the admin's single sign-on user list. It is a button so it
+/* As wide as the buttons around it (1rem text, max-width: 25em). */
+.password-reset-result {
+  width: 100%;
+  max-width: 25rem;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.password-reset-result input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 0.8em;
+}
+
+/* An account in the admin's user list. It is a button so it
    can be opened from the keyboard; undo the full-width form button look. */
 button.admin-user {
   max-width: none;

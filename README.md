@@ -401,6 +401,8 @@ don't publish Pønskelisten's own port to the internet.
 
 - Additional invite codes can be created in the admin panel
 
+- The admin panel lists every account, including ones created through single sign-on or without an invite. Click one to make it an administrator (or remove the rights), create a password reset link to pass on, remove its MFA, sign it out everywhere or delete it
+
 - If you lose access: restart with generateinvite=true (in OIDC-only mode, also set `disablelocallogin: false`, since invites are used through self-registration)
 
 ### Recovering an account from the server

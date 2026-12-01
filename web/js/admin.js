@@ -10,6 +10,7 @@ function load_page(result) {
             var first_name = login_data.data.first_name
             var last_name = login_data.data.last_name
             admin = login_data.data.admin;
+            adminSelfID = login_data.data.id;
         } catch {
             var email = ""
             var first_name = ""
@@ -62,9 +63,9 @@ function load_page(result) {
             
             </div>
 
-            <div class="sso-users-module" id="sso-users-module" style="display: none;">
-                <h3 id="sso-users-title">Single sign-on users</h3>
-                <div class="invite-list" id="sso-user-list">
+            <div class="users-module" id="users-module">
+                <h3 id="users-module-title">Users</h3>
+                <div class="invite-list" id="user-list">
                 </div>
             </div>
 
@@ -122,7 +123,7 @@ function load_page(result) {
         } else {
             get_server_info();
             get_invites();
-            get_sso_users();
+            get_users();
             get_currency();
             get_oauth_clients();
         }
@@ -288,9 +289,6 @@ function place_server_info(server_info) {
     groups.push(serverInfoGroup("AI assistants (MCP)", mcp));
 
     document.getElementById("server-info-body").innerHTML = groups.join("");
-
-    ssoEnabled = server_info.oidc_enabled === true;
-    place_sso_users();
 
     // Keep the editable security toggles in sync with the reported state.
     document.getElementById('mfa-enforced').checked = server_info.mfa_enforced === true
@@ -651,12 +649,16 @@ function revoke_oauth_client(clientID) {
     return false;
 }
 
-// Accounts that sign in through the identity provider: created by single
-// sign-on, or local accounts their owners have linked to it. Invites already
-// lead to the local accounts; these may have no invite at all.
-var ssoUsers = null;
-var ssoEnabled = false;
+// Every account, including the ones no invite code leads to: the first user,
+// accounts created by single sign-on and, when invites aren't required,
+// self-registered ones.
+var adminUsers = null;
 
+// The signed-in admin, who can't change their own administrator rights.
+var adminSelfID = null;
+
+// Accounts that sign in through the identity provider: created by single
+// sign-on, or local accounts their owners have linked to it.
 function isSSOUser(user_object) {
     return user_object.auth_source === "oidc" || user_object.oidc_linked === true;
 }
@@ -682,7 +684,7 @@ function appNameText() {
     return new DOMParser().parseFromString(`{{.appName}}`, "text/html").documentElement.textContent;
 }
 
-function get_sso_users() {
+function get_users() {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -697,8 +699,8 @@ function get_sso_users() {
             if(result.error) {
                 error(result.error);
             } else {
-                ssoUsers = result.users.filter(isSSOUser);
-                place_sso_users();
+                adminUsers = result.users || [];
+                place_users();
             }
         }
     };
@@ -710,36 +712,30 @@ function get_sso_users() {
     return false;
 }
 
-// Shown once the list is in, unless single sign-on is off and no account uses
-// it: then there is nothing to manage here.
-function place_sso_users() {
-    var module = document.getElementById("sso-users-module");
-    if(!module || ssoUsers === null) {
+// The server sends the active accounts sorted by name.
+function place_users() {
+    if(adminUsers === null) {
         return;
     }
-    if(ssoUsers.length === 0 && !ssoEnabled) {
-        module.style.display = "none";
-        return;
-    }
-    module.style.display = "flex";
+
+    document.getElementById("users-module-title").textContent = "Users (" + adminUsers.length + ")";
 
     var html = "";
-    if(ssoUsers.length === 0) {
-        html = `<div class="invitation-object"><p class="admin-user-note">No one has signed in with single sign-on yet.</p></div>`;
-    }
-
-    for(var i = 0; i < ssoUsers.length; i++) {
-        var user_object = ssoUsers[i];
+    for(var i = 0; i < adminUsers.length; i++) {
+        var user_object = adminUsers[i];
         // A <button> holds only phrasing content, so the row is built of spans.
         var labels = `<span class="server-info-value">${escapeServerInfo(signInMethodLabel(user_object))}</span>`;
         if(user_object.admin) {
             labels += `<span class="server-info-value">Administrator</span>`;
         }
+        if(user_object.auth_source !== "oidc" && user_object.mfa_enabled) {
+            labels += `<span class="server-info-value">Two-factor</span>`;
+        }
 
         html += `
             <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="Show account">
                 <span class="admin-user-row">
-                    <span class="profile-icon icon-border icon-background" id="sso_user_image_${escapeServerInfo(user_object.id)}">
+                    <span class="profile-icon icon-border icon-background" id="admin_user_image_${escapeServerInfo(user_object.id)}">
                         <img class="icon-img" src="/assets/user.svg" alt="">
                     </span>
                     <span class="admin-user-text">
@@ -752,10 +748,10 @@ function place_sso_users() {
         `;
     }
 
-    document.getElementById("sso-user-list").innerHTML = html;
+    document.getElementById("user-list").innerHTML = html;
 
-    for(var j = 0; j < ssoUsers.length; j++) {
-        GetProfileImage(ssoUsers[j].id, "sso_user_image_" + ssoUsers[j].id);
+    for(var j = 0; j < adminUsers.length; j++) {
+        GetProfileImage(adminUsers[j].id, "admin_user_image_" + adminUsers[j].id);
     }
 }
 
@@ -820,6 +816,21 @@ function PlaceUserDataInModal(user_object) {
         actions += `<button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Sign out everywhere</button>`;
         if(passwordAccount && user_object.mfa_enabled) {
             actions += `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete two-factor authentication</button>`;
+        }
+        // Not offered on your own account: the server refuses it, so nobody
+        // removes the last admin by mistake.
+        if(user_object.id != adminSelfID) {
+            if(user_object.admin) {
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Remove administrator rights</button>`;
+            } else {
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Make administrator</button>`;
+            }
+        }
+        // A reset link sets a password, which an account that only signs in
+        // through the identity provider doesn't use.
+        if(passwordAccount) {
+            actions += `<button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Create a password reset link</button>`;
+            actions += `<div id="password-reset-result" class="password-reset-result"></div>`;
         }
         actions += `<button id="delete-user-button" class="button-danger" ${onClick('deleteUser', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete user</button>`;
         if(ssoAccount) {
@@ -907,6 +918,7 @@ function adminDeleteUserMFA(userID) {
             } else {
                 toggleModal(false);
                 success(result.message);
+                get_users();
             }
         }
     };
@@ -943,6 +955,7 @@ function adminRevokeUserSessions(userID, ssoAccount) {
             } else {
                 toggleModal(false);
                 success(result.message);
+                get_users();
             }
         }
     };
@@ -952,6 +965,89 @@ function adminRevokeUserSessions(userID, ssoAccount) {
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
     return;
+}
+
+function adminSetUserAdmin(userID, makeAdmin) {
+    var question = makeAdmin
+        ? "Make this user an administrator? They will get full control of this instance."
+        : "Remove this user's administrator rights? They will be signed out everywhere.";
+    if(!confirm(question)) {
+        return;
+    }
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                toggleModal(false);
+                success(result.message);
+                get_users();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "admin/users/" + userID + "/admin");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(JSON.stringify({admin: makeAdmin}));
+    return;
+}
+
+// Shows the link in the window, for the admin to pass on: the user may have
+// no working e-mail, or the instance no SMTP.
+function adminIssuePasswordReset(userID) {
+    if(!confirm("Create a password reset link for this user? Their current password keeps working until the link is used.")) {
+        return;
+    }
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+            } else {
+                var note = "Give this link to the user. It works once, for 24 hours.";
+                if(result.emailed) {
+                    note += " It was also sent to them by e-mail.";
+                }
+                document.getElementById("password-reset-result").innerHTML = `
+                    <p>${escapeHTML(note)}</p>
+                    <input type="text" id="password-reset-link" readonly value="${escapeHTML(result.link)}" data-on-click="selectPasswordResetLink">
+                `;
+                selectPasswordResetLink();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "admin/users/" + userID + "/password/reset");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return;
+}
+
+function selectPasswordResetLink() {
+    var input = document.getElementById("password-reset-link");
+    input.focus();
+    input.select();
 }
 
 function deleteUser(userID, ssoAccount) {
@@ -980,7 +1076,7 @@ function deleteUser(userID, ssoAccount) {
                 toggleModal(false);
                 success(result.message);
                 get_invites();
-                get_sso_users();
+                get_users();
             }
         }
     };
@@ -1002,5 +1098,8 @@ registerActions({
     GetUserData,
     adminDeleteUserMFA,
     adminRevokeUserSessions,
+    adminSetUserAdmin,
+    adminIssuePasswordReset,
+    selectPasswordResetLink,
     deleteUser,
 });
