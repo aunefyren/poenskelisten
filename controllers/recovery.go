@@ -103,6 +103,16 @@ func APIAdminIssuePasswordReset(context *gin.Context) {
 		return
 	}
 
+	// The link sets a password. An account that signs in only through the
+	// identity provider has none, and giving it one would let it sign in
+	// without the identity provider. A local account linked to it keeps its
+	// password, so it can still get a link.
+	if !user.IsLocalAuth() {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "This user signs in through single sign-on and has no password to reset."})
+		context.Abort()
+		return
+	}
+
 	resetCode, err := database.GenerateRandomResetCodeForUser(user.ID, true)
 	if err != nil {
 		logger.Log.Error("Failed to generate reset code. Error: " + err.Error())

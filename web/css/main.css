@@ -932,8 +932,11 @@ hr {
   overflow-y: scroll;
 }
 
+/* As wide as the buttons around it (1rem text, max-width: 25em). */
 .password-reset-result {
   width: 100%;
+  max-width: 25rem;
+  margin: 0 auto;
   text-align: center;
 }
 

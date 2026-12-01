@@ -200,6 +200,39 @@ func TestAdminIssuePasswordResetRefusals(t *testing.T) {
 	}
 }
 
+// A link would give an account that signs in only through the identity
+// provider a password; a local account linked to the provider has one already.
+func TestAdminIssuePasswordResetSingleSignOn(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	ssoUser := createTestOIDCUser(t)
+	linked := createTestUser(t)
+	subject := "linked-subject"
+	linked.OIDCSubject = &subject
+	if _, err := database.UpdateUserInDB(linked); err != nil {
+		t.Fatalf("failed to link the user: %v", err)
+	}
+	header := authHeader(t, admin.ID, true)
+	config.ConfigFile.SMTPEnabled = false
+
+	code, parsed := runAdminPasswordReset(header, ssoUser.ID.String())
+	if code != 400 || parsed["error"] != "This user signs in through single sign-on and has no password to reset." {
+		t.Errorf("single sign-on account: status = %d body = %v, want 400", code, parsed)
+	}
+	reloaded, err := database.GetAllUserInformation(ssoUser.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.ResetCode != nil {
+		t.Error("a single sign-on account must not get a reset code")
+	}
+
+	if code, parsed := runAdminPasswordReset(header, linked.ID.String()); code != 200 {
+		t.Errorf("linked local account: status = %d body = %v, want 200", code, parsed)
+	}
+}
+
 func TestAdminIssuePasswordResetDatabaseErrors(t *testing.T) {
 	runDatabaseErrorCases(t, []dbErrorCase{
 		{name: "APIAdminIssuePasswordReset", handler: APIAdminIssuePasswordReset, method: "POST", path: "/api/admin/users/00000000-0000-0000-0000-00000000000a/password/reset", params: gin.Params{{Key: "user_id", Value: "00000000-0000-0000-0000-00000000000a"}}, admin: true},
