@@ -50,6 +50,7 @@ func allControllersTestModels() []interface{} {
 		&models.Wish{},
 		&models.WishlistWish{},
 		&models.WishClaim{},
+		&models.WishClaimParticipant{},
 		&models.News{},
 		&models.MFARecoveryCode{},
 		&models.Session{},
@@ -81,12 +82,14 @@ func setupControllersDB(t *testing.T, tables ...interface{}) {
 	if fullSchema {
 		tables = allControllersTestModels()
 	} else {
-		// Wishes are read through their placements, so a schema with wishes
-		// has placements too.
+		// Wishes are read through their placements and claims through their
+		// participants, so a schema with either has the other table too.
 		for _, table := range tables {
-			if _, ok := table.(*models.Wish); ok {
+			switch table.(type) {
+			case *models.Wish:
 				tables = append(tables, &models.WishlistWish{})
-				break
+			case *models.WishClaim:
+				tables = append(tables, &models.WishClaimParticipant{})
 			}
 		}
 	}
@@ -95,8 +98,8 @@ func setupControllersDB(t *testing.T, tables ...interface{}) {
 	}
 	database.Instance = instance
 	if fullSchema {
-		if err := database.EnsureOneClaimPerWish(); err != nil {
-			t.Fatalf("failed to add the claim index: %v", err)
+		if err := database.MigrateWishClaims(); err != nil {
+			t.Fatalf("failed to migrate the claims: %v", err)
 		}
 	}
 }
@@ -184,6 +187,22 @@ func createTestWishlist(t *testing.T, ownerID uuid.UUID) models.Wishlist {
 	}
 
 	return created
+}
+
+// backdateTestRecord moves a record's created_at and updated_at back by age
+// and returns the new time. Tests that need one record older than another
+// use it instead of sleeping between creating them: a few milliseconds of
+// sleep don't reliably order timestamps under load (#206).
+func backdateTestRecord(t *testing.T, model interface{}, id uuid.UUID, age time.Duration) time.Time {
+	t.Helper()
+
+	at := time.Now().Add(-age)
+	if err := database.Instance.Model(model).
+		Where("id = ?", id).
+		UpdateColumns(map[string]interface{}{"created_at": at, "updated_at": at}).Error; err != nil {
+		t.Fatalf("failed to backdate record: %v", err)
+	}
+	return at
 }
 
 // addWishlistMembership links a group to a wishlist and returns the membership.
@@ -475,4 +494,21 @@ func runUnauthenticatedCases(t *testing.T, cases []dbErrorCase) {
 			}
 		})
 	}
+}
+
+// isOnClaim reports whether a user is on a live claim of a wish.
+func isOnClaim(t *testing.T, wishID, userID uuid.UUID) bool {
+	t.Helper()
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil {
+		t.Fatalf("failed to read the claims: %v", err)
+	}
+	for _, claim := range claims {
+		for _, participant := range claim.Participants {
+			if participant.ID == userID {
+				return true
+			}
+		}
+	}
+	return false
 }

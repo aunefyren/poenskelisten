@@ -28,6 +28,7 @@ func allModels() []interface{} {
 		&models.Wish{},
 		&models.WishlistWish{},
 		&models.WishClaim{},
+		&models.WishClaimParticipant{},
 		&models.News{},
 		&models.MFARecoveryCode{},
 		&models.Session{},
@@ -63,14 +64,16 @@ func setupTestDB(t *testing.T) {
 	}
 
 	Instance = instance
-	if err := EnsureOneClaimPerWish(); err != nil {
-		t.Fatalf("failed to add the claim index: %v", err)
+	if err := MigrateWishClaims(); err != nil {
+		t.Fatalf("failed to migrate the claims: %v", err)
 	}
 }
 
 func boolPtr(b bool) *bool { return &b }
 
 func strPtr(s string) *string { return &s }
+
+func intPtr(i int) *int { return &i }
 
 // createTestUser inserts an enabled, verified user with a unique e-mail.
 func createTestUser(t *testing.T) models.User {

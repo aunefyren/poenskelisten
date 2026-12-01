@@ -58,11 +58,11 @@ func loadMCPTestWish(t *testing.T, wishID uuid.UUID) models.Wish {
 
 func countMCPTestWishes(t *testing.T, wishlistID uuid.UUID) int64 {
 	t.Helper()
-	var count int64
-	if r := database.Instance.Model(&models.Wish{}).Where("wishes.wishlist_id = ? AND wishes.enabled = ?", wishlistID, true).Count(&count); r.Error != nil {
-		t.Fatalf("failed to count wishes: %v", r.Error)
+	_, wishes, err := database.GetWishesFromWishlist(wishlistID)
+	if err != nil {
+		t.Fatalf("failed to count wishes: %v", err)
 	}
-	return count
+	return int64(len(wishes))
 }
 
 func callMCPTool(t *testing.T, session *sdkmcp.ClientSession, name string, args map[string]any) *sdkmcp.CallToolResult {
@@ -166,6 +166,20 @@ func TestAddWishToolRefuses(t *testing.T) {
 				return map[string]any{"wishlist_id": w.ID.String(), "name": "Headphones"}
 			},
 			want: "wishlist not found or not accessible",
+		},
+		{
+			name: "a quantity of zero",
+			args: func(w models.Wishlist) map[string]any {
+				return map[string]any{"wishlist_id": w.ID.String(), "name": "Headphones", "quantity": 0}
+			},
+			want: "invalid quantity: it must be a whole number from 1 to 99",
+		},
+		{
+			name: "a quantity over the cap",
+			args: func(w models.Wishlist) map[string]any {
+				return map[string]any{"wishlist_id": w.ID.String(), "name": "Headphones", "quantity": 100}
+			},
+			want: "invalid quantity: it must be a whole number from 1 to 99",
 		},
 		{
 			name: "a wishlist that doesn't exist",
@@ -394,6 +408,11 @@ func TestUpdateWishToolRefuses(t *testing.T) {
 			want: "wish not found or not accessible",
 		},
 		{
+			name: "a negative quantity",
+			args: func(w models.Wish) map[string]any { return map[string]any{"wish_id": w.ID.String(), "quantity": -1} },
+			want: "invalid quantity: it must be a whole number from 1 to 99",
+		},
+		{
 			name: "malformed wish_id",
 			args: func(models.Wish) map[string]any { return map[string]any{"wish_id": "not-a-uuid", "note": "Black"} },
 			want: "invalid wish_id",
@@ -415,14 +434,14 @@ func TestUpdateWishToolRefuses(t *testing.T) {
 			args: func(w models.Wish) map[string]any {
 				return map[string]any{"wish_id": w.ID.String(), "name": "Other wish"}
 			},
-			want: "there is already a wish with that name on this wishlist",
+			want: "there is already a wish with that name on one of the wish's wishlists",
 		},
 		{
 			name: "name of another wish in other capitals",
 			args: func(w models.Wish) map[string]any {
 				return map[string]any{"wish_id": w.ID.String(), "name": "OTHER wish"}
 			},
-			want: "there is already a wish with that name on this wishlist",
+			want: "there is already a wish with that name on one of the wish's wishlists",
 		},
 		{
 			name: "negative price",
@@ -572,7 +591,7 @@ func replaceWishDeletedNotifier(t *testing.T) *[]uuid.UUID {
 	notified := []uuid.UUID{}
 	original := wishDeletedNotifier
 	t.Cleanup(func() { wishDeletedNotifier = original })
-	wishDeletedNotifier = func(wish models.Wish) { notified = append(notified, wish.ID) }
+	wishDeletedNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist) { notified = append(notified, wish.ID) }
 	return &notified
 }
 
@@ -621,8 +640,9 @@ func TestDeleteWishToolRemovesItsEmptyCategory(t *testing.T) {
 		t.Fatalf("failed to create category: %v", r.Error)
 	}
 	wish := createMCPTestWish(t, owner.ID, wishlist.ID, "Coffee pods")
-	if r := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("category_id", category.ID); r.Error != nil {
-		t.Fatalf("failed to put the wish in the category: %v", r.Error)
+	wish.CategoryID = &category.ID
+	if _, err := database.UpdateWishInDB(wish); err != nil {
+		t.Fatalf("failed to put the wish in the category: %v", err)
 	}
 	session := startMCPTestServer(t, owner.ID, writeScope)
 
@@ -748,12 +768,12 @@ func TestWriteToolsSurfaceDatabaseFailures(t *testing.T) {
 		wantError(t, res, err, "failed to load the wish")
 	})
 
-	t.Run("update_wish access check", func(t *testing.T) {
+	t.Run("update_wish wishlists lookup", func(t *testing.T) {
 		_, _, wish, ctx := setup(t)
 		dropTable(t, &models.Wishlist{})
 		note := "Black"
 		res, _, err := updateWish(ctx, nil, updateWishArgs{WishID: wish.ID.String(), Note: &note})
-		wantError(t, res, err, "failed to check access to the wishlist")
+		wantError(t, res, err, "failed to load the wish")
 	})
 
 	t.Run("delete_wish wish lookup", func(t *testing.T) {
@@ -787,5 +807,113 @@ func TestBuildServerRegistersWriteTools(t *testing.T) {
 		if !names[want] {
 			t.Errorf("tool %q is not registered; got %v", want, names)
 		}
+	}
+}
+
+// sharedMCPTestWish puts a wish on two of the owner's wishlists, with a
+// collaborator on the first one only.
+func sharedMCPTestWish(t *testing.T) (owner, collaborator models.User, first, second models.Wishlist, wish models.Wish) {
+	t.Helper()
+	owner = createMCPTestUser(t, "Ada")
+	collaborator = createMCPTestUser(t, "Bob")
+	first = createMCPTestWishlist(t, owner.ID)
+	second = createMCPTestWishlist(t, owner.ID)
+	addMCPTestCollaborator(t, first.ID, collaborator.ID)
+	wish = createMCPTestWish(t, owner.ID, first.ID, "Headphones")
+	if err := database.AddWishToWishlist(wish.ID, second.ID, nil); err != nil {
+		t.Fatalf("failed to put the wish on the second list: %v", err)
+	}
+	return
+}
+
+// What update_wish and delete_wish change shows on every list the wish is
+// on, so a collaborator on only one of them may do neither.
+func TestWriteToolsRefuseAWishOnListsTheCallerCantChange(t *testing.T) {
+	setupMCPDB(t)
+	_, collaborator, _, _, wish := sharedMCPTestWish(t)
+	notified := replaceWishDeletedNotifier(t)
+	session := startMCPTestServer(t, collaborator.ID, writeScope)
+	want := "this wish is also on wishlists you can't change, so you can't change or delete it"
+
+	result := callMCPTool(t, session, "update_wish", map[string]any{"wish_id": wish.ID.String(), "note": "Black"})
+	if !result.IsError || firstText(t, result) != want {
+		t.Errorf("update_wish = (error %v) %q, want error %q", result.IsError, firstText(t, result), want)
+	}
+	result = callMCPTool(t, session, "delete_wish", map[string]any{"wish_id": wish.ID.String()})
+	if !result.IsError || firstText(t, result) != want {
+		t.Errorf("delete_wish = (error %v) %q, want error %q", result.IsError, firstText(t, result), want)
+	}
+	if stored := loadMCPTestWish(t, wish.ID); !stored.Enabled || stored.Note != "Blue" || len(*notified) != 0 {
+		t.Errorf("stored wish = %+v (notified %v), want it untouched", stored, *notified)
+	}
+}
+
+func TestUpdateWishToolNeedsANameFreeOnEveryList(t *testing.T) {
+	setupMCPDB(t)
+	owner, _, _, second, wish := sharedMCPTestWish(t)
+	createMCPTestWish(t, owner.ID, second.ID, "Speakers")
+	session := startMCPTestServer(t, owner.ID, writeScope)
+
+	result := callMCPTool(t, session, "update_wish", map[string]any{"wish_id": wish.ID.String(), "name": "speakers"})
+	if want := "there is already a wish with that name on one of the wish's wishlists"; !result.IsError || firstText(t, result) != want {
+		t.Errorf("result = (error %v) %q, want error %q", result.IsError, firstText(t, result), want)
+	}
+}
+
+func TestDeleteWishToolDeletesASharedWishEverywhere(t *testing.T) {
+	setupMCPDB(t)
+	owner, _, first, second, wish := sharedMCPTestWish(t)
+	notified := replaceWishDeletedNotifier(t)
+	session := startMCPTestServer(t, owner.ID, writeScope)
+
+	if result := callMCPTool(t, session, "delete_wish", map[string]any{"wish_id": wish.ID.String()}); result.IsError {
+		t.Fatalf("tool call reported an error: %s", firstText(t, result))
+	}
+	for _, wishlist := range []models.Wishlist{first, second} {
+		if count := countMCPTestWishes(t, wishlist.ID); count != 0 {
+			t.Errorf("wishlist %s still shows %d wishes", wishlist.ID, count)
+		}
+	}
+	if len(*notified) != 1 {
+		t.Errorf("notified %v, want the wish once", *notified)
+	}
+}
+
+func TestWishToolsSetTheQuantity(t *testing.T) {
+	setupMCPDB(t)
+	owner := createMCPTestUser(t, "Ada")
+	wishlist := createMCPTestWishlist(t, owner.ID)
+	session := startMCPTestServer(t, owner.ID, writeScope)
+	var lowered []models.Wish
+	original := quantityLoweredNotifier
+	t.Cleanup(func() { quantityLoweredNotifier = original })
+	quantityLoweredNotifier = func(wish models.Wish) { lowered = append(lowered, wish) }
+
+	added := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Set of socks", "quantity": 3}))
+	if added.Quantity != 3 {
+		t.Errorf("added wish quantity = %d, want 3", added.Quantity)
+	}
+	wishID, err := uuid.Parse(added.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := loadMCPTestWish(t, wishID); stored.Quantity != 3 {
+		t.Errorf("stored quantity = %d, want 3", stored.Quantity)
+	}
+
+	// Raising it tells nobody; lowering it lets the claimers know.
+	if got := decodeWishOut(t, callMCPTool(t, session, "update_wish", map[string]any{"wish_id": added.ID, "quantity": 5})); got.Quantity != 5 || len(lowered) != 0 {
+		t.Errorf("raised to %d with %d notifications, want 5 and none", got.Quantity, len(lowered))
+	}
+	if got := decodeWishOut(t, callMCPTool(t, session, "update_wish", map[string]any{"wish_id": added.ID, "quantity": 2})); got.Quantity != 2 {
+		t.Errorf("lowered quantity = %d, want 2", got.Quantity)
+	}
+	if len(lowered) != 1 || lowered[0].ID != wishID || lowered[0].Quantity != 2 {
+		t.Errorf("notifications = %+v, want one for the wish at 2", lowered)
+	}
+
+	// Left out, a new wish wants one.
+	if got := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Headphones"})); got.Quantity != 1 {
+		t.Errorf("default quantity = %d, want 1", got.Quantity)
 	}
 }

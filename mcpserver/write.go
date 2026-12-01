@@ -33,6 +33,7 @@ type addWishArgs struct {
 	Note       string   `json:"note,omitempty" jsonschema:"an optional note, such as a size or a colour"`
 	URL        string   `json:"url,omitempty" jsonschema:"an optional http or https link to the item"`
 	Price      *float64 `json:"price,omitempty" jsonschema:"an optional price, zero or more"`
+	Quantity   *int     `json:"quantity,omitempty" jsonschema:"how many of this the owner wants, from 1 to 99; defaults to 1. The name should describe one of them: 3 of 'Set of four socks' is three sets"`
 }
 
 type updateWishArgs struct {
@@ -42,6 +43,7 @@ type updateWishArgs struct {
 	URL        *string  `json:"url,omitempty" jsonschema:"a new http or https link; an empty string removes the link"`
 	Price      *float64 `json:"price,omitempty" jsonschema:"a new price, zero or more"`
 	ClearPrice bool     `json:"clear_price,omitempty" jsonschema:"true removes the price; can't be combined with price"`
+	Quantity   *int     `json:"quantity,omitempty" jsonschema:"a new number of this the owner wants, from 1 to 99"`
 }
 
 type deleteWishArgs struct {
@@ -65,20 +67,24 @@ var errWishNotAccessible = errors.New("wish not found or not accessible")
 // replace it.
 var wishDeletedNotifier = controllers.NotifyWishDeleted
 
+// quantityLoweredNotifier tells the claimers of a wish whose quantity
+// update_wish lowered; tests replace it.
+var quantityLoweredNotifier = controllers.NotifyWishQuantityLowered
+
 func registerWriteTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "add_wish",
-		Description: "Add a wish to a wishlist you own or collaborate on. Provide the wishlist_id (from list_wishlists) and a name of at least five characters; note, url and price are optional. Returns the new wish.",
+		Description: "Add a wish to a wishlist you own or collaborate on. Provide the wishlist_id (from list_wishlists) and a name of at least five characters; note, url, price and quantity are optional. Returns the new wish.",
 	}, addWish)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "update_wish",
-		Description: "Change a wish's name, note, link or price. Provide the wish_id (from list_wishes) and only the fields to change: an empty note or url removes it, and clear_price removes the price. Returns the updated wish.",
+		Description: "Change a wish's name, note, link, price or quantity. Provide the wish_id (from list_wishes) and only the fields to change: an empty note or url removes it, and clear_price removes the price. A wish can be on several of your wishlists, and the change shows on all of them. Returns the updated wish.",
 	}, updateWish)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_wish",
-		Description: "Delete a wish from a wishlist. Provide the wish_id (from list_wishes). If someone had claimed it, they are told by e-mail when the server has e-mail set up.",
+		Description: "Delete a wish. Provide the wish_id (from list_wishes). A wish can be on several of your wishlists, and this deletes it from all of them. If someone had claimed it, they are told by e-mail when the server has e-mail set up.",
 	}, deleteWish)
 }
 
@@ -112,6 +118,13 @@ func addWish(ctx context.Context, _ *mcp.CallToolRequest, args addWishArgs) (*mc
 	if err := validateWishPrice(args.Price); err != nil {
 		return nil, nil, err
 	}
+	quantity := 1
+	if args.Quantity != nil {
+		if err := validateWishQuantity(*args.Quantity); err != nil {
+			return nil, nil, err
+		}
+		quantity = *args.Quantity
+	}
 
 	unique, err := database.VerifyUniqueWishNameInWishlistIgnoringCase(name, wishlistID, uuid.Nil)
 	if err != nil {
@@ -128,6 +141,7 @@ func addWish(ctx context.Context, _ *mcp.CallToolRequest, args addWishArgs) (*mc
 		Note:       note,
 		URL:        wishURL,
 		Price:      args.Price,
+		Quantity:   quantity,
 	}
 	wish.ID = uuid.New()
 
@@ -156,8 +170,13 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 	if err := validateWishPrice(args.Price); err != nil {
 		return nil, nil, err
 	}
+	if args.Quantity != nil {
+		if err := validateWishQuantity(*args.Quantity); err != nil {
+			return nil, nil, err
+		}
+	}
 
-	wish, err := loadEditableWish(userID, wishID)
+	wish, wishlists, err := loadEditableWish(userID, wishID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,12 +187,15 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 			if err := validateWishName(name); err != nil {
 				return nil, nil, err
 			}
-			unique, err := database.VerifyUniqueWishNameInWishlistIgnoringCase(name, wish.WishlistID, wish.ID)
-			if err != nil {
-				logger.Log.Error("Failed to verify unique wish name. Error: " + err.Error())
-				return nil, nil, errors.New("failed to check the wish name")
-			} else if !unique {
-				return nil, nil, errors.New("there is already a wish with that name on this wishlist")
+			// The name shows on every list the wish is on.
+			for _, wishlist := range wishlists {
+				unique, err := database.VerifyUniqueWishNameInWishlistIgnoringCase(name, wishlist.ID, wish.ID)
+				if err != nil {
+					logger.Log.Error("Failed to verify unique wish name. Error: " + err.Error())
+					return nil, nil, errors.New("failed to check the wish name")
+				} else if !unique {
+					return nil, nil, errors.New("there is already a wish with that name on one of the wish's wishlists")
+				}
 			}
 			wish.Name = name
 		}
@@ -201,10 +223,20 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 		wish.Price = args.Price
 	}
 
+	// As in the web app, a quantity below what is claimed is accepted, and
+	// the claimers are told rather than the caller.
+	previousQuantity := wish.Quantity
+	if args.Quantity != nil {
+		wish.Quantity = *args.Quantity
+	}
+
 	updated, err := database.UpdateWishInDB(*wish)
 	if err != nil {
 		logger.Log.Error("Failed to update wish. Error: " + err.Error())
 		return nil, nil, errors.New("failed to save the wish")
+	}
+	if updated.Quantity < previousQuantity {
+		quantityLoweredNotifier(updated)
 	}
 	return jsonResult(newWishOut(updated)), nil, nil
 }
@@ -220,31 +252,18 @@ func deleteWish(ctx context.Context, _ *mcp.CallToolRequest, args deleteWishArgs
 		return nil, nil, errors.New("invalid wish_id")
 	}
 
-	wish, err := loadEditableWish(userID, wishID)
+	wish, wishlists, err := loadEditableWish(userID, wishID)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// Deleting disables the wish, as the web app does, so its claims and
-	// history stay behind for the claimer notification below.
-	wish.Enabled = false
-	deleted, err := database.UpdateWishInDB(*wish)
-	if err != nil {
+	if err := controllers.DeleteWishEverywhere(wish); err != nil {
 		logger.Log.Error("Failed to delete wish. Error: " + err.Error())
 		return nil, nil, errors.New("failed to delete the wish")
 	}
+	wishDeletedNotifier(*wish, wishlists, nil)
 
-	// The wish is already gone from its wishlist, so tidying up after it only
-	// logs a failure instead of reporting the delete as failed.
-	if deleted.CategoryID != nil {
-		controllers.CleanupWishCategoryIfEmpty(*deleted.CategoryID)
-	}
-	if err := controllers.DeleteWishImage(deleted.ID); err != nil {
-		logger.Log.Error("Failed to delete image of deleted wish. Error: " + err.Error())
-	}
-	wishDeletedNotifier(deleted)
-
-	return jsonResult(deletedWishOut{ID: deleted.ID.String(), Deleted: true}), nil, nil
+	return jsonResult(deletedWishOut{ID: wish.ID.String(), Deleted: true}), nil, nil
 }
 
 // requireWishlistEditor checks that the user may change the wishes on a
@@ -269,24 +288,48 @@ func requireWishlistEditor(userID uuid.UUID, wishlistID uuid.UUID) error {
 	return nil
 }
 
-// loadEditableWish returns an enabled wish the user may change. A wish that
-// doesn't exist, was deleted, or is on a wishlist the user can't change all
-// get the same error.
-func loadEditableWish(userID uuid.UUID, wishID uuid.UUID) (*models.Wish, error) {
+// errWishOnOtherWishlists refuses a change to a wish the user may change on
+// some of its wishlists but not all: what update_wish and delete_wish change
+// shows on all of them.
+var errWishOnOtherWishlists = errors.New("this wish is also on wishlists you can't change, so you can't change or delete it")
+
+// loadEditableWish returns an enabled wish the user may change on every
+// wishlist it is on, with those wishlists. A wish that doesn't exist, was
+// deleted, or is only on wishlists the user can't change all get the same
+// error.
+func loadEditableWish(userID uuid.UUID, wishID uuid.UUID) (*models.Wish, []models.Wishlist, error) {
 	wish, err := database.GetWishByWishID(wishID)
 	if err != nil {
 		logger.Log.Error("Failed to get wish. Error: " + err.Error())
-		return nil, errors.New("failed to load the wish")
+		return nil, nil, errors.New("failed to load the wish")
 	} else if wish == nil {
-		return nil, errWishNotAccessible
+		return nil, nil, errWishNotAccessible
 	}
 
-	if err := requireWishlistEditor(userID, wish.WishlistID); errors.Is(err, errWishlistNotAccessible) {
-		return nil, errWishNotAccessible
-	} else if err != nil {
-		return nil, err
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists of the wish. Error: " + err.Error())
+		return nil, nil, errors.New("failed to load the wish")
+	} else if len(wishlists) == 0 {
+		return nil, nil, errWishNotAccessible
 	}
-	return wish, nil
+
+	editsAny, editsAll := false, true
+	for _, wishlist := range wishlists {
+		if err := requireWishlistEditor(userID, wishlist.ID); errors.Is(err, errWishlistNotAccessible) {
+			editsAll = false
+		} else if err != nil {
+			return nil, nil, err
+		} else {
+			editsAny = true
+		}
+	}
+	if !editsAny {
+		return nil, nil, errWishNotAccessible
+	} else if !editsAll {
+		return nil, nil, errWishOnOtherWishlists
+	}
+	return wish, wishlists, nil
 }
 
 func validateWishName(name string) error {
@@ -308,6 +351,13 @@ func validateWishText(field string, value string) error {
 func validateWishPrice(price *float64) error {
 	if price != nil && *price < 0 {
 		return errors.New("invalid price: it can't be negative")
+	}
+	return nil
+}
+
+func validateWishQuantity(quantity int) error {
+	if !controllers.ValidWishQuantity(quantity) {
+		return fmt.Errorf("invalid quantity: it must be a whole number from 1 to %d", controllers.MaxWishQuantity)
 	}
 	return nil
 }

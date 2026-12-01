@@ -104,6 +104,9 @@ func TestMigrate(t *testing.T) {
 	if !Instance.Migrator().HasTable(&models.WishlistWish{}) {
 		t.Error("expected the wishlist_wishes table to exist after Migrate()")
 	}
+	if !Instance.Migrator().HasTable(&models.WishClaimParticipant{}) {
+		t.Error("expected the wish_claim_participants table to exist after Migrate()")
+	}
 
 	clients, err := GetAllOAuthClients()
 	if err != nil {
@@ -495,18 +498,16 @@ func TestNilIDMatchesNothing(t *testing.T) {
 		mustNot("VerifyWishlistCollaboratorToWishlist", collaborates, err)
 		found, wishes, err := GetWishesFromWishlist(nilID)
 		mustNot("GetWishesFromWishlist", found || len(wishes) > 0, err)
-		wishIDs, err := GetWishIDsFromWishlist(nilID)
-		mustNot("GetWishIDsFromWishlist", len(wishIDs) > 0, err)
+		wishIDs, err := GetWishIDsOnlyOnWishlist(nilID)
+		mustNot("GetWishIDsOnlyOnWishlist", len(wishIDs) > 0, err)
 		wish, err := GetWishByWishID(nilID)
 		mustNot("GetWishByWishID", wish != nil, err)
-		wishlistID, err := GetWishlistIDFromWish(nilID)
-		mustNot("GetWishlistIDFromWish", wishlistID != nil, err)
+		wishlistsOfWish, err := GetWishlistsByWishID(nilID)
+		mustNot("GetWishlistsByWishID", len(wishlistsOfWish) > 0, err)
 		owns, err = VerifyUserOwnershipToWish(caller.ID, nilID)
 		mustNot("VerifyUserOwnershipToWish", owns, err)
 		claims, err := GetWishClaimFromWish(nilID)
 		mustNot("GetWishClaimFromWish", len(claims) > 0, err)
-		claimed, err := VerifyWishIsClaimed(nilID)
-		mustNot("VerifyWishIsClaimed", claimed, err)
 		found, _, err = GetPublicWishListByWishlistHash(nilID)
 		mustNot("GetPublicWishListByWishlistHash", found, err)
 		wishlists, err := GetOwnedWishlists(nilID)
@@ -588,8 +589,9 @@ func TestNilIDMatchesNothing(t *testing.T) {
 		_ = DeleteWishlist(nilID)
 		_ = DeleteWishlistMembership(nilID)
 		_ = DeleteWishlistCollaboratorByWishlistCollaboratorID(nilID)
-		_ = DeleteWishClaimByUserAndWish(nilID, claimer.ID)
-		_ = DeleteWishClaimByUserAndWish(otherWish.ID, nilID)
+		_ = LeaveWishClaim(nilID, claimer.ID)
+		_ = LeaveWishClaim(otherWish.ID, nilID)
+		_ = LeaveWishClaimsOfUser(nilID)
 		_ = DeleteWishCategory(nilID)
 		_ = DeleteInviteByID(nilID)
 		_ = DeleteNewsPost(nilID)

@@ -68,7 +68,7 @@ function load_page(result) {
                         </div>
 
                         <div id="group-input" class="group-input">
-                            <button id="register-button" ${onClick('createGroup', String(user_id))} type="" href="/">Create new group</button>
+                            <button id="register-button" ${onClick('createGroup', String(user_id))} type="" href="/">Create group</button>
                         </div>
                     </div>
                 </div>

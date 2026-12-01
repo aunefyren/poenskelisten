@@ -26,14 +26,15 @@ Share gift ideas, see which ones are already taken, and avoid the awkward “oh�
 - Collaborate with friends & family on the shared wishlists
 - Create groups to share wishlists with multiple people
 - Claim wishes anonymously (others see it's taken - owner does not)
+- Ask for more than one of a wish ("3 × Set of four socks"), and let several people each claim some of them
+- Buy a gift together: open your claim so others can chip in, and see who you're buying it with (even when the list hides claimers from each other)
+- A claim is released when its claimer can no longer see the wish (it was taken off their lists, or they left the group), so it never blocks a wish they can't buy
 - Organise wishes into categories, and sort or group them on a wishlist
+- Show one wish on several of your wishlists, or on shared ones you collaborate on, with one claim that holds on all of them
 - Share a wishlist publicly with people who don't have an account
 - Sign in with a password, optionally with MFA (authenticator app), or through single sign-on (OpenID Connect)
 - Let an AI assistant read your wishlists and add, change or delete wishes through the built-in MCP server (optional)
 - Installable as a web app (PWA)
-
-### Known Limitations
-- UI is not yet fully optimized for small screens
 
 <br>
 
@@ -230,9 +231,9 @@ Tools, each gated by a scope you approve on the consent screen:
 | `list_wishlists` | `mcp:wishlists.read` | Lists the wishlists you own |
 | `list_wishes` | `mcp:wishlists.read` | Lists the wishes on one of your wishlists |
 | `list_groups` | `mcp:groups.read` | Lists the groups you belong to |
-| `add_wish` | `mcp:wishlists.write` | Adds a wish (name, and optionally a note, link and price) to a wishlist you own or collaborate on |
-| `update_wish` | `mcp:wishlists.write` | Changes a wish's name, note, link or price |
-| `delete_wish` | `mcp:wishlists.write` | Deletes a wish; whoever claimed it is told by e-mail when SMTP is set up |
+| `add_wish` | `mcp:wishlists.write` | Adds a wish (name, and optionally a note, link, price and how many are wanted) to a wishlist you own or collaborate on |
+| `update_wish` | `mcp:wishlists.write` | Changes a wish's name, note, link, price or how many are wanted, on every wishlist it is on; lowering it below what is claimed e-mails the claimers when SMTP is set up |
+| `delete_wish` | `mcp:wishlists.write` | Deletes a wish from every wishlist it is on; whoever claimed it is told by e-mail when SMTP is set up |
 
 The write tools follow the same rules as the web app: only a wishlist's owner and its collaborators can change its wishes, names must be at least five characters and unique on the wishlist (ignoring case), prices can't be negative, and links must be `http`/`https`. An app connected before the write tools existed may hold a token without `mcp:wishlists.write`; disconnect and reconnect it to approve the new scope. Connected apps only ever get access to the MCP endpoint, never to
 the rest of Pønskelisten's API, and app registration is switched off along with MCP. Registration is open while MCP is on, so it is bounded: at most 10 redirect URIs of up to 2000 characters each, without a fragment or credentials, and a single-line `client_name` of up to 100 characters. Users can disconnect an app under "Connected apps" on their account page, and admins can revoke any registered client from the admin panel.
@@ -444,9 +445,6 @@ So… “The plotting list”.
 
 ### Is a demo available?
 Not at the moment.
-
-### Is mobile UI coming?
-Yes - improvements planned.
 
 ## 🙌 Contributing
 

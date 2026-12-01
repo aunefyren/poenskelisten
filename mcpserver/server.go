@@ -53,6 +53,9 @@ type wishOut struct {
 	Note  string   `json:"note,omitempty"`
 	URL   string   `json:"url,omitempty"`
 	Price *float64 `json:"price,omitempty"`
+	// Quantity is how many of the wish its owner wants. Nothing about its
+	// claims is shown: the tools act for the wish's owner.
+	Quantity int `json:"quantity"`
 }
 
 type groupOut struct {
@@ -201,7 +204,7 @@ func listWishes(ctx context.Context, _ *mcp.CallToolRequest, args listWishesArgs
 }
 
 func newWishOut(w models.Wish) wishOut {
-	return wishOut{ID: w.ID.String(), Name: w.Name, Note: w.Note, URL: w.URL, Price: w.Price}
+	return wishOut{ID: w.ID.String(), Name: w.Name, Note: w.Note, URL: w.URL, Price: w.Price, Quantity: max(w.Quantity, 1)}
 }
 
 func listGroups(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {

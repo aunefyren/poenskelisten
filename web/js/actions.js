@@ -14,7 +14,7 @@
 // registerActions can be invoked, so injected markup can't call arbitrary
 // globals either.
 var registeredActions = {};
-var DECLARATIVE_EVENTS = ["click", "submit", "change", "keydown"];
+var DECLARATIVE_EVENTS = ["click", "submit", "change", "input", "keydown"];
 
 function registerActions(actions) {
     for(var name in actions) {
@@ -35,6 +35,7 @@ function actionAttrs(eventType, name, args) {
 function onClick(name, ...args) { return actionAttrs("click", name, args); }
 function onSubmit(name, ...args) { return actionAttrs("submit", name, args); }
 function onChange(name, ...args) { return actionAttrs("change", name, args); }
+function onInput(name, ...args) { return actionAttrs("input", name, args); }
 
 // Run every action on the path from the event target up to the document, the
 // way inline handlers on nested elements all fired as the event bubbled.

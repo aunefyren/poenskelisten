@@ -248,10 +248,12 @@
     max-width: 10em;
   }
   
-  .nav-item:hover, .nav-title:hover{
-    background-color: var(--lightblue);
-    color: var(--eggshell);
-    text-decoration: none;
+  @media (hover: hover) {
+    .nav-item:hover, .nav-title:hover{
+      background-color: var(--lightblue);
+      color: var(--eggshell);
+      text-decoration: none;
+    }
   }
   
   .nav-item:active {
@@ -384,10 +386,12 @@ button {
   align-items: center;
 }
 
-button:hover {
-  opacity: 0.5;
-  cursor: pointer;
-  background-color: var(--eggshell);
+@media (hover: hover) {
+  button:hover {
+    opacity: 0.5;
+    cursor: pointer;
+    background-color: var(--eggshell);
+  }
 }
 
 button:disabled {
@@ -437,8 +441,10 @@ button:disabled {
   cursor: pointer;
 }
 
-.clickable:hover{
-  opacity: 0.5;
+@media (hover: hover) {
+  .clickable:hover{
+    opacity: 0.5;
+  }
 }
 
 .underline {
@@ -545,6 +551,60 @@ button:disabled {
   box-sizing: border-box;
 }
 
+/* A wish on several wishlists shows how many on its list icon. */
+.wish-wishlists-icon {
+  position: relative;
+}
+
+/* A heading over each owner's wishlists in the "show on wishlists" pickers. */
+.wish-wishlists-picker-group {
+  margin: 0.5em 0 0.15em 0;
+  font-size: 0.85em;
+  font-weight: bold;
+  opacity: 0.8;
+}
+
+/* An expired wishlist in the "show on wishlists" pickers. */
+.wish-wishlists-picker-expired {
+  opacity: 0.5;
+}
+
+.wish-wishlists-picker-note {
+  font-size: 0.85em;
+  font-style: italic;
+}
+
+.wish-wishlists-count {
+  position: absolute;
+  right: -0.45em;
+  bottom: -0.35em;
+  min-width: 1.5em;
+  height: 1.5em;
+  padding: 0 0.2em;
+  box-sizing: border-box;
+  border-radius: 0.75em;
+  border: 0.1em solid var(--white);
+  background-color: var(--mediumblue);
+  color: var(--white);
+  font-size: 0.8em;
+  font-weight: bold;
+  line-height: 1.3em;
+  text-align: center;
+}
+
+.wish-wishlists-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  margin: 0.5em 0;
+}
+
+.wish-wishlists-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
 .icon-border {
   border: 0.15em solid var(--black);
   box-sizing: border-box;
@@ -599,6 +659,12 @@ button:disabled {
 .wish-note.image-only {
   grid-template-columns: 1fr;
   justify-items: center;
+}
+
+/* A note stays hidden until its card is expanded. The wishlist page also hides
+   it inline; the public page relied on this class alone. */
+.wish-note.collapsed {
+  display: none;
 }
 
 .wish-category {
@@ -743,6 +809,7 @@ button:disabled {
   float: none;
   display: block !important;
   text-align: left;
+  border-top: 1px solid color-mix(in srgb, var(--eggshell) 12%, transparent);
   width: 100%;
   width: -webkit-fill-available;
   width: -moz-available;
@@ -752,6 +819,9 @@ button:disabled {
 }
 .nav-logo.responsive {
   position: fixed;
+}
+.navbar.responsive .nav-item.current {
+  background-color: var(--mediumblue);
 }
 }
 
@@ -967,10 +1037,22 @@ button.button-danger {
 .wish-price {
   margin: 0.25em 0.5em;
   padding: 0.25em 0.5em;
+  white-space: nowrap;
   background-color: var(--blue);
   border-radius: 1em;
   font-size: 0.75rem;
   color: var(--white);
+}
+
+/* How many of a wish are wanted, and claimed; styled like the price tag. */
+.wish-quantity {
+  background-color: var(--mediumblue);
+  white-space: nowrap;
+}
+
+.wish-quantity-preview {
+  margin: 0.25em 0 0.5em 0;
+  font-size: 0.85rem;
 }
 
 .user-active-profile-photo-img, .wish-image-thumbnail-img {
@@ -1045,7 +1127,7 @@ button.button-danger {
   display: block;
   width: 80%;
   max-width: 700px;
-  max-height: 80%;
+  max-height: calc(100% - 2em);
   display: flex;
   flex-direction: column;
   /* nowrap: tall content scrolls vertically instead of wrapping into a second
@@ -1108,10 +1190,16 @@ button.button-danger {
   cursor: pointer;
 }
 
-/* 100% Image Width on Smaller Screens */
-@media only screen and (max-width: 700px){
-  .modal-content {
+/* Small or short screens (phones, landscape, an open on-screen keyboard): use
+   the whole screen for the modal, keeping just enough room for the close button. */
+@media screen and (max-width: 36em), screen and (max-height: 36em) {
+  .modal {
+    padding: 4em 0.5em 0.5em 0.5em;
+  }
+
+  .modalContent {
     width: 100%;
+    max-height: 100%;
   }
 }
 
@@ -1337,6 +1425,7 @@ textarea {
 
 .urlWrapper {
   text-align: center;
+  overflow-wrap: anywhere;
   border-radius: 0.5em;
   border: solid 0.15em var(--darkblue); 
   margin: 1em;
@@ -1516,12 +1605,29 @@ textarea {
 }
 
 .button-grouping-part {
-  padding: 0.25em 0.5em;
+  padding: 0.5em 1em;
   background-color: var(--lightblue);
   color: var(--white)
 }
 
-.button-grouping-part-border {
+/* The parts are buttons, so they can be reached and pressed from the keyboard;
+   undo the full-width form button look. */
+button.button-grouping-part {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  font-weight: 300;
+}
+
+@media (hover: hover) {
+  button.button-grouping-part:hover {
+    background-color: var(--mediumblue);
+  }
+}
+
+button.button-grouping-part-border {
   border-right: 0.15em solid var(--darkblue);
 }
 
@@ -1529,26 +1635,43 @@ textarea {
   background-color: var(--mediumblue);
 }
 
-.button-grouping-part-disabled {
-  padding: 0.25em 0.5em;
-  background-color: var(--lightblue);
-  color: var(--white)
+/* Labels for forms with several fields (the wish form): left-aligned above the
+   input they name, with optional fields marked as such. */
+.form-label {
+  display: block;
+  align-self: stretch;
+  margin: 0.5em 0.5em -0.25em 0.5em;
+  font-size: 1rem;
+  text-align: left;
 }
 
-.form-input-wrapper {
-  overflow: hidden;
-  box-sizing: inherit;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  flex-direction: row;
-  align-content: center;
-  justify-content: center;
-  align-items: center;
-  width: 100%;
-  width: -webkit-fill-available;
-  width: -moz-available;
-  margin-top: 1em;
+/* The wish form's "also show on" checklist lines up with the labels. */
+#wish-also-on .wish-wishlists-picker {
+  margin: 0.5em;
+}
+
+.form-label-optional {
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+}
+
+/* A form's own error message, shown in the form so it stays open. */
+.form-error {
+  align-self: stretch;
+  margin: 0.5em;
+}
+
+/* The quieter companion of a form's main button, e.g. "Cancel". */
+button.button-secondary {
+  margin-top: 0;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 300;
+  text-decoration: underline;
+}
+
+.wish-form-title {
+  margin-bottom: 0.25em;
 }
 
 .server-info-title {
@@ -1602,6 +1725,10 @@ textarea {
   text-align: right;
   white-space: normal;
   width: auto;
+  /* It names a URL, which must wrap rather than push past the box on phones. */
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Technical values (URLs, paths, IDs) wrap as monospace instead of clipping. */
@@ -1659,4 +1786,192 @@ textarea {
   width: -webkit-fill-available;
   width: -moz-available;
   margin: 0.3em 0;
+}
+
+/* Admin modules sit side by side where there is room, under the full-width
+   server info, instead of in one narrow column down the left. */
+#admin-page {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+#admin-page .server-info {
+  flex: 1 1 100%;
+}
+
+/* Touch screens get larger targets for the icon buttons on cards and info
+   boxes. Below 22em a card's four icons would no longer fit beside its date,
+   so the narrowest phones keep the regular size. */
+@media (pointer: coarse) {
+  .bottom-right-button .icon-img.clickable {
+    padding: 0.25em;
+  }
+
+  input[type=checkbox] {
+    width: 1.25em;
+    height: 1.25em;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 22em) {
+  .profile-icon.clickable {
+    width: 2.5em;
+    height: 2.5em;
+  }
+}
+
+/* Phones (below 36em): a layout of their own rather than the desktop one
+   shrunk. Cards lead with their title, with the date and the action icons on a
+   row under it; sections sit closer together; the button that adds to a list
+   stays in reach at the bottom of the screen; and controls get the full width. */
+@media screen and (max-width: 36em) {
+  .card {
+    margin-bottom: 2em;
+  }
+
+  /* clip, unlike hidden, doesn't make a scroll container, so the add buttons
+     below can stick to the bottom of the screen. */
+  .card-body, #front-page {
+    overflow-x: clip;
+  }
+
+  .module {
+    margin: 1em 0;
+  }
+
+  .wishlist-info, .group-info {
+    margin-bottom: 1em;
+    padding: 0.75em;
+  }
+
+  .wish-wrapper, .group-wrapper, .wishlist-wrapper {
+    margin: 0.5em 0 1em 0;
+  }
+
+  .wish {
+    grid-template-columns: auto 1fr;
+  }
+
+  .wish > .wish-title {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    flex-wrap: nowrap;
+  }
+
+  .wish-title-text {
+    min-width: 0;
+  }
+
+  .wish > .wish-updatedat {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .wish > .profile {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .wishlist {
+    flex-wrap: wrap;
+  }
+
+  .wishlist > .wishlist-title {
+    order: -1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+
+  .wishlist > .profile {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* A group keeps its icons beside a short name and moves them under a long one. */
+  .group {
+    flex-wrap: wrap;
+  }
+
+  .group > .group-title {
+    flex: 1 1 10em;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .group > .profile {
+    margin-left: auto;
+  }
+
+  /* Full-width sort controls; 1rem text so iOS doesn't zoom in on them. */
+  .wish-sort-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .wish-sort-controls .wish-sort-select {
+    width: 100%;
+    height: 2.75em;
+    font-size: 1rem;
+  }
+
+  /* The add button sits on a white strip pinned to the bottom of the screen,
+     its hairline mirroring the navbar's: chrome, not a floating shadow. */
+  .wish-input, .group-input, .wishlist-input {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    box-sizing: border-box;
+    padding: 0.5em 0 max(0.5em, env(safe-area-inset-bottom, 0px)) 0;
+    border-top: 1px solid var(--darkblue);
+    background-color: var(--white);
+  }
+
+  .wish-input > button, .group-input > button, .wishlist-input > button {
+    margin: 0 auto;
+  }
+
+  /* Admin modules use the whole width, one under the other. */
+  #admin-page > div {
+    flex: 1 1 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0.5em 0;
+    padding: 0.75em;
+  }
+
+  #admin-page h3 {
+    font-size: 1.25rem;
+  }
+
+  /* Each checkbox sits on one line with its label instead of above it. */
+  #admin-page .currency-module, #admin-page .security-module {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 0.5em;
+  }
+
+  #admin-page .currency-module > :not(input[type=checkbox], label),
+  #admin-page .security-module > :not(input[type=checkbox], label) {
+    grid-column: 1 / -1;
+  }
+
+  #admin-page .currency-module > br, #admin-page .security-module > br {
+    display: none;
+  }
+
+  #admin-page .currency-module > label, #admin-page .security-module > label {
+    margin: 0.5em 0 0;
+    font-size: 1rem;
+    text-align: left;
+  }
+
+  .user-active-profile-photo {
+    width: 7em;
+    height: 7em;
+    margin: 1em auto;
+  }
 }
