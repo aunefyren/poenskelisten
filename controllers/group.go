@@ -889,16 +889,6 @@ func APIUpdateGroup(context *gin.Context) {
 
 	}
 
-	if group.Description != groupOriginal.Description {
-		if len(group.Description) < 5 || group.Description == "" {
-			// If the group desc is not valid, return a Bad Request response
-			context.JSON(http.StatusBadRequest, gin.H{"error": "The description of the group must be five or more letters."})
-			context.Abort()
-			return
-		}
-
-	}
-
 	err = database.UpdateGroupValuesByID(groupIDInt, group.Name, group.Description)
 	if err != nil {
 		logger.Log.Error(("Failed update group. Error: " + err.Error()))
