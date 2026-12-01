@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // ErrWishlistNotFound means the lookup ran but matched no enabled wishlist, as
@@ -431,4 +432,102 @@ func CreateWishlistMembershipInDB(wishlistMembership models.WishlistMembership) 
 	}
 
 	return wishlistMembership, err
+}
+
+// GetWishlistGroupsWithoutMember returns the groups a wishlist is shared with
+// that its owner ownerID is in and userID isn't, by name. Those are the
+// groups the owner sees the list shared with (GetGroupMembersFromWishlist);
+// one they have left doesn't count. Creating a group always adds its creator
+// as a member (CreateGroupWithMemberships), so a group the owner runs only
+// drops out once they have left it.
+func GetWishlistGroupsWithoutMember(wishlistID uuid.UUID, ownerID uuid.UUID, userID uuid.UUID) ([]models.Group, error) {
+	groups := []models.Group{}
+	err := Instance.
+		Where("groups.enabled = ?", true).
+		Where("groups.id IN (SELECT wishlist_memberships.group_id FROM wishlist_memberships WHERE wishlist_memberships.wishlist_id = ? AND wishlist_memberships.enabled = ? AND wishlist_memberships.deleted_at IS NULL)", wishlistID, true).
+		Where("EXISTS (SELECT 1 FROM group_memberships WHERE group_memberships.group_id = groups.id AND group_memberships.member_id = ? AND group_memberships.enabled = ? AND group_memberships.deleted_at IS NULL)", ownerID, true).
+		Where("NOT EXISTS (SELECT 1 FROM group_memberships WHERE group_memberships.group_id = groups.id AND group_memberships.member_id = ? AND group_memberships.enabled = ? AND group_memberships.deleted_at IS NULL)", userID, true).
+		Order("groups.name ASC").
+		Find(&groups).Error
+	if err != nil {
+		return []models.Group{}, err
+	}
+	return groups, nil
+}
+
+// transferCandidates scopes users to those ownerID may hand wishlistID to:
+// enabled users other than ownerID who are an enabled collaborator on the
+// list, or share an enabled group with ownerID. Only live, enabled rows
+// count, so a removed collaborator or a left group doesn't.
+func transferCandidates(wishlistID uuid.UUID, ownerID uuid.UUID) *gorm.DB {
+	return Instance.Model(&models.User{}).
+		Where("users.enabled = ? AND users.id <> ?", true, ownerID).
+		Where(`EXISTS (SELECT 1 FROM wishlist_collaborators
+				WHERE wishlist_collaborators.user_id = users.id AND wishlist_collaborators.wishlist_id = ?
+				AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL)
+			OR EXISTS (SELECT 1 FROM group_memberships AS theirs
+				JOIN group_memberships AS mine ON mine.group_id = theirs.group_id
+				JOIN groups ON groups.id = theirs.group_id
+				WHERE theirs.member_id = users.id AND theirs.enabled = ? AND theirs.deleted_at IS NULL
+				AND mine.member_id = ? AND mine.enabled = ? AND mine.deleted_at IS NULL
+				AND groups.enabled = ? AND groups.deleted_at IS NULL)`,
+			wishlistID, true, true, ownerID, true, true)
+}
+
+// GetWishlistTransferCandidates returns, redacted and by name, the users
+// ownerID may hand wishlistID to (see transferCandidates).
+func GetWishlistTransferCandidates(wishlistID uuid.UUID, ownerID uuid.UUID) ([]models.User, error) {
+	users := []models.User{}
+	err := transferCandidates(wishlistID, ownerID).
+		Order("users.first_name ASC, users.last_name ASC").
+		Find(&users).Error
+	if err != nil {
+		return []models.User{}, err
+	}
+	for i := range users {
+		users[i] = RedactUserObject(users[i])
+	}
+	return users, nil
+}
+
+// IsWishlistTransferCandidate reports whether ownerID may hand wishlistID to
+// userID (see transferCandidates).
+func IsWishlistTransferCandidate(wishlistID uuid.UUID, ownerID uuid.UUID, userID uuid.UUID) (bool, error) {
+	var count int64
+	err := transferCandidates(wishlistID, ownerID).
+		Where("users.id = ?", userID).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// TransferWishlist makes toID the owner of a wishlist fromID owns. fromID
+// stays on as a collaborator, and toID stops being one. It checks only that
+// fromID still owns the list: the caller must already have checked that toID
+// is an existing, enabled user, has no list of that name, and is in every
+// one of fromID's groups the list is shared with.
+func TransferWishlist(wishlistID uuid.UUID, fromID uuid.UUID, toID uuid.UUID) error {
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		record := tx.Model(&models.Wishlist{}).
+			Where("wishlists.id = ? AND wishlists.owner_id = ? AND wishlists.enabled = ?", wishlistID, fromID, true).
+			Update("owner_id", toID)
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected != 1 {
+			return ErrWishlistNotFound
+		}
+
+		err := tx.Model(&models.WishlistCollaborator{}).
+			Where("wishlist_collaborators.wishlist_id = ? AND wishlist_collaborators.user_id = ? AND wishlist_collaborators.enabled = ?", wishlistID, toID, true).
+			Update("enabled", false).Error
+		if err != nil {
+			return err
+		}
+
+		collaborator := models.WishlistCollaborator{UserID: fromID, WishlistID: wishlistID, Enabled: true}
+		collaborator.ID = uuid.New()
+		return tx.Create(&collaborator).Error
+	})
 }
