@@ -1,9 +1,11 @@
 package controllers
 
 import (
+	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
+	"errors"
 	"gorm.io/gorm"
 	"io"
 	"net/http/httptest"
@@ -2592,5 +2594,387 @@ func TestAPIUnCollaborateWishlistDeletedMidRequest(t *testing.T) {
 	}
 	if resp["error"] != "Failed to find wishlist." {
 		t.Errorf("error = %v", resp["error"])
+	}
+}
+
+func transfer(t *testing.T, callerID, wishlistID uuid.UUID, body string) (int, map[string]interface{}) {
+	t.Helper()
+	return wlDo(APITransferWishlist, "POST", "/api/auth/wishlists/"+wishlistID.String()+"/transfer", body, authHeader(t, callerID, false), wishlistTestParams(wishlistID))
+}
+
+func transferBody(userID uuid.UUID) string {
+	return `{"user_id":"` + userID.String() + `"}`
+}
+
+// shareAGroup puts both users in a new group the wishlist isn't shared
+// with, which is enough for one to hand the other a list.
+func shareAGroup(t *testing.T, ownerID, userID uuid.UUID) {
+	t.Helper()
+	group := createTestGroup(t, ownerID)
+	addGroupMembership(t, group.ID, ownerID)
+	addGroupMembership(t, group.ID, userID)
+}
+
+// familyGroup shares the wishlist with a group called Family that the owner
+// is in.
+func familyGroup(t *testing.T, owner models.User, wishlist models.Wishlist) models.Group {
+	t.Helper()
+	group := createTestGroup(t, owner.ID)
+	addGroupMembership(t, group.ID, owner.ID)
+	if err := database.UpdateGroupValuesByID(group.ID, "Family", ""); err != nil {
+		t.Fatal(err)
+	}
+	addWishlistMembership(t, wishlist.ID, group.ID)
+	return group
+}
+
+// The new owner takes over the list, stops being a collaborator, and loses
+// the claims they held on its wishes; the former owner stays on as a
+// collaborator.
+func TestAPITransferWishlistSuccess(t *testing.T) {
+	setupControllersDB(t)
+	owner, newOwner, wishlist, wish := claimSetup(t)
+	wishTestSeedClaim(t, wish.ID, newOwner.ID)
+	addWishCollaborator(t, wishlist.ID, newOwner.ID)
+
+	code, resp := transfer(t, owner.ID, wishlist.ID, transferBody(newOwner.ID))
+	if code != 200 || resp["message"] != "Wishlist transferred." {
+		t.Fatalf("status = %d, body=%v; want 200 and the transferred message", code, resp)
+	}
+	if got, err := database.GetWishlistOwner(wishlist.ID); err != nil || got != newOwner.ID {
+		t.Errorf("owner = %v (%v), want %v", got, err, newOwner.ID)
+	}
+	if ok, err := database.VerifyWishlistCollaboratorToWishlist(wishlist.ID, owner.ID); err != nil || !ok {
+		t.Errorf("former owner a collaborator = %v (%v), want true", ok, err)
+	}
+	if ok, err := database.VerifyWishlistCollaboratorToWishlist(wishlist.ID, newOwner.ID); err != nil || ok {
+		t.Errorf("new owner still a collaborator = %v (%v), want false", ok, err)
+	}
+	if isOnClaim(t, wish.ID, newOwner.ID) {
+		t.Error("the new owner still holds a claim on a wish of their list")
+	}
+	if len(wishlistTestList(t, resp)) != 1 {
+		t.Errorf("wishlists = %v, want the list the former owner now collaborates on", resp["wishlists"])
+	}
+}
+
+func TestAPITransferWishlistRefusals(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (caller uuid.UUID, wishlistID uuid.UUID, body string)
+		want    int
+		wantErr string
+	}{
+		{"not the owner", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			addWishCollaborator(t, wishlist.ID, newOwner.ID)
+			return newOwner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 403, "Only the wishlist owner can transfer it."},
+		{"to themselves", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			return owner.ID, wishlist.ID, transferBody(owner.ID)
+		}, 400, "You already own this wishlist."},
+		{"unknown user", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			return owner.ID, wishlist.ID, transferBody(uuid.New())
+		}, 400, "Failed to find user."},
+		{"unknown wishlist", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			return owner.ID, uuid.New(), transferBody(newOwner.ID)
+		}, 400, "Failed to find wishlist."},
+		{"no user", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			return owner.ID, wishlist.ID, `{}`
+		}, 400, "Failed to parse request."},
+		{"not connected", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "You can only transfer a wishlist to a collaborator on it or someone in one of your groups."},
+		// Someone the owner shares no group or list with gets the generic
+		// refusal before the name is checked, so it can't be used to learn
+		// the names of their lists.
+		{"not connected, name taken", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			wishlistTestSave(t, createTestWishlist(t, newOwner.ID), func(w *models.Wishlist) { w.Name = wishlist.Name })
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "You can only transfer a wishlist to a collaborator on it or someone in one of your groups."},
+		// A removed collaborator isn't connected any more.
+		{"former collaborator", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			addWishCollaborator(t, wishlist.ID, newOwner.ID)
+			collaboration, err := database.GetWishlistCollaboratorByUserIDAndWishlistID(wishlist.ID, newOwner.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := database.DeleteWishlistCollaboratorByWishlistCollaboratorID(collaboration.ID); err != nil {
+				t.Fatal(err)
+			}
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "You can only transfer a wishlist to a collaborator on it or someone in one of your groups."},
+		{"name taken", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			shareAGroup(t, owner.ID, newOwner.ID)
+			wishlistTestSave(t, createTestWishlist(t, newOwner.ID), func(w *models.Wishlist) { w.Name = wishlist.Name })
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "They already have a wishlist with that name."},
+		// A collaborator outside the list's group: connected, but refused by
+		// the groups check, which comes before the name check.
+		{"collaborator not in the list's group, name taken", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			addWishCollaborator(t, wishlist.ID, newOwner.ID)
+			wishlistTestSave(t, createTestWishlist(t, newOwner.ID), func(w *models.Wishlist) { w.Name = wishlist.Name })
+			familyGroup(t, owner, wishlist)
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "They aren't in every one of your groups the wishlist is shared with: Family. Add them to those groups, or take the wishlist out of them, first."},
+		{"in another group, not the list's", func(t *testing.T, owner, newOwner models.User, wishlist models.Wishlist) (uuid.UUID, uuid.UUID, string) {
+			shareAGroup(t, owner.ID, newOwner.ID)
+			familyGroup(t, owner, wishlist)
+			return owner.ID, wishlist.ID, transferBody(newOwner.ID)
+		}, 400, "They aren't in every one of your groups the wishlist is shared with: Family. Add them to those groups, or take the wishlist out of them, first."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner, newOwner := createTestUser(t), createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			caller, wishlistID, body := c.prepare(t, owner, newOwner, wishlist)
+
+			code, resp := transfer(t, caller, wishlistID, body)
+			if code != c.want || resp["error"] != c.wantErr {
+				t.Fatalf("status = %d, body=%v; want %d and %q", code, resp, c.want, c.wantErr)
+			}
+			if got, err := database.GetWishlistOwner(wishlist.ID); err != nil || got != owner.ID {
+				t.Errorf("owner = %v (%v), want it unchanged", got, err)
+			}
+		})
+	}
+}
+
+// A group the owner has left, which they can no longer see the list shared
+// with, doesn't hold the transfer up.
+func TestAPITransferWishlistIgnoresGroupsTheOwnerLeft(t *testing.T) {
+	setupControllersDB(t)
+	owner, newOwner := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	addWishCollaborator(t, wishlist.ID, newOwner.ID)
+	left := createTestGroup(t, owner.ID)
+	addWishlistMembership(t, wishlist.ID, left.ID)
+
+	if code, resp := transfer(t, owner.ID, wishlist.ID, transferBody(newOwner.ID)); code != 200 {
+		t.Fatalf("status = %d, body=%v; want 200", code, resp)
+	}
+}
+
+func TestAPITransferWishlistBadRequests(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+
+	if code, _ := transfer(t, owner.ID, wishlist.ID, `{nope`); code != 400 {
+		t.Errorf("bad JSON: status = %d, want 400", code)
+	}
+	code, _ := wlDo(APITransferWishlist, "POST", "/", transferBody(uuid.New()), "Bearer nope", wishlistTestParams(wishlist.ID))
+	if code != 400 {
+		t.Errorf("bad token: status = %d, want 400", code)
+	}
+	code, resp := wlDo(APITransferWishlist, "POST", "/", transferBody(uuid.New()), authHeader(t, owner.ID, false), wishlistTestParams(uuid.Nil)[:0])
+	if code != 400 || resp["error"] != "Failed to parse wishlist ID." {
+		t.Errorf("no wishlist ID: status = %d, body=%v", code, resp)
+	}
+}
+
+// With e-mail set up, the new owner is told who handed them the list.
+func TestAPITransferWishlistNotifiesTheNewOwner(t *testing.T) {
+	setupControllersDB(t)
+	restoreConfig(t)
+	config.ConfigFile.SMTPEnabled = true
+	owner, newOwner := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	shareAGroup(t, owner.ID, newOwner.ID)
+
+	done := make(chan struct{})
+	originalNotifier := wishlistTransferNotifier
+	t.Cleanup(func() { wishlistTransferNotifier = originalNotifier })
+	wishlistTransferNotifier = func(wishlistID, fromID, toID uuid.UUID) {
+		notifyNewWishlistOwner(wishlistID, fromID, toID)
+		close(done)
+	}
+	var sentTo, sentList, sentFrom string
+	originalSend := sendWishlistTransferredMail
+	t.Cleanup(func() { sendWishlistTransferredMail = originalSend })
+	sendWishlistTransferredMail = func(user models.User, wishlist models.Wishlist, fromName string) error {
+		sentTo, sentList, sentFrom = user.ID.String(), wishlist.ID.String(), fromName
+		return nil
+	}
+
+	if code, resp := transfer(t, owner.ID, wishlist.ID, transferBody(newOwner.ID)); code != 200 {
+		t.Fatalf("status = %d, body=%v", code, resp)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new owner was never e-mailed")
+	}
+	if sentTo != newOwner.ID.String() || sentList != wishlist.ID.String() || sentFrom != "Test User" {
+		t.Errorf("mail to %s about %s from %q, want %s about %s from \"Test User\"", sentTo, sentList, sentFrom, newOwner.ID, wishlist.ID)
+	}
+}
+
+func TestNotifyNewWishlistOwnerGivesUpQuietly(t *testing.T) {
+	setupControllersDB(t)
+	sent := false
+	originalSend := sendWishlistTransferredMail
+	t.Cleanup(func() { sendWishlistTransferredMail = originalSend })
+	sendWishlistTransferredMail = func(models.User, models.Wishlist, string) error { sent = true; return nil }
+
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	notifyNewWishlistOwner(wishlist.ID, owner.ID, uuid.New()) // unknown new owner
+	notifyNewWishlistOwner(wishlist.ID, uuid.New(), owner.ID) // unknown former owner
+	notifyNewWishlistOwner(uuid.New(), owner.ID, owner.ID)    // unknown wishlist
+	if sent {
+		t.Error("an e-mail was sent despite a missing record")
+	}
+}
+
+func TestAPITransferWishlistInjectedFailures(t *testing.T) {
+	cases := []struct {
+		name, op, table string
+		skip            int
+		wantErr         string
+	}{
+		// skip is how many operations of that kind on the table go through;
+		// every one after fails.
+		// The 1st wishlists query: GetWishlistByWishlistID.
+		{"wishlist lookup", "query", "wishlists", 0, "Failed to get wishlist."},
+		// The 1st users query: GetUserInformation.
+		{"user lookup", "query", "users", 0, "Failed to get user object."},
+		// The 2nd users query: IsWishlistTransferCandidate.
+		{"connected check", "query", "users", 1, "Failed to check the new owner."},
+		// The 1st groups query: GetWishlistGroupsWithoutMember.
+		{"group check", "query", "groups", 0, "Failed to get the groups of the wishlist."},
+		// The 2nd wishlists query: VerifyUniqueWishlistNameForUser.
+		{"name check", "query", "wishlists", 1, "Failed to verify unique wishlist name."},
+		// The 1st wishlists update: the owner change in TransferWishlist.
+		{"transfer", "update", "wishlists", 0, "Failed to transfer the wishlist."},
+		// From the 3rd wishlists query on: everything after the transfer is
+		// written, so GetWishlistObjects fails.
+		{"re-list", "query", "wishlists", 2, "Failed to get new wishlist objects."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner, newOwner := createTestUser(t), createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			addWishCollaborator(t, wishlist.ID, newOwner.ID)
+			header := authHeader(t, owner.ID, false)
+			failDBOperation(t, c.op, c.table, c.skip)
+
+			code, resp := wlDo(APITransferWishlist, "POST", "/", transferBody(newOwner.ID), header, wishlistTestParams(wishlist.ID))
+			if code != 500 || resp["error"] != c.wantErr {
+				t.Fatalf("status = %d, body=%v; want 500 and %q", code, resp, c.wantErr)
+			}
+			// Only re-listing fails after the transfer is written.
+			wantOwner := owner.ID
+			if c.name == "re-list" {
+				wantOwner = newOwner.ID
+			}
+			// Raw SQL sets no table, so the injected failure lets it through.
+			var got string
+			if err := database.Instance.Raw("SELECT owner_id FROM wishlists WHERE id = ?", wishlist.ID).Scan(&got).Error; err != nil || got != wantOwner.String() {
+				t.Errorf("owner = %v (%v), want %v", got, err, wantOwner)
+			}
+		})
+	}
+}
+
+func transferCandidates(t *testing.T, callerID, wishlistID uuid.UUID) (int, map[string]interface{}) {
+	t.Helper()
+	return wlDo(APIGetWishlistTransferCandidates, "GET", "/api/auth/wishlists/"+wishlistID.String()+"/transfer-candidates", "", authHeader(t, callerID, false), wishlistTestParams(wishlistID))
+}
+
+// The owner gets the list's collaborators and the people in their groups,
+// and no one else.
+func TestAPIGetWishlistTransferCandidates(t *testing.T) {
+	setupControllersDB(t)
+	owner, collaborator, member, stranger := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	addWishCollaborator(t, wishlist.ID, collaborator.ID)
+	shareAGroup(t, owner.ID, member.ID)
+
+	code, resp := transferCandidates(t, owner.ID, wishlist.ID)
+	if code != 200 {
+		t.Fatalf("status = %d, body=%v", code, resp)
+	}
+	users, _ := resp["users"].([]interface{})
+	got := map[string]bool{}
+	for _, u := range users {
+		user := u.(map[string]interface{})
+		got[user["id"].(string)] = true
+		if user["password"] != nil {
+			t.Errorf("user %v isn't redacted", user["id"])
+		}
+	}
+	if len(users) != 2 || !got[collaborator.ID.String()] || !got[member.ID.String()] || got[stranger.ID.String()] {
+		t.Errorf("users = %v, want the collaborator and the group member only", got)
+	}
+
+	// Nobody connected: an empty list, not null.
+	lonely := createTestWishlist(t, stranger.ID)
+	code, resp = transferCandidates(t, stranger.ID, lonely.ID)
+	if users, ok := resp["users"].([]interface{}); code != 200 || !ok || len(users) != 0 {
+		t.Errorf("status = %d, body=%v; want 200 and an empty list", code, resp)
+	}
+}
+
+func TestAPIGetWishlistTransferCandidatesRefusals(t *testing.T) {
+	setupControllersDB(t)
+	owner, collaborator := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	addWishCollaborator(t, wishlist.ID, collaborator.ID)
+
+	if code, resp := transferCandidates(t, collaborator.ID, wishlist.ID); code != 403 || resp["error"] != "Only the wishlist owner can transfer it." {
+		t.Errorf("not the owner: status = %d, body=%v; want 403", code, resp)
+	}
+	if code, resp := transferCandidates(t, owner.ID, uuid.New()); code != 400 || resp["error"] != "Failed to find wishlist." {
+		t.Errorf("unknown wishlist: status = %d, body=%v; want 400", code, resp)
+	}
+	code, resp := wlDo(APIGetWishlistTransferCandidates, "GET", "/", "", "Bearer nope", wishlistTestParams(wishlist.ID))
+	if code != 400 || resp["error"] != "Failed to get user ID." {
+		t.Errorf("bad token: status = %d, body=%v; want 400", code, resp)
+	}
+	code, resp = wlDo(APIGetWishlistTransferCandidates, "GET", "/", "", authHeader(t, owner.ID, false), wishlistTestParams(uuid.Nil)[:0])
+	if code != 400 || resp["error"] != "Failed to parse wishlist ID." {
+		t.Errorf("no wishlist ID: status = %d, body=%v; want 400", code, resp)
+	}
+}
+
+func TestAPIGetWishlistTransferCandidatesInjectedFailures(t *testing.T) {
+	cases := []struct {
+		name, table string
+		wantErr     string
+	}{
+		{"wishlist lookup", "wishlists", "Failed to get wishlist."},
+		{"candidates", "users", "Failed to get the users the wishlist can be transferred to."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner := createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			header := authHeader(t, owner.ID, false)
+			failDBOperation(t, "query", c.table, 0)
+
+			code, resp := wlDo(APIGetWishlistTransferCandidates, "GET", "/", "", header, wishlistTestParams(wishlist.ID))
+			if code != 500 || resp["error"] != c.wantErr {
+				t.Fatalf("status = %d, body=%v; want 500 and %q", code, resp, c.wantErr)
+			}
+		})
+	}
+}
+
+// A failed send is only logged.
+func TestNotifyNewWishlistOwnerSendFailure(t *testing.T) {
+	setupControllersDB(t)
+	originalSend := sendWishlistTransferredMail
+	t.Cleanup(func() { sendWishlistTransferredMail = originalSend })
+	calls := 0
+	sendWishlistTransferredMail = func(models.User, models.Wishlist, string) error { calls++; return errors.New("smtp down") }
+
+	owner, newOwner := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, newOwner.ID)
+	notifyNewWishlistOwner(wishlist.ID, owner.ID, newOwner.ID)
+	if calls != 1 {
+		t.Errorf("send called %d times, want 1", calls)
 	}
 }

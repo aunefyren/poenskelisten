@@ -24,6 +24,7 @@ Share gift ideas, see which ones are already taken, and avoid the awkward “oh�
 ### Main Features
 - Create wishlists and add wishes
 - Collaborate with friends & family on the shared wishlists
+- Hand a wishlist over to one of its collaborators or someone in your groups, staying on as a collaborator. The wishes you added stay yours, and the new owner's claims on the list's wishes are released, also where those wishes show on other lists
 - Create groups to share wishlists with multiple people
 - Claim wishes anonymously (others see it's taken - owner does not)
 - Ask for more than one of a wish ("3 × Set of four socks"), and let several people each claim some of them

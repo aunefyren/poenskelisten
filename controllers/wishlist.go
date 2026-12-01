@@ -1360,6 +1360,238 @@ func APIUnCollaborateWishlist(context *gin.Context) {
 	context.JSON(http.StatusCreated, gin.H{"message": "Wishlist collaborator removed.", "wishlists": wishlistObjects})
 }
 
+// APITransferWishlist hands a wishlist to another user
+// (POST /api/auth/wishlists/:wishlist_id/transfer, body {"user_id"}). Only its
+// owner may, and only to someone in every one of the owner's groups it is
+// shared with: an owner sees and manages a list's sharing through their own
+// groups. A group the owner has left doesn't count. The former
+// owner stays on as a collaborator. The new owner now manages the list's
+// wishes, so their claims on them are released, and they are e-mailed when
+// the server has e-mail set up. It answers with the caller's wishlists.
+func APITransferWishlist(context *gin.Context) {
+	var request models.WishlistTransferRequest
+	if !bindJSON(context, &request) {
+		return
+	}
+	if utilities.HasNilID(request.User) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse request."})
+		context.Abort()
+		return
+	}
+
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishlistID, err := utilities.ParseID(context.Param("wishlist_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wishlist ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wishlist ID."})
+		context.Abort()
+		return
+	}
+
+	found, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
+		context.Abort()
+		return
+	} else if !found {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+		context.Abort()
+		return
+	} else if wishlist.OwnerID != userID {
+		context.JSON(http.StatusForbidden, gin.H{"error": "Only the wishlist owner can transfer it."})
+		context.Abort()
+		return
+	} else if request.User == userID {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You already own this wishlist."})
+		context.Abort()
+		return
+	}
+
+	newOwner, err := database.GetUserInformation(request.User)
+	if errors.Is(err, database.ErrUserNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find user."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to get user object. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get user object."})
+		context.Abort()
+		return
+	}
+
+	// These checks run before the transaction, as in the collaborate and
+	// create handlers: a change between them and the write (the user leaving
+	// a group, another list of that name) is an accepted race.
+	//
+	// Only someone already connected to the owner can receive the list, and
+	// that is checked first: the name refusal tells whether the user owns a
+	// list of that name, so only people the owner shares a group or this
+	// list with can ever see it.
+	connected, err := database.IsWishlistTransferCandidate(wishlistID, userID, newOwner.ID)
+	if err != nil {
+		logger.Log.Error("Failed to check the new owner. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check the new owner."})
+		context.Abort()
+		return
+	} else if !connected {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You can only transfer a wishlist to a collaborator on it or someone in one of your groups."})
+		context.Abort()
+		return
+	}
+
+	groups, err := database.GetWishlistGroupsWithoutMember(wishlistID, userID, newOwner.ID)
+	if err != nil {
+		logger.Log.Error("Failed to get the groups of the wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the groups of the wishlist."})
+		context.Abort()
+		return
+	} else if len(groups) > 0 {
+		names := make([]string, 0, len(groups))
+		for _, group := range groups {
+			names = append(names, group.Name)
+		}
+		context.JSON(http.StatusBadRequest, gin.H{"error": "They aren't in every one of your groups the wishlist is shared with: " + strings.Join(names, ", ") + ". Add them to those groups, or take the wishlist out of them, first."})
+		context.Abort()
+		return
+	}
+
+	uniqueName, err := database.VerifyUniqueWishlistNameForUser(wishlist.Name, newOwner.ID)
+	if err != nil {
+		logger.Log.Error("Failed to verify unique wishlist name. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify unique wishlist name."})
+		context.Abort()
+		return
+	} else if !uniqueName {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "They already have a wishlist with that name."})
+		context.Abort()
+		return
+	}
+
+	err = database.TransferWishlist(wishlistID, userID, newOwner.ID)
+	if errors.Is(err, database.ErrWishlistNotFound) {
+		// Deleted or transferred since it was read.
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to transfer wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to transfer the wishlist."})
+		context.Abort()
+		return
+	}
+
+	// Re-check every claim on the list's wishes, the new owner's included:
+	// they now manage those wishes, so their own claims are released.
+	releaseLostClaimsOnWishlists(wishlistID)
+	NotifyWishlistTransferred(wishlistID, userID, newOwner.ID)
+
+	wishlistObjects, err := GetWishlistObjects(userID)
+	if err != nil {
+		logger.Log.Error("Failed to get new wishlist objects. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get new wishlist objects."})
+		context.Abort()
+		return
+	}
+	sort.Slice(wishlistObjects, func(i, j int) bool {
+		return wishlistObjects[j].CreatedAt.Before(wishlistObjects[i].CreatedAt)
+	})
+
+	context.JSON(http.StatusOK, gin.H{"message": "Wishlist transferred.", "wishlists": wishlistObjects})
+}
+
+// APIGetWishlistTransferCandidates lists, for the wishlist's owner, the users
+// they can transfer it to: its collaborators and the people in their groups.
+func APIGetWishlistTransferCandidates(context *gin.Context) {
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishlistID, err := utilities.ParseID(context.Param("wishlist_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wishlist ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wishlist ID."})
+		context.Abort()
+		return
+	}
+
+	found, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
+		context.Abort()
+		return
+	} else if !found {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+		context.Abort()
+		return
+	} else if wishlist.OwnerID != userID {
+		context.JSON(http.StatusForbidden, gin.H{"error": "Only the wishlist owner can transfer it."})
+		context.Abort()
+		return
+	}
+
+	users, err := database.GetWishlistTransferCandidates(wishlistID, userID)
+	if err != nil {
+		logger.Log.Error("Failed to get the users the wishlist can be transferred to. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the users the wishlist can be transferred to."})
+		context.Abort()
+		return
+	}
+
+	context.JSON(http.StatusOK, gin.H{"users": users})
+}
+
+// NotifyWishlistTransferred e-mails, when the server has e-mail set up, the
+// new owner of a wishlist that fromID handed them.
+func NotifyWishlistTransferred(wishlistID uuid.UUID, fromID uuid.UUID, toID uuid.UUID) {
+	if config.ConfigFile.SMTPEnabled {
+		go wishlistTransferNotifier(wishlistID, fromID, toID)
+	}
+}
+
+// wishlistTransferNotifier is called once a wishlist changes hands; tests
+// replace it.
+var wishlistTransferNotifier = notifyNewWishlistOwner
+
+// sendWishlistTransferredMail sends the e-mail notifyNewWishlistOwner writes;
+// tests replace it.
+var sendWishlistTransferredMail = utilities.SendSMTPWishlistTransferred
+
+func notifyNewWishlistOwner(wishlistID uuid.UUID, fromID uuid.UUID, toID uuid.UUID) {
+	newOwner, err := database.GetAllUserInformation(toID)
+	if err != nil {
+		logger.Log.Error("Failed to get the new owner of a transferred wishlist. Error: " + err.Error())
+		return
+	}
+	formerOwner, err := database.GetUserInformationAnyState(fromID)
+	if err != nil {
+		logger.Log.Error("Failed to get the former owner of a transferred wishlist. Error: " + err.Error())
+		return
+	}
+	found, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get a transferred wishlist. Error: " + err.Error())
+		return
+	} else if !found {
+		return
+	}
+	if err := sendWishlistTransferredMail(newOwner, wishlist, formerOwner.FirstName+" "+formerOwner.LastName); err != nil {
+		logger.Log.Error("Failed to e-mail the new owner of a transferred wishlist. Error: " + err.Error())
+	}
+}
+
 func GetPublicWishlist(context *gin.Context) {
 	// Create wishlist request
 	var wishlistHash = context.Param("wishlist_hash")
