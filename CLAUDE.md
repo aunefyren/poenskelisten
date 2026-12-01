@@ -8,6 +8,8 @@ Pønskelisten — a self-hosted wishlist-sharing web app. Go/Gin backend (module
 
 **Read `docs/development.md` before touching any code.** It has the naming, error-handling, and testing conventions this repo expects, and every change should follow them.
 
+**Read `docs/style-guide.md` before any UI work** — anything in `web/css`, `web/html`, or markup and copy built in `web/js`. New UI must follow it: color tokens only, the type scale, the one outline, no new shadows, the form rules, the breakpoints and the writing rules. Its "Known deviations" table lists existing code that breaks the rules; don't copy it. A change that deliberately sets a new rule updates the guide in the same PR.
+
 Known bugs, intentional coverage gaps and planned features are tracked as GitHub issues (`gh issue list`) — check them before assuming behavior is correct or a coverage gap is accidental.
 
 Never run `git` commands (commit, push, branch, reset, etc.) in this repo — git is managed by the maintainer.
@@ -37,6 +39,13 @@ go run .                                                          # serves on :8
 ./poenskelisten -port 9000 -dbtype postgres -generateinvite true  # flags mirror the env-var table in README.md
 ```
 First run creates `files/config.json`; flags/env vars override it and are persisted back only when something actually changed.
+
+Headless browser (frontend checks):
+```
+npx playwright --version                                   # 1.56.1, headless Chromium only
+NODE_PATH=$(npm root -g) node check.js                     # scripts need NODE_PATH to require('playwright')
+```
+Playwright for Node is installed globally. Confirm frontend changes in it before calling them done, going through the "Checking UI work" list in `docs/style-guide.md` (320/375/1440px and landscape, no horizontal scroll, no JS errors, untouched desktop pages identical to `main`, keyboard focus). The server parses the templated pages and JS when it starts, so restart it after editing them. Build the binary into the session scratchpad and run it there with `web/` symlinked in, so `files/config.json` and the SQLite DB never land in the repo's `files/`. Stop it by the PID listening on its port when done: `pkill -f` on its path also matches, and kills, the shell running the command, leaving the server up. Don't pass `-environment test` without `-testemail`: it's saved to `config.json`, and the next start refuses to load it.
 
 CI, the Docker image builds (scheduled, gated beta; releases) and fork behavior are described in `docs/ci.md`.
 

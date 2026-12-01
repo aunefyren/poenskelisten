@@ -1,0 +1,311 @@
+# Style guide
+
+How Pønskelisten looks, and the rules new UI follows. It covers `web/css`,
+`web/html`, and the markup that `web/js` builds. Read it before any UI work;
+`docs/development.md` covers the code conventions (registered actions, no
+inline script) that apply on top of it.
+
+The rules describe the system the app already mostly follows. Where existing
+code breaks a rule, it's listed under [Known deviations](#known-deviations):
+don't copy it, and fix it when you're already changing that code.
+
+Some of what this guide names arrives with PR #197 (phone layouts and the
+single-screen wish form): the form classes (`.form-label`,
+`.form-label-optional`, `.form-error`, `button.button-secondary`), the phone
+layout and its pinned bottom action bar, larger touch targets, and the
+current-page menu item. The rules apply either way.
+
+## Character
+
+A calm, flat interface: eggshell surfaces outlined in dark-blue ink, with
+small blue pills for facts (dates, prices, counts) and line icons for actions.
+Nothing floats, glows or moves unless the user asked it to. Hierarchy comes
+from outlines, spacing and type size, not from shadows or color washes.
+
+## Color
+
+Use only the tokens in `:root` (`web/css/main.css`). Don't write raw hex or
+`rgb()` values; for a tint or a transparent version of a token, use
+`color-mix(in srgb, var(--token) 30%, transparent)`.
+
+| Token | Hex | Role |
+|---|---|---|
+| `--darkblue` | `#0d1b2a` | Ink: every outline, the navbar, selected/active fills |
+| `--eggshell` | `#e0e1dd` | Surfaces: page background, cards, forms, modals; text on dark fills |
+| `--white` | `#ffffff` | The card that holds a page, inputs, buttons |
+| `--black` | `#181818` | Body text |
+| `--blue` | `#1c87c9` | Fact pills: dates, prices, configured values |
+| `--mediumblue` | `#415a77` | Secondary text, quantity pills, "off" chips, selected segments |
+| `--lightblue` | `#778da9` | Hover and unselected fills on dark surfaces |
+| `--green` | `#003e1f` | Success text, "on" chips |
+| `--red` | `#d00000` | Errors and destructive warnings |
+| `--yellow` | `#ffd500` | Reserved; not used yet |
+
+**Contrast.** Text must reach 4.5:1 against its background (3:1 for text at
+1.25rem and up, and for icons and focus outlines). The pairs that pass for
+body-size text:
+
+| Text | On | Ratio |
+|---|---|---|
+| `--black` / `--darkblue` | `--eggshell` or `--white` | 13–18:1 |
+| `--mediumblue` | `--eggshell` / `--white` | 5.4 / 7.1:1 |
+| `--green` | `--eggshell` | 9.4:1 |
+| `--red` | `--white` | 5.7:1 |
+| `--white` | `--mediumblue` / `--green` / `--darkblue` | 7.1 / 12.3 / 17.4:1 |
+| `--eggshell` | `--darkblue` | 13.2:1 |
+
+Pairs that **fail** and must not carry text: `--lightblue` on `--eggshell`
+(2.6:1), `--blue` on `--eggshell` (3.0:1), `--red` on `--eggshell` (4.3:1,
+use it at 1.25rem+ or on white), `--white` or `--eggshell` on `--lightblue`
+(3.4 / 2.6:1) and `--white` on `--blue` (3.9:1; see deviations).
+
+## Typography
+
+One family: **Roboto**, loaded from Google Fonts in each page's `<head>`. Two
+weights:
+
+- **300 (light)** for everything by default: body text, titles, labels.
+- **600** for emphasis: buttons, the wish form's primary action, picker group
+  headings.
+
+Don't use other weights or families (`Arial`, `bold`, `200`, `500` and `700`
+in the CSS today all render as one of these two, or as a synthesized bold).
+Body `line-height` is 1.5.
+
+**Scale** (rem, so it follows the root size):
+
+| Size | Use |
+|---|---|
+| 0.75rem | Pills, chips, card meta |
+| 0.85rem | Hints and secondary text: "(optional)", previews, notes under a field |
+| 1rem | Body, inputs, buttons, navbar, field labels (`.form-label`). The minimum for any input, or iOS zooms in on it |
+| 1.1rem | Modal titles (`.title-two`), and the one-line prompt of a single-field form |
+| 1.25rem | Section titles (`.title`) |
+| 1.5 / 1.75 / 2 / 2.5rem | `h4` / `h3` / `h2` / `h1` |
+
+## Shape and lines
+
+- **One outline:** `0.15em solid var(--darkblue)`. Cards, info boxes, inputs,
+  buttons and segmented controls all use it. Don't introduce other widths or
+  colors for outlines.
+- **Hairline:** `1px solid var(--darkblue)` separates pinned chrome (navbar,
+  bottom action bar) from the content scrolling under it. `<hr>` is the same
+  ink at 25% opacity. On a `--darkblue` surface (the opened phone menu), a
+  divider is `1px` of `--eggshell` at 12%, via `color-mix`.
+- **Radius** by size, not by component:
+  - `1em` for containers and pills: cards, info boxes, the page card, pills,
+    segmented controls, thumbnails.
+  - `0.5em` for controls: inputs, buttons, forms, modals, alerts.
+  - `100%` for round things: avatars, icon buttons.
+
+## Elevation
+
+The app is flat. Layers are told apart by outline and fill, not shadow.
+
+- The **navbar** is the only element with a shadow. Don't add others, including
+  on hover or focus.
+- A **pinned bottom action bar** (the phone "Create wish" / "Create wishlist"
+  / "Create group" button) sits on a `--white` strip with a hairline top
+  border, mirroring the navbar, padded for the phone's safe area. No shadow.
+- **Modals** use the `0.9` black backdrop; the modal itself has no shadow.
+
+## Spacing
+
+Spacing is in `em`, from this scale: **0.25, 0.5, 0.75, 1, 2em**. Use 0.25–0.5em
+inside a component (pill padding, icon gaps), 0.5–1em between fields and
+between a component's parts, 2em between sections and between cards.
+
+## Layout and alignment
+
+- **Display content is centered:** page titles, card titles, info boxes,
+  modal messages and confirmations.
+- **Forms with more than one field are left-aligned**, with a label above each
+  field (see [Forms](#forms)). A form with one field may stay centered with a
+  placeholder only.
+- Full-width controls stop at **25em** (buttons); modals at **700px** wide.
+- Wish, wishlist and group cards are a row: meta pill on the left, title in
+  the centre, action icons on the right. On phones the title takes the first
+  row and the pill and icons share the second.
+
+## Breakpoints and input modes
+
+Use only these, in `em`:
+
+| Query | What changes |
+|---|---|
+| `(max-width: 36em)` | Phone layout: stacked cards, full-width sort controls, pinned bottom action bar |
+| `(max-width: 36em), (max-height: 36em)` | Modals take the whole screen (phones, landscape, an open keyboard) |
+| `(max-width: 65em)` | The navbar collapses into the menu button |
+| `(hover: hover)` | Every `:hover` style goes inside this query, so a tapped control doesn't stay half transparent on touch screens |
+| `(pointer: coarse)` | Touch targets grow: icon buttons to 2.5em (40px), checkboxes to 1.25em. Combine it with `(min-width: 22em)` where a row of targets would no longer fit (a card's icons beside its date); below that they keep 2em. Never below 1.5em (24px) |
+
+The viewport meta tag on every page is
+`width=device-width, initial-scale=1, shrink-to-fit=no, interactive-widget=resizes-content`.
+
+## Components
+
+Reuse these before writing new CSS. Class names are in `web/css/main.css`.
+
+### Buttons
+
+- **Primary** (`button`): `--white` fill, the outline, 600 weight, full width
+  up to 25em. Hover dims to 0.5 opacity; disabled is 0.5 opacity. One primary
+  button per form or modal.
+- **Secondary** (`button.button-secondary`): a quiet underlined text button
+  for the alternative to the primary action, usually "Cancel".
+- **Destructive** (`button.button-danger`): a primary button with `--red`
+  text (5.7:1 on its `--white` fill) for an action that deletes something,
+  e.g. "Delete user". The outline stays `--darkblue`; the text color alone sets
+  it apart, and the button says what it deletes. It always asks `confirm()`
+  first. A modal that offers several independent actions on one thing (the
+  admin's account modal) may stack them as primary buttons; the destructive
+  one comes last.
+- **Icon button** (`.profile-icon` holding an `.icon-img`): a 2em circle with a
+  24px icon. Always give it a `title` (the tooltip) and an accessible name.
+- **Segmented control** (`.button-grouping` of `button.button-grouping-part`):
+  for picking one of a few options, e.g. Keep / Replace / Remove an image. Real
+  `<button>`s with `aria-pressed`; the selected part fills `--mediumblue`.
+
+Interactive elements are `<button>`, `<a>`, `<input>` or `<select>`, never a
+clickable `<div>`, so they can be reached and used from the keyboard.
+
+A `<button>` holds only phrasing content (`<span>`, `<img>`): build its
+layout from spans, with `display: block` or `flex` where a part needs its own
+line, never from `<div>`s or `<p>`s.
+
+### Pills and chips
+
+Rounded (`1em`) 0.75rem labels for facts, never for actions:
+
+- `--blue`: dates (`.wish-updatedat-date`), prices (`.wish-price`), configured
+  values (`.server-info-value`).
+- `--mediumblue`: quantities (`.wish-quantity`), "off" chips.
+- `--green`: "on" chips (`.is-on`).
+- No fill: absent values (`.is-muted`, italic `--mediumblue`) and warnings
+  (`.is-warn`, `--red` text).
+
+### Cards and info boxes
+
+- **Card** (`.wish-wrapper`, `.wishlist-wrapper`, `.group-wrapper`):
+  `--eggshell`, the outline, `1em` radius, 2em apart. A wish's note and image
+  expand inside the card, below its row.
+- **Info box** (`.wishlist-info`, `.group-info`, `.server-info`): the same
+  surface, used for a page's own details above its list.
+- **List row** (`.invitation-object`, in an `.invite-list` that scrolls inside
+  its module): one item of an admin list. A row that opens the item's details
+  is a single `button.invitation-object` with a `title`, laid out as avatar,
+  then the name in body text with secondary text (0.85rem `--mediumblue`)
+  under it, then its chips; `button.admin-user` undoes the full-width,
+  600-weight button look. An empty list shows one row with a centered
+  0.85rem note saying so ("No one has signed in with single sign-on yet.").
+
+### Forms
+
+- `<form>` is an `--eggshell` column. Inputs are 3em tall, `--white`, the
+  outline, `0.5em` radius, 1rem text; textareas resize vertically.
+- **Labels** (`.form-label`) sit above their field, left-aligned. Mark
+  optional fields with `<span class="form-label-optional">(optional)</span>`
+  rather than marking required ones.
+- **One screen.** Put every field of a form on one screen. Don't split it into
+  Next / Back steps.
+- **Errors** appear inside the form, in a `.form-error.alert.alert-danger`
+  above the buttons, and the form stays open with what was typed. Don't close
+  the modal or use `alert()` for a validation or server error.
+- **While saving**, disable the submit button, so a double tap can't send the
+  form twice; enable it again if the save fails.
+- **Buttons** end the form: the primary action, then a secondary "Cancel".
+
+### Modals
+
+`toggleModal(html)` shows content in `.modalContent`: `--eggshell`, `0.5em`
+radius, up to 700px wide, scrolling inside when tall, full screen on small or
+short screens, where it keeps 4em above it for the ×. It opens with the zoom animation and closes with the × in the
+corner or Cancel. Use `confirm()` only to confirm a destructive action
+("Remove the image from this wish?"), not to confirm a save.
+
+### Alerts
+
+`.alert` with `.alert-success`, `.alert-danger` or `.alert-info`: `0.5em`
+radius, the outline, text in `--green`, `--red` or `--black`.
+
+### Navbar
+
+`--darkblue` bar with `--eggshell` items; hover and the current page's item
+fill `--mediumblue`.
+
+## Icons
+
+[Feather](https://feathericons.com/) icons only: 24px grid, 2px round stroke,
+no fill. They live in `web/assets/` and are used as `<img class="icon-img">`.
+Add a missing one from the Feather set, unchanged. On a dark surface use the
+`-white` file or `.color-invert`.
+
+## Motion
+
+Motion only answers something the user did: the modal's zoom on open, a card
+expanding, a hover dimming. No motion on page load, no looping animation.
+Keep state transitions at 0.3s or less, and disable new animations under
+`@media (prefers-reduced-motion: reduce)`.
+
+## Focus and accessibility
+
+- Every interactive element shows a visible focus outline when reached by
+  keyboard: `:focus-visible { outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em; }`. Never remove an outline without replacing it.
+- An icon-only control needs an accessible name: `alt` on its `<img>`, or
+  `aria-label`. A `title` alone isn't enough.
+- Text meets the contrast table above; nothing is told apart by color alone
+  (a claimed wish says so in words, not only with a different icon color).
+- Every page works from 320px wide with no horizontal scrolling.
+
+## Writing
+
+- **Sentence case** everywhere, no trailing colon on titles or labels ("Edit
+  wish", not "Edit wish:").
+- **Buttons say what happens**, with a verb and the object: "Create wish",
+  "Save wish", "Remove from this wishlist". An action keeps one name through
+  its flow: the button that opens a form and the form's submit button use the
+  same words.
+- **Errors say what went wrong and how to fix it**, without apologizing: "The
+  name of the wish must be five or more letters."
+- **Hints are plain and specific**: "Others can buy up to 3 × “Lego set”, so
+  the name should describe one of them."
+- Name things the way users see them: wishlists, wishes, claims, groups, not
+  placements, records or objects.
+
+## Checking UI work
+
+Before calling a UI change done:
+
+1. Run it in headless Chromium (see `CLAUDE.md`) at **320, 375 and 1440px**
+   wide and in landscape (812×375), with touch emulation for the phone sizes.
+2. No horizontal scrolling on any page you touched; no JavaScript errors.
+3. Desktop pages you didn't mean to change are pixel-identical to `main`.
+4. Keyboard: every new control can be reached with Tab, shows focus, and works
+   with Enter or Space.
+5. The change follows this guide, or updates it in the same PR when it
+   deliberately sets a new rule.
+
+## Known deviations
+
+Existing code that breaks the rules above. Don't copy these; fix one when
+you're already working on that code, or in a PR of its own.
+
+| Where | Deviation | Fix |
+|---|---|---|
+| `.card`, `.card-header` | Use `var(--grey)`, which isn't defined | Remove the dead borders or use the hairline |
+| Fact pills (`.wish-price`, `.wish-updatedat-date`, `.server-info-value`) | White on `--blue` is 3.9:1 at 0.75rem | Darken `--blue` until white text passes 4.5:1, then re-check its other uses |
+| `.button-grouping-part`, navbar hover | `--white` (3.4:1) and `--eggshell` (2.6:1) text on `--lightblue` | Fill with `--mediumblue` instead |
+| `.is-warn` | `--red` on `--eggshell` at 0.72rem (4.3:1) | Show it on `--white` or at 1.25rem |
+| Every page `<head>` | Loads Roboto at weight 300 only, so 600 is synthesized | Load `wght@300;600` |
+| `pre`, `body` | `font-family: Arial` before Roboto | Remove Arial |
+| `button` | `border-radius: 5px` | `0.5em` |
+| `.alert-success`, `.alert-danger`, `.modal`, `.close`, `#caption`, `.server-info-group-title` | Raw hex/rgba colors | Tokens or `color-mix` |
+| `button:hover`, `.clickable:hover`, `.hoverable-*`, `.nav-item:hover` | Hover outside `(hover: hover)`; `.hoverable-*` transition over 1–2s | Move into the query; 0.3s at most |
+| `.btn`, `.form-control`, `.container` breakpoints, `.chat_modul_right`, `table` | Bootstrap leftovers and unused rules | Delete when unused |
+| `.modal-content` rule (`max-width: 700px`) | Targets a class that doesn't exist | Use the modal breakpoint above |
+| `.close` and modal zoom | 40px/15px sizes; zoom runs under reduced motion | `em` sizes; disable the zoom under `prefers-reduced-motion` |
+| `.profile-icon`, `.clickable`, wishlist and group card actions | Clickable `<div>`s and `<img>`s, named only by `title` | `<button type="button">` with an accessible name |
+| Whole app | No `:focus-visible` styles | Add the focus rule above |
+| Wish (until #197), wishlist, group, login and account forms | Placeholder-only, centered, several steps, errors close the modal | Move to the form rules above |
+| Form and modal titles in `web/js` | Trailing colons ("Edit wishlist:") | Drop the colon |

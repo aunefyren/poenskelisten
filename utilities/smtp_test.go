@@ -229,11 +229,66 @@ func TestSendSMTPDeletedClaimedWish(t *testing.T) {
 	wishlist := models.WishlistUser{Name: "Birthday list"}
 	wishlist.ID = uuid.New()
 
-	if err := SendSMTPDeletedClaimedWish(user, wish, wishlist); err != nil {
+	if err := SendSMTPDeletedClaimedWish(user, wish, wishlist, false); err != nil {
 		t.Fatalf("SendSMTPDeletedClaimedWish returned error: %v", err)
 	}
 	if !strings.Contains(srv.lastMessage(), "Birthday list") {
 		t.Error("expected the wishlist name in the e-mail body")
+	}
+	if strings.Contains(srv.lastMessage(), "released") {
+		t.Error("a deleted wish's e-mail says the claim was released")
+	}
+
+	if err := SendSMTPDeletedClaimedWish(user, wish, wishlist, true); err != nil {
+		t.Fatalf("SendSMTPDeletedClaimedWish returned error: %v", err)
+	}
+	if _, body := decodeSentMail(t, srv.lastMessage()); !strings.Contains(body, "Your claim on it has been released") {
+		t.Errorf("e-mail lacks the released claim:\n%s", body)
+	}
+}
+
+func TestSendSMTPOverclaimedWish(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	user := testUserForSMTP()
+	wish := models.WishObject{Name: "Set of socks", Quantity: 2, ClaimedQuantity: 3}
+	wishlist := models.WishlistUser{Name: "Birthday list"}
+	wishlist.ID = uuid.New()
+
+	if err := SendSMTPOverclaimedWish(user, wish, wishlist); err != nil {
+		t.Fatalf("SendSMTPOverclaimedWish returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"Set of socks", "Birthday list", "now asks for 2, but 3 have been claimed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestSendSMTPJoinedClaim(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	user := testUserForSMTP()
+	wish := models.WishObject{Name: "Bicycle"}
+	wishlist := models.WishlistUser{Name: "Birthday list"}
+	wishlist.ID = uuid.New()
+
+	if err := SendSMTPJoinedClaim(user, wish, wishlist, "Kari"); err != nil {
+		t.Fatalf("SendSMTPJoinedClaim returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"<b>Kari</b> has joined your claim", "Bicycle", "Birthday list"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+
+	if err := SendSMTPJoinedClaim(user, wish, wishlist, ""); err != nil {
+		t.Fatalf("SendSMTPJoinedClaim returned error: %v", err)
+	}
+	if _, body := decodeSentMail(t, srv.lastMessage()); !strings.Contains(body, "Someone has joined your claim") {
+		t.Errorf("e-mail without a name doesn't say someone joined:\n%s", body)
 	}
 }
 
@@ -277,8 +332,14 @@ func TestSMTPSendersDialFailure(t *testing.T) {
 		t.Error("SendSMTPResetEmail: expected an error when the SMTP server is unreachable")
 	}
 	wishlist := models.WishlistUser{Name: "List"}
-	if err := SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err == nil {
+	if err := SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist, false); err == nil {
 		t.Error("SendSMTPDeletedClaimedWish: expected an error when the SMTP server is unreachable")
+	}
+	if err := SendSMTPOverclaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err == nil {
+		t.Error("SendSMTPOverclaimedWish: expected an error when the SMTP server is unreachable")
+	}
+	if err := SendSMTPJoinedClaim(user, models.WishObject{Name: "Gift"}, wishlist, ""); err == nil {
+		t.Error("SendSMTPJoinedClaim: expected an error when the SMTP server is unreachable")
 	}
 }
 
@@ -301,11 +362,17 @@ func TestSMTPSendersUseTestAddressInTestEnvironment(t *testing.T) {
 
 	wishlist := models.WishlistUser{Name: "List"}
 	wishlist.ID = uuid.New()
-	if err := SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err != nil {
+	if err := SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist, false); err != nil {
 		t.Fatalf("SendSMTPDeletedClaimedWish returned error: %v", err)
 	}
 	if msg := srv.lastMessage(); !strings.Contains(msg, "sink@example.com") || strings.Contains(msg, "recipient@example.com") {
 		t.Errorf("deleted-claim mail not redirected to the test address:\n%s", msg)
+	}
+	if err := SendSMTPOverclaimedWish(user, models.WishObject{Name: "Gift"}, wishlist); err != nil {
+		t.Fatalf("SendSMTPOverclaimedWish returned error: %v", err)
+	}
+	if msg := srv.lastMessage(); !strings.Contains(msg, "sink@example.com") || strings.Contains(msg, "recipient@example.com") {
+		t.Errorf("over-claimed mail not redirected to the test address:\n%s", msg)
 	}
 }
 
@@ -346,9 +413,11 @@ func TestSMTPSendersUseConfiguredAppName(t *testing.T) {
 	wishlist.ID = uuid.New()
 
 	senders := map[string]func() error{
-		"verification":  func() error { return SendSMTPVerificationEmail(user) },
-		"reset":         func() error { return SendSMTPResetEmail(user) },
-		"deleted claim": func() error { return SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist) },
+		"verification": func() error { return SendSMTPVerificationEmail(user) },
+		"reset":        func() error { return SendSMTPResetEmail(user) },
+		"deleted claim": func() error {
+			return SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "Gift"}, wishlist, false)
+		},
 	}
 	for name, send := range senders {
 		if err := send(); err != nil {

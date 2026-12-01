@@ -504,7 +504,7 @@ func TestInitRouterRendersOIDCLoginURL(t *testing.T) {
 func TestInitRouterProtectsAuthAndAdminGroups(t *testing.T) {
 	router := initRouter(models.ConfigStruct{})
 
-	for _, path := range []string{"/api/auth/me", "/api/admin/invites"} {
+	for _, path := range []string{"/api/auth/me", "/api/admin/invites", "/api/admin/users"} {
 		w := serve(router, http.MethodGet, path)
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("GET %s without a token = %d, want 401", path, w.Code)
@@ -861,7 +861,7 @@ func TestInitRouterEscapesAppText(t *testing.T) {
 var routerTestModels = []interface{}{
 	&models.User{}, &models.Invite{}, &models.Group{}, &models.GroupMembership{},
 	&models.Wishlist{}, &models.WishlistMembership{}, &models.WishlistCollaborator{},
-	&models.WishCategory{}, &models.Wish{}, &models.WishlistWish{}, &models.WishClaim{}, &models.News{},
+	&models.WishCategory{}, &models.Wish{}, &models.WishlistWish{}, &models.WishClaim{}, &models.WishClaimParticipant{}, &models.News{},
 	&models.MFARecoveryCode{}, &models.Session{}, &models.OAuthClient{},
 	&models.AuthorizationCode{}, &models.OAuthConsent{},
 }
@@ -990,9 +990,11 @@ func TestRoutesRefuseNilID(t *testing.T) {
 	share := models.WishlistMembership{GroupID: otherGroup.ID, WishlistID: otherList.ID, Enabled: true}
 	share.ID = uuid.New()
 	createRouterRecord(t, &share)
-	claim := models.WishClaim{WishID: otherWish.ID, UserID: claimer.ID, Enabled: true}
+	claim := models.WishClaim{WishID: otherWish.ID, UserID: claimer.ID}
 	claim.ID = uuid.New()
-	createRouterRecord(t, &claim)
+	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+		t.Fatal(err)
+	}
 	collaborator := models.WishlistCollaborator{WishlistID: otherList.ID, UserID: claimer.ID, Enabled: true}
 	collaborator.ID = uuid.New()
 	createRouterRecord(t, &collaborator)
@@ -1047,6 +1049,14 @@ func TestRoutesRefuseNilID(t *testing.T) {
 		{callerToken, "POST", "/api/auth/wishes/" + nilID + "/claim", `{}`},
 		{callerToken, "POST", "/api/auth/wishes/" + nilID + "/unclaim", `{}`},
 		{callerToken, "POST", "/api/auth/wishes/" + otherWish.ID.String() + "/claim", `{"wishlist_id":"` + nilID + `"}`},
+		{callerToken, "GET", "/api/auth/wishes/" + nilID + "/wishlists", ""},
+		{callerToken, "POST", "/api/auth/wishes/" + nilID + "/wishlists/" + ownList, ""},
+		{callerToken, "POST", "/api/auth/wishes/" + ownWish + "/wishlists/" + nilID, ""},
+		{callerToken, "DELETE", "/api/auth/wishes/" + nilID + "/wishlists/" + ownList, ""},
+		{callerToken, "DELETE", "/api/auth/wishes/" + ownWish + "/wishlists/" + nilID, ""},
+		{callerToken, "DELETE", "/api/auth/wishes/" + ownWish + "?wishlist=" + nilID, ""},
+		{callerToken, "POST", "/api/auth/wishes/" + ownWish + "?wishlist=" + nilID, `{"name":"Caller wish"}`},
+		{callerToken, "GET", "/api/auth/wishes/" + ownWish + "?wishlist=" + nilID, ""},
 		{callerToken, "GET", "/api/both/wishes/" + nilID + "/image", ""},
 		{"", "GET", "/api/both/wishes/" + nilID + "/image", ""},
 		{"", "GET", "/api/open/wishlists/public/" + nilID, ""},
@@ -1064,6 +1074,8 @@ func TestRoutesRefuseNilID(t *testing.T) {
 		{callerToken, "POST", "/api/auth/wishlists/" + nilID + "/un-collaborate", `{"user_id":"` + claimer.ID.String() + `"}`},
 		{callerToken, "POST", "/api/auth/wishlists/" + ownList + "/un-collaborate", `{"user_id":"` + nilID + `"}`},
 		{callerToken, "GET", "/api/auth/wishlists/" + nilID + "/categories", ""},
+		{callerToken, "GET", "/api/auth/wishlists/" + nilID + "/placement-options", ""},
+		{callerToken, "POST", "/api/auth/wishes?wishlist=" + ownList, `{"name":"Nil also list","also_wishlist_ids":["` + nilID + `"]}`},
 		{callerToken, "GET", "/api/auth/wishlists?group=" + nilID, ""},
 		{callerToken, "GET", "/api/auth/wishlists?notAMemberOfGroupID=" + nilID, ""},
 		{callerToken, "POST", "/api/auth/wishlists", `{"name":"Nil group list","date":"` + future + `","groups":["` + nilID + `"]}`},
@@ -1087,6 +1099,7 @@ func TestRoutesRefuseNilID(t *testing.T) {
 		{callerToken, "GET", "/api/auth/users/" + nilID + "/image", ""},
 		{callerToken, "GET", "/api/auth/users?notAMemberOfGroupID=" + nilID, ""},
 		{callerToken, "GET", "/api/auth/users?notACollaboratorOfWishlistID=" + nilID, ""},
+		{adminToken, "GET", "/api/admin/users/" + nilID, ""},
 		{adminToken, "DELETE", "/api/admin/users/" + nilID, ""},
 		{adminToken, "DELETE", "/api/admin/users/" + nilID + "/mfa", ""},
 		{adminToken, "DELETE", "/api/admin/users/" + nilID + "/sessions", ""},
@@ -1610,6 +1623,36 @@ func TestRunStartupFailures(t *testing.T) {
 	}
 }
 
+// The admin user list names every account with its e-mail address and how it
+// signs in, so only admins may read it, whichever account a token is for.
+func TestAdminUserListIsForAdminsOnly(t *testing.T) {
+	router, token := setupRouterTest(t)
+	member := createRouterUser(t, "Member", false)
+	admin := createRouterUser(t, "Admin", true)
+
+	get := func(token, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, path := range []string{"/api/admin/users", "/api/admin/users/" + admin.ID.String()} {
+		w := get(token(member.ID, false), path)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("GET %s as a member = %d, want 403: %s", path, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), *admin.Email) {
+			t.Errorf("GET %s as a member leaked an e-mail address: %s", path, w.Body.String())
+		}
+	}
+
+	if w := get(token(admin.ID, true), "/api/admin/users"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), *member.Email) {
+		t.Errorf("GET /api/admin/users as an admin = %d, want 200 listing the member: %s", w.Code, w.Body.String())
+	}
+}
+
 // Any account can put any other in a group or make it a collaborator, without
 // its say. Other users, wherever they show up, are only an ID and a name: no
 // e-mail address, no admin or MFA flag.
@@ -1643,9 +1686,11 @@ func TestResponsesShowOtherUsersOnlyByName(t *testing.T) {
 	wish := models.Wish{Name: "Alice wish", Enabled: true, OwnerID: alice.ID, WishlistID: shared.ID}
 	wish.ID = uuid.New()
 	createRouterWish(t, wish)
-	claim := models.WishClaim{WishID: wish.ID, UserID: dave.ID, Enabled: true}
+	claim := models.WishClaim{WishID: wish.ID, UserID: dave.ID}
 	claim.ID = uuid.New()
-	createRouterRecord(t, &claim)
+	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+		t.Fatal(err)
+	}
 	own := models.Wishlist{Name: "Erin list", Enabled: true, OwnerID: erin.ID, Date: &now}
 	own.ID = uuid.New()
 	createRouterRecord(t, &own)

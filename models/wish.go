@@ -14,13 +14,25 @@ type Wish struct {
 	WishlistID uuid.UUID  `json:"" gorm:"type:varchar(100);"`
 	Wishlist   Wishlist   `json:"wishlist" gorm:"not null;"`
 	CategoryID *uuid.UUID `json:"" gorm:"type:varchar(100);default:null"`
+	// Quantity is how many of the wish its owner wants: live claims may
+	// cover that many units between them (#181).
+	Quantity int `json:"quantity" gorm:"not null;default:1"`
+	// ClaimVersion is bumped first by every write to the wish's claims, so
+	// the write holds the wish's row lock (Postgres, MySQL) or the database's
+	// write lock (SQLite) while it counts the units already claimed. Its
+	// value means nothing.
+	ClaimVersion int `json:"-" gorm:"not null;default:0"`
 }
 
 // WishlistWish places a wish on a wishlist, so one wish can be shown on
-// several of its owner's lists while sharing one claim (#183). The category
+// several lists its owner owns or collaborates on while sharing one claim
+// (#183). The category
 // lives here rather than on the wish because a WishCategory belongs to a
-// single wishlist. Wish.WishlistID and Wish.CategoryID still mirror the wish's
-// first placement, so an older version can run against the same database.
+// single wishlist. The wishes table's wishlist_id and category_id columns
+// still mirror the wish's first placement, so an older version can run
+// against the same database. In memory, a Wish read through a wishlist
+// (database.GetWishesFromWishlist, database.GetWishOnWishlist) carries that
+// wishlist's placement in WishlistID and CategoryID instead.
 // Placements are removed with a hard delete: the unique index would otherwise
 // keep a soft-deleted row from ever being placed on that list again.
 type WishlistWish struct {
@@ -38,6 +50,11 @@ type WishCreationRequest struct {
 	Image        string     `json:"image_data" sanitize:"none"`
 	CategoryID   *uuid.UUID `json:"category_id"`
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
+	// Quantity is how many of the wish its owner wants; left out, it is 1.
+	Quantity *int `json:"quantity"`
+	// AlsoWishlistIDs are other wishlists the caller owns or collaborates on
+	// to show the new wish on, with no category there.
+	AlsoWishlistIDs []uuid.UUID `json:"also_wishlist_ids"`
 }
 
 type WishUpdateRequest struct {
@@ -49,6 +66,9 @@ type WishUpdateRequest struct {
 	ImageDelete  bool       `json:"image_delete"`
 	CategoryID   *uuid.UUID `json:"category_id"`
 	CategoryName string     `json:"category_name" sanitize:"trim,text"`
+	// Quantity is how many of the wish its owner wants; left out, it stays
+	// as it is.
+	Quantity *int `json:"quantity"`
 }
 
 type WishObject struct {
@@ -69,6 +89,40 @@ type WishObject struct {
 	CurrencyPadding bool                         `json:"currency_padding"`
 	CurrencyLeft    bool                         `json:"currency_left"`
 	Category        *WishCategoryObject          `json:"category"`
+	// Quantity is how many of the wish its owner wants, and ClaimedQuantity
+	// how many of them live claims cover. ClaimedQuantity is 0 for anyone who
+	// may change the wish, who never learns about its claims.
+	Quantity        int `json:"quantity"`
+	ClaimedQuantity int `json:"claimed_quantity"`
+	// Wishlists, WishlistCount and EditableEverywhere are only filled in for
+	// someone who may change the wish on the wishlist it is shown on: anyone
+	// else mustn't learn which other lists its owner keeps. Wishlists holds
+	// the lists among them the viewer can see; WishlistCount counts them all.
+	Wishlists          []WishlistMinimal `json:"wishlists"`
+	WishlistCount      int               `json:"wishlist_count"`
+	EditableEverywhere bool              `json:"editable_everywhere"`
+}
+
+type WishlistMinimal struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// WishPlacementObject is a wishlist a wish is on, or could be put on, as
+// the "show on wishlists" picker lists it: one the wish's owner owns or
+// collaborates on.
+type WishPlacementObject struct {
+	ID      uuid.UUID `json:"id"`
+	Name    string    `json:"name"`
+	Placed  bool      `json:"placed"`
+	CanEdit bool      `json:"can_edit"`
+	// Expired is set for a wishlist past its expiry date, which the picker
+	// shows apart from the live ones.
+	Expired bool `json:"expired"`
+	// OwnerID and OwnerName say whose wishlist it is: a wish can be on a
+	// shared wishlist its owner collaborates on.
+	OwnerID   uuid.UUID `json:"owner_id"`
+	OwnerName string    `json:"owner_name"`
 }
 
 // WishCategory groups similar wishes within a single wishlist so they can be
@@ -91,22 +145,69 @@ type WishCategoryObject struct {
 	SortOrder  int       `json:"sort_order"`
 }
 
+// The states of a WishClaim. Only an active claim counts toward the wish's
+// quantity or shows on its lists; the others are kept as history.
+const (
+	WishClaimActive   = "active"
+	WishClaimReleased = "released"
+)
+
+// WishClaim is one purchase of a wish: Quantity units of it, bought by the
+// people in its WishClaimParticipant rows. UserID is the organizer, the
+// participant who has been on it longest. Enabled mirrors State ==
+// WishClaimActive, so an older version reading the table sees the same live
+// claims. OpenToJoin lets others who could claim the wish join the claim
+// themselves and chip in on its units (#182); only the organizer sets it.
 type WishClaim struct {
 	GormModel
-	WishID  uuid.UUID `json:"" gorm:"type:varchar(100);"`
-	Wish    Wish      `json:"wish" gorm:"not null;"`
-	UserID  uuid.UUID `json:"" gorm:"type:varchar(100);"`
-	User    User      `json:"user" gorm:"not null;"`
-	Enabled bool      `json:"enabled" gorm:"not null;default: true"`
+	WishID   uuid.UUID `json:"" gorm:"type:varchar(100);"`
+	Wish     Wish      `json:"wish" gorm:"not null;"`
+	UserID   uuid.UUID `json:"" gorm:"type:varchar(100);"`
+	User     User      `json:"user" gorm:"not null;"`
+	Enabled  bool      `json:"enabled" gorm:"not null;default: true"`
+	Quantity int       `json:"quantity" gorm:"not null;default:1"`
+	State    string    `json:"state" gorm:"type:varchar(20);not null;default:active;index"`
+	// OpenToJoin defaults to false, so claims from before it existed stay
+	// closed.
+	OpenToJoin bool `json:"open_to_join" gorm:"not null;default:false"`
 }
 
+// WishClaimParticipant puts a user on a claim. Participants are removed with
+// a hard delete, so the unique index lets someone who left join again.
+type WishClaimParticipant struct {
+	GormModel
+	ClaimID uuid.UUID `json:"claim_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant"`
+	UserID  uuid.UUID `json:"user_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant;index"`
+}
+
+// WishClaimObject is a live claim as the API shows it. User is the organizer
+// and Participants everyone on the claim, the organizer included; either may
+// be masked as "Hidden User".
 type WishClaimObject struct {
 	GormModel
-	Wish    uuid.UUID   `json:"wish_id"`
-	User    UserMinimal `json:"user"`
-	Enabled bool        `json:"enabled"`
+	Wish         uuid.UUID     `json:"wish_id"`
+	User         UserMinimal   `json:"user"`
+	Participants []UserMinimal `json:"participants"`
+	Quantity     int           `json:"quantity"`
+	Enabled      bool          `json:"enabled"`
+	OpenToJoin   bool          `json:"open_to_join"`
 }
 
+// WishClaimCreationRequest claims a wish, changes a claim, joins one or
+// leaves one, through the wishlist in WishlistID.
+//   - Claiming (POST /wishes/:id/claim): Quantity is the units claimed; left
+//     out, a claim takes one.
+//   - Changing (PATCH /wishes/:id/claim): Quantity and OpenToJoin are each
+//     changed only when given, and at least one must be.
+//   - Joining (POST /wishes/:id/claim/join): ClaimID is required and names the
+//     claim to join. A wish that wants several units can have several claims,
+//     more than one of them open, so the server never picks one; the IDs are
+//     the "id" of each entry in a wish's "wishclaim" list.
+//   - Leaving (POST /wishes/:id/claim/leave, or /unclaim): takes the caller off
+//     the claim they're on; WishlistID is optional, and no other field is read.
 type WishClaimCreationRequest struct {
 	WishlistID *uuid.UUID `json:"wishlist_id"`
+	Quantity   int        `json:"quantity"`
+	ClaimID    *uuid.UUID `json:"claim_id"`
+	OpenToJoin *bool      `json:"open_to_join"`
 }

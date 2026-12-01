@@ -49,14 +49,14 @@ function load_page(result) {
         <div class="modules" id="admin-page">
             
             <div class="server-info" id="server-info">
-                <h3 id="server-info-title">Server info:</h3>
+                <h3 id="server-info-title">Server info</h3>
                 <div id="server-info-body">
                     <div class="server-info-line"><div class="server-info-title">Loading</div><div class="server-info-value is-muted">…</div></div>
                 </div>
             </div>
 
             <div class="invites" id="invites">
-                <h3 id="invitation-module-title">Invites:</h3>
+                <h3 id="invitation-module-title">Invites</h3>
                 <div class="invite-list" id="invite-list">
                 </div>
                 <button type="submit" data-on-click="generate_invite" id="generate_invite_button" style=""><img src="assets/plus.svg" class="btn_logo"><p2>Generate</p2></button>
@@ -64,18 +64,14 @@ function load_page(result) {
             </div>
 
             <div class="users-module" id="users-module">
-                <h3 id="users-module-title">Users:</h3>
-                <div class="user-list" id="user-list">
-                </div>
-                <div>
-                    <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="users-show-deleted" name="users-show-deleted" value="confirm" data-on-change="place_users">
-                    <label for="users-show-deleted" class="clickable">Show deleted users</label>
+                <h3 id="users-module-title">Users</h3>
+                <div class="invite-list" id="user-list">
                 </div>
             </div>
 
             <div class="currency-module" id="currency-module">
 
-                <h3 id="currency-module-title">Currency:</h3>
+                <h3 id="currency-module-title">Currency</h3>
 
                 <input type="text" name="currency" id="currency" placeholder="What currency can wishes be listed in?" value="" autocomplete="off" required />
 
@@ -91,7 +87,7 @@ function load_page(result) {
 
             <div class="security-module" id="security-module">
 
-                <h3 id="security-module-title">Security:</h3>
+                <h3 id="security-module-title">Security</h3>
 
                 <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="mfa-enforced" name="mfa-enforced" value="confirm" >
                 <label for="mfa-enforced" class="clickable">Require all local users to set up two-factor authentication</label><br>
@@ -105,7 +101,7 @@ function load_page(result) {
 
             <div class="oauth-clients-module" id="oauth-clients-module">
 
-                <h3 id="oauth-clients-title">Connected apps:</h3>
+                <h3 id="oauth-clients-title">Connected apps</h3>
 
                 <div class="oauth-client-list" id="oauth-client-list"></div>
 
@@ -653,13 +649,40 @@ function revoke_oauth_client(clientID) {
     return false;
 }
 
-// Every account the admin can manage, including the ones no invite code
-// leads to: the first user, OIDC-created users and, when invites aren't
-// required, self-registered ones.
-var adminUsers = [];
+// Every account, including the ones no invite code leads to: the first user,
+// accounts created by single sign-on and, when invites aren't required,
+// self-registered ones.
+var adminUsers = null;
 
 // The signed-in admin, who can't change their own administrator rights.
 var adminSelfID = null;
+
+// Accounts that sign in through the identity provider: created by single
+// sign-on, or local accounts their owners have linked to it.
+function isSSOUser(user_object) {
+    return user_object.auth_source === "oidc" || user_object.oidc_linked === true;
+}
+
+function signInMethodLabel(user_object) {
+    if(user_object.auth_source === "oidc") {
+        return "Single sign-on";
+    } else if(user_object.oidc_linked) {
+        return "Password and single sign-on";
+    }
+    return "Password";
+}
+
+function identityProviderName() {
+    return (typeof OIDC_PROVIDER_NAME === "string" && OIDC_PROVIDER_NAME.trim() !== "") ? OIDC_PROVIDER_NAME : "the identity provider";
+}
+
+// The app name as plain text, for confirm(). The template fills it in
+// HTML-escaped for markup, so a name like "Tom & Jerry's" would otherwise show
+// its entities. A backtick literal, since the escaping keeps backticks and ${
+// out but not line breaks. DOMParser doesn't run scripts or load anything.
+function appNameText() {
+    return new DOMParser().parseFromString(`{{.appName}}`, "text/html").documentElement.textContent;
+}
 
 function get_users() {
     var xhttp = new XMLHttpRequest();
@@ -682,63 +705,54 @@ function get_users() {
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/users?includeDisabled=true");
+    xhttp.open("get", api_url + "admin/users");
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
     return false;
 }
 
-function userDisplayName(user) {
-    return (user.first_name + " " + user.last_name).trim();
-}
-
+// The server sends the active accounts sorted by name.
 function place_users() {
-    var showDeleted = document.getElementById("users-show-deleted").checked;
-    var users = adminUsers.filter(function(user) {
-        return showDeleted || user.enabled;
-    });
-    users.sort(function(a, b) {
-        return userDisplayName(a).localeCompare(userDisplayName(b)) || String(a.email).localeCompare(String(b.email));
-    });
+    if(adminUsers === null) {
+        return;
+    }
 
-    var enabledCount = adminUsers.filter(function(user) { return user.enabled; }).length;
-    document.getElementById("users-module-title").innerHTML = "Users (" + enabledCount + "):";
+    document.getElementById("users-module-title").textContent = "Users (" + adminUsers.length + ")";
 
     var html = "";
-    if(users.length == 0) {
-        html = `<div class="invitation-object"><p style="margin: 0.5em; text-align: center;">...</p></div>`;
-    }
-    for(var i = 0; i < users.length; i++) {
-        var user = users[i];
-        var tags = [];
-        if(!user.enabled) {
-            tags.push("Deleted");
+    for(var i = 0; i < adminUsers.length; i++) {
+        var user_object = adminUsers[i];
+        // A <button> holds only phrasing content, so the row is built of spans.
+        var labels = `<span class="server-info-value">${escapeServerInfo(signInMethodLabel(user_object))}</span>`;
+        if(user_object.admin) {
+            labels += `<span class="server-info-value">Administrator</span>`;
         }
-        if(user.admin) {
-            tags.push("Admin");
-        }
-        if(user.mfa_enabled) {
-            tags.push("Two-factor");
-        }
-        if(user.auth_source == "oidc") {
-            tags.push("Single sign-on");
+        if(user_object.auth_source !== "oidc" && user_object.mfa_enabled) {
+            labels += `<span class="server-info-value">Two-factor</span>`;
         }
 
-        // A deleted account can't be fetched or acted on any more.
-        var open = user.enabled ? `class="invitation-object clickable" ${onClick('GetUserData', String(user.id))}` : `class="invitation-object user-deleted"`;
         html += `
-            <div ${open}>
-                <div class="leaderboard-object-code">${escapeHTML(userDisplayName(user))}</div>
-                <div class="leaderboard-object-user">${escapeHTML(user.email || "")}</div>
+            <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="Show account">
+                <span class="admin-user-row">
+                    <span class="profile-icon icon-border icon-background" id="admin_user_image_${escapeServerInfo(user_object.id)}">
+                        <img class="icon-img" src="/assets/user.svg" alt="">
+                    </span>
+                    <span class="admin-user-text">
+                        <span>${escapeServerInfo(user_object.first_name + " " + user_object.last_name)}</span>
+                        <span class="admin-user-email">${escapeServerInfo(user_object.email)}</span>
+                    </span>
+                </span>
+                <span class="admin-user-labels">${labels}</span>
+            </button>
         `;
-        if(tags.length > 0) {
-            html += `<div class="leaderboard-object-user user-tags">${escapeHTML(tags.join(" · "))}</div>`;
-        }
-        html += `</div>`;
     }
 
     document.getElementById("user-list").innerHTML = html;
+
+    for(var j = 0; j < adminUsers.length; j++) {
+        GetProfileImage(adminUsers[j].id, "admin_user_image_" + adminUsers[j].id);
+    }
 }
 
 function GetUserData(userID) {
@@ -761,7 +775,7 @@ function GetUserData(userID) {
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/users/" + userID);
+    xhttp.open("get", api_url + "admin/users/" + userID);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();
@@ -770,9 +784,6 @@ function GetUserData(userID) {
 }
 
 function PlaceUserDataInModal(user_object) {
-    displayName = "Name:  " + escapeHTML(user_object.first_name + " " + user_object.last_name)
-    email = "Email: " + escapeHTML(user_object.email)
-
     // parse date object
     try {
         var date = new Date(Date.parse(user_object.created_at));
@@ -782,64 +793,71 @@ function PlaceUserDataInModal(user_object) {
         console.log("Join date error: " + e)
     }
 
-    joinedDate = "Joined: " + date_string
+    var ssoAccount = isSSOUser(user_object);
+    // Two-factor authentication guards password sign-ins; an account that only
+    // signs in through the identity provider has none to manage here.
+    var passwordAccount = user_object.auth_source !== "oidc";
 
-    if(user_object.admin) {
-        var admin_string = "Yes"
-    } else {
-        var admin_string = "No"
+    var details = [
+        "Name: " + user_object.first_name + " " + user_object.last_name,
+        "Email: " + user_object.email,
+        "Joined: " + date_string,
+        "Administrator: " + (user_object.admin ? "Yes" : "No"),
+        "Sign-in: " + signInMethodLabel(user_object)
+    ];
+    if(passwordAccount) {
+        details.push("Two-factor: " + (user_object.mfa_enabled ? "Enabled" : "Disabled"));
     }
+    details.push("Status: " + (user_object.enabled ? "Active" : "Deleted"));
 
-    adminString = "Administrator: " + admin_string
-
-    if(user_object.mfa_enabled) {
-        var mfa_string = "Two-factor: Enabled"
-    } else {
-        var mfa_string = "Two-factor: Disabled"
-    }
-
-    // Not offered on your own account: the server refuses it, so nobody
-    // removes the last admin by mistake.
-    var adminButton = ""
-    if(user_object.id != adminSelfID) {
-        if(user_object.admin) {
-            adminButton = `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Remove administrator rights</button>`
-        } else {
-            adminButton = `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Make administrator</button>`
+    // A deleted account has nothing left to sign out of or delete.
+    var actions = "";
+    if(user_object.enabled) {
+        actions += `<button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Sign out everywhere</button>`;
+        if(passwordAccount && user_object.mfa_enabled) {
+            actions += `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete two-factor authentication</button>`;
         }
-    }
-
-    var mfaButton = ""
-    if(user_object.mfa_enabled) {
-        mfaButton = `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete two-factor authentication</button>`
+        // Not offered on your own account: the server refuses it, so nobody
+        // removes the last admin by mistake.
+        if(user_object.id != adminSelfID) {
+            if(user_object.admin) {
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Remove administrator rights</button>`;
+            } else {
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Make administrator</button>`;
+            }
+        }
+        // A reset link sets a password, which an account that only signs in
+        // through the identity provider doesn't use.
+        if(passwordAccount) {
+            actions += `<button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Create a password reset link</button>`;
+            actions += `<div id="password-reset-result" class="password-reset-result"></div>`;
+        }
+        actions += `<button id="delete-user-button" class="button-danger" ${onClick('deleteUser', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete user</button>`;
+        if(ssoAccount) {
+            actions += `<p class="admin-user-note">Deleting the user removes their {{.appName}} account only. Their account at ${escapeServerInfo(identityProviderName())} is not deleted.</p>`;
+        }
     }
 
     html = `
         <div class="user-wrapper">
-            <div class="profile-icon icon-border icon-background" id="wishlist_owner_image_${user_object.id}" style="width: 5em; height: 5em;">
-                <img class="icon-img " src="/assets/user.svg" id="wishlist_owner_image_img_${user_object.id}">
+            <div class="profile-icon icon-border icon-background" id="wishlist_owner_image_${escapeServerInfo(user_object.id)}" style="width: 5em; height: 5em;">
+                <img class="icon-img " src="/assets/user.svg" id="wishlist_owner_image_img_${escapeServerInfo(user_object.id)}">
             </div>
             <div class="user-infolist">
-                ${displayName}<br>
-                ${email}<br>
-                ${joinedDate}<br>
-                ${adminString}<br>
-                ${mfa_string}<br>
+                ${details.map(escapeServerInfo).join("<br>")}
             </div>
         </div>
 
         <div id="user-input" class="user-input" style="width: 100%;">
-            <button id="register-button" ${onClick('deleteUser', String(user_object.id))} type="" href="/">Delete user</button>
-            ${mfaButton}
-            <button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Sign out everywhere</button>
-            ${adminButton}
-            <button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Create a password reset link</button>
-            <div id="password-reset-result" class="password-reset-result"></div>
+            ${actions}
         </div>
     `;
 
     toggleModal(html);
-    GetProfileImage(user_object.id, `wishlist_owner_image_${user_object.id}`)
+    // A deleted account's picture is no longer served.
+    if(user_object.enabled) {
+        GetProfileImage(user_object.id, `wishlist_owner_image_${user_object.id}`)
+    }
 }
 
 function GetProfileImage(userID, divID) {
@@ -912,8 +930,12 @@ function adminDeleteUserMFA(userID) {
     return;
 }
 
-function adminRevokeUserSessions(userID) {
-    if(!confirm("Sign this user out of all their sessions? They will need to log in again everywhere.")) {
+function adminRevokeUserSessions(userID, ssoAccount) {
+    var message = "Sign this user out of all their sessions? They will need to log in again everywhere.";
+    if(ssoAccount) {
+        message += "\n\nThis signs them out of " + appNameText() + " only, not out of " + identityProviderName() + ".";
+    }
+    if(!confirm(message)) {
         return;
     }
 
@@ -1028,8 +1050,12 @@ function selectPasswordResetLink() {
     input.select();
 }
 
-function deleteUser(userID) {
-    if(!confirm("Are you sure you want to delete this user?")) {
+function deleteUser(userID, ssoAccount) {
+    var message = "Are you sure you want to delete this user?";
+    if(ssoAccount) {
+        message += "\n\nThis deletes their " + appNameText() + " account only. Their account at " + identityProviderName() + " is not deleted.";
+    }
+    if(!confirm(message)) {
         return;
     }
 
@@ -1048,6 +1074,7 @@ function deleteUser(userID) {
                 error(result.error);
             } else {
                 toggleModal(false);
+                success(result.message);
                 get_invites();
                 get_users();
             }
@@ -1069,7 +1096,6 @@ registerActions({
     update_currency,
     revoke_oauth_client,
     GetUserData,
-    place_users,
     adminDeleteUserMFA,
     adminRevokeUserSessions,
     adminSetUserAdmin,

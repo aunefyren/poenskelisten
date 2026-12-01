@@ -1630,7 +1630,7 @@ func TestRegisterWishlistReturnsNewestFirst(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	existing := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, existing.ID, time.Hour)
 
 	code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", `{"name":"Newest list"}`, authHeader(t, owner.ID, false), nil)
 	if code != 201 {
@@ -1709,7 +1709,7 @@ func TestDeleteWishlistRemainingSortedNewestFirst(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	older := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, older.ID, time.Hour)
 	newer := createTestWishlist(t, owner.ID)
 	doomed := createTestWishlist(t, owner.ID)
 
@@ -1994,7 +1994,7 @@ func TestJoinWishlistReturnsNewestFirst(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	older := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, older.ID, time.Hour)
 	newer := createTestWishlist(t, owner.ID)
 	group := createTestGroup(t, owner.ID)
 	addGroupMembership(t, group.ID, owner.ID)
@@ -2077,7 +2077,7 @@ func TestRemoveFromWishlistReturnsNewestFirst(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	older := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, older.ID, time.Hour)
 	newer := createTestWishlist(t, owner.ID)
 	group := createTestGroup(t, owner.ID)
 	addWishlistMembership(t, older.ID, group.ID)
@@ -2229,9 +2229,10 @@ func TestConvertWishlistToWishlistObjectWishUpdatedAt(t *testing.T) {
 		setupControllersDB(t)
 		owner := createTestUser(t)
 		wishlist := createTestWishlist(t, owner.ID)
-		time.Sleep(5 * time.Millisecond)
-		createTestWish(t, owner.ID, wishlist.ID)
-		time.Sleep(5 * time.Millisecond)
+		wishlist.UpdatedAt = backdateTestRecord(t, &models.Wishlist{}, wishlist.ID, 2*time.Hour)
+		wishlist.CreatedAt = wishlist.UpdatedAt
+		first := createTestWish(t, owner.ID, wishlist.ID)
+		backdateTestRecord(t, &models.Wish{}, first.ID, time.Hour)
 		latest := createTestWish(t, owner.ID, wishlist.ID)
 
 		object, err := ConvertWishlistToWishlistObject(wishlist, &owner.ID)
@@ -2250,8 +2251,8 @@ func TestConvertWishlistToWishlistObjectWishUpdatedAt(t *testing.T) {
 		setupControllersDB(t)
 		owner := createTestUser(t)
 		wishlist := createTestWishlist(t, owner.ID)
-		createTestWish(t, owner.ID, wishlist.ID)
-		time.Sleep(5 * time.Millisecond)
+		wish := createTestWish(t, owner.ID, wishlist.ID)
+		backdateTestRecord(t, &models.Wish{}, wish.ID, time.Hour)
 		wishlist = wishlistTestSave(t, wishlist, func(w *models.Wishlist) { w.Description = "touched" })
 
 		object, err := ConvertWishlistToWishlistObject(wishlist, &owner.ID)
@@ -2319,7 +2320,7 @@ func TestAPICollaborateWishlistReturnsNewestFirst(t *testing.T) {
 	owner := createTestUser(t)
 	collaborator := createTestUser(t)
 	older := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, older.ID, time.Hour)
 	newer := createTestWishlist(t, owner.ID)
 
 	body := `{"users":["` + collaborator.ID.String() + `"]}`
@@ -2368,7 +2369,7 @@ func TestAPIUnCollaborateWishlistReturnsNewestFirst(t *testing.T) {
 	owner := createTestUser(t)
 	collaborator := createTestUser(t)
 	older := createTestWishlist(t, owner.ID)
-	time.Sleep(5 * time.Millisecond)
+	backdateTestRecord(t, &models.Wishlist{}, older.ID, time.Hour)
 	newer := createTestWishlist(t, owner.ID)
 	addWishCollaborator(t, older.ID, collaborator.ID)
 
@@ -2414,8 +2415,8 @@ func TestGetPublicWishlistWishesNewestFirst(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	wishlist := wishlistTestPublic(t, owner.ID)
-	createTestWish(t, owner.ID, wishlist.ID)
-	time.Sleep(5 * time.Millisecond)
+	first := createTestWish(t, owner.ID, wishlist.ID)
+	backdateTestRecord(t, &models.Wish{}, first.ID, time.Hour)
 	latest := createTestWish(t, owner.ID, wishlist.ID)
 
 	code, resp := wlDo(GetPublicWishlist, "GET", "/api/open/wishlists/public/"+wishlist.PublicHash.String(), "", "",
