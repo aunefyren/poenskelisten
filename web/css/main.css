@@ -939,7 +939,7 @@ button.admin-user {
   flex-wrap: nowrap;
   align-items: stretch;
   color: var(--black);
-  font-weight: 400;
+  font-weight: 300;
 }
 
 .admin-user-row {
@@ -957,12 +957,17 @@ button.admin-user {
 }
 
 .admin-user-text {
+  display: block;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.admin-user-text > span {
+  display: block;
+}
+
 .admin-user-email {
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   color: var(--mediumblue);
 }
 
@@ -971,7 +976,7 @@ button.admin-user {
   flex-direction: row;
   flex-wrap: wrap;
   gap: 0.25em;
-  margin-top: 0.35em;
+  margin-top: 0.5em;
 }
 
 .admin-user-note {
@@ -992,10 +997,10 @@ button.admin-user {
   overflow-wrap: anywhere;
 }
 
-/* Actions that delete something stand apart from the others. */
+/* A destructive action: red text on the button's white fill (5.7:1), the
+   usual outline. See "Buttons" in docs/style-guide.md. */
 button.button-danger {
   color: var(--red);
-  border-color: var(--red);
 }
 
 .unselectable {

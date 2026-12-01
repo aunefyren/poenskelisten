@@ -48,14 +48,14 @@ function load_page(result) {
         <div class="modules" id="admin-page">
             
             <div class="server-info" id="server-info">
-                <h3 id="server-info-title">Server info:</h3>
+                <h3 id="server-info-title">Server info</h3>
                 <div id="server-info-body">
                     <div class="server-info-line"><div class="server-info-title">Loading</div><div class="server-info-value is-muted">…</div></div>
                 </div>
             </div>
 
             <div class="invites" id="invites">
-                <h3 id="invitation-module-title">Invites:</h3>
+                <h3 id="invitation-module-title">Invites</h3>
                 <div class="invite-list" id="invite-list">
                 </div>
                 <button type="submit" data-on-click="generate_invite" id="generate_invite_button" style=""><img src="assets/plus.svg" class="btn_logo"><p2>Generate</p2></button>
@@ -63,14 +63,14 @@ function load_page(result) {
             </div>
 
             <div class="sso-users-module" id="sso-users-module" style="display: none;">
-                <h3 id="sso-users-title">Single sign-on users:</h3>
+                <h3 id="sso-users-title">Single sign-on users</h3>
                 <div class="invite-list" id="sso-user-list">
                 </div>
             </div>
 
             <div class="currency-module" id="currency-module">
 
-                <h3 id="currency-module-title">Currency:</h3>
+                <h3 id="currency-module-title">Currency</h3>
 
                 <input type="text" name="currency" id="currency" placeholder="What currency can wishes be listed in?" value="" autocomplete="off" required />
 
@@ -86,7 +86,7 @@ function load_page(result) {
 
             <div class="security-module" id="security-module">
 
-                <h3 id="security-module-title">Security:</h3>
+                <h3 id="security-module-title">Security</h3>
 
                 <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="mfa-enforced" name="mfa-enforced" value="confirm" >
                 <label for="mfa-enforced" class="clickable">Require all local users to set up two-factor authentication</label><br>
@@ -100,7 +100,7 @@ function load_page(result) {
 
             <div class="oauth-clients-module" id="oauth-clients-module">
 
-                <h3 id="oauth-clients-title">Connected apps:</h3>
+                <h3 id="oauth-clients-title">Connected apps</h3>
 
                 <div class="oauth-client-list" id="oauth-client-list"></div>
 
@@ -674,6 +674,14 @@ function identityProviderName() {
     return (typeof OIDC_PROVIDER_NAME === "string" && OIDC_PROVIDER_NAME.trim() !== "") ? OIDC_PROVIDER_NAME : "the identity provider";
 }
 
+// The app name as plain text, for confirm(). The template fills it in
+// HTML-escaped for markup, so a name like "Tom & Jerry's" would otherwise show
+// its entities. A backtick literal, since the escaping keeps backticks and ${
+// out but not line breaks. DOMParser doesn't run scripts or load anything.
+function appNameText() {
+    return new DOMParser().parseFromString(`{{.appName}}`, "text/html").documentElement.textContent;
+}
+
 function get_sso_users() {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -717,28 +725,29 @@ function place_sso_users() {
 
     var html = "";
     if(ssoUsers.length === 0) {
-        html = `<div class="invitation-object"><p style="margin: 0.5em; text-align: center;">No one has signed in with single sign-on yet.</p></div>`;
+        html = `<div class="invitation-object"><p class="admin-user-note">No one has signed in with single sign-on yet.</p></div>`;
     }
 
     for(var i = 0; i < ssoUsers.length; i++) {
         var user_object = ssoUsers[i];
-        var labels = `<div class="server-info-value is-off">${escapeServerInfo(signInMethodLabel(user_object))}</div>`;
+        // A <button> holds only phrasing content, so the row is built of spans.
+        var labels = `<span class="server-info-value">${escapeServerInfo(signInMethodLabel(user_object))}</span>`;
         if(user_object.admin) {
-            labels += `<div class="server-info-value">Administrator</div>`;
+            labels += `<span class="server-info-value">Administrator</span>`;
         }
 
         html += `
             <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="Show account">
-                <div class="admin-user-row">
-                    <div class="profile-icon icon-border icon-background" id="sso_user_image_${escapeServerInfo(user_object.id)}">
+                <span class="admin-user-row">
+                    <span class="profile-icon icon-border icon-background" id="sso_user_image_${escapeServerInfo(user_object.id)}">
                         <img class="icon-img" src="/assets/user.svg" alt="">
-                    </div>
-                    <div class="admin-user-text">
-                        <div>${escapeServerInfo(user_object.first_name + " " + user_object.last_name)}</div>
-                        <div class="admin-user-email">${escapeServerInfo(user_object.email)}</div>
-                    </div>
-                </div>
-                <div class="admin-user-labels">${labels}</div>
+                    </span>
+                    <span class="admin-user-text">
+                        <span>${escapeServerInfo(user_object.first_name + " " + user_object.last_name)}</span>
+                        <span class="admin-user-email">${escapeServerInfo(user_object.email)}</span>
+                    </span>
+                </span>
+                <span class="admin-user-labels">${labels}</span>
             </button>
         `;
     }
@@ -912,7 +921,7 @@ function adminDeleteUserMFA(userID) {
 function adminRevokeUserSessions(userID, ssoAccount) {
     var message = "Sign this user out of all their sessions? They will need to log in again everywhere.";
     if(ssoAccount) {
-        message += "\n\nThis signs them out of {{.appName}} only, not out of " + identityProviderName() + ".";
+        message += "\n\nThis signs them out of " + appNameText() + " only, not out of " + identityProviderName() + ".";
     }
     if(!confirm(message)) {
         return;
@@ -948,7 +957,7 @@ function adminRevokeUserSessions(userID, ssoAccount) {
 function deleteUser(userID, ssoAccount) {
     var message = "Are you sure you want to delete this user?";
     if(ssoAccount) {
-        message += "\n\nThis deletes their {{.appName}} account only. Their account at " + identityProviderName() + " is not deleted.";
+        message += "\n\nThis deletes their " + appNameText() + " account only. Their account at " + identityProviderName() + " is not deleted.";
     }
     if(!confirm(message)) {
         return;

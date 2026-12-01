@@ -153,6 +153,13 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   button per form or modal.
 - **Secondary** (`button.button-secondary`): a quiet underlined text button
   for the alternative to the primary action, usually "Cancel".
+- **Destructive** (`button.button-danger`): a primary button with `--red`
+  text (5.7:1 on its `--white` fill) for an action that deletes something,
+  e.g. "Delete user". The outline stays `--darkblue`; the text color alone sets
+  it apart, and the button says what it deletes. It always asks `confirm()`
+  first. A modal that offers several independent actions on one thing (the
+  admin's account modal) may stack them as primary buttons; the destructive
+  one comes last.
 - **Icon button** (`.profile-icon` holding an `.icon-img`): a 2em circle with a
   24px icon. Always give it a `title` (the tooltip) and an accessible name.
 - **Segmented control** (`.button-grouping` of `button.button-grouping-part`):
@@ -161,6 +168,10 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
 
 Interactive elements are `<button>`, `<a>`, `<input>` or `<select>`, never a
 clickable `<div>`, so they can be reached and used from the keyboard.
+
+A `<button>` holds only phrasing content (`<span>`, `<img>`): build its
+layout from spans, with `display: block` or `flex` where a part needs its own
+line, never from `<div>`s or `<p>`s.
 
 ### Pills and chips
 
@@ -180,6 +191,13 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   expand inside the card, below its row.
 - **Info box** (`.wishlist-info`, `.group-info`, `.server-info`): the same
   surface, used for a page's own details above its list.
+- **List row** (`.invitation-object`, in an `.invite-list` that scrolls inside
+  its module): one item of an admin list. A row that opens the item's details
+  is a single `button.invitation-object` with a `title`, laid out as avatar,
+  then the name in body text with secondary text (0.85rem `--mediumblue`)
+  under it, then its chips; `button.admin-user` undoes the full-width,
+  600-weight button look. An empty list shows one row with a centered
+  0.85rem note saying so ("No one has signed in with single sign-on yet.").
 
 ### Forms
 
