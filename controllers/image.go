@@ -575,6 +575,27 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+// copyWishImage stores the image of the wish from, both sizes, as the image
+// of the wish to. A wish without an image is not an error.
+func copyWishImage(from uuid.UUID, to uuid.UUID) error {
+	for _, thumbnail := range []bool{false, true} {
+		data, err := os.ReadFile(imageFilePath(wishImageDir, from, thumbnail))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err == nil {
+			err = writeFileAtomic(imageFilePath(wishImageDir, to, thumbnail), data)
+		}
+		if err != nil {
+			// Whatever was already copied belongs to a wish that won't exist.
+			if cleanupErr := deleteImageFiles(wishImageDir, to); cleanupErr != nil {
+				logger.Log.Warn("Failed to delete a partly copied wish image. Error: " + cleanupErr.Error())
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // deleteImageFiles removes both stored sizes of an image. Missing files are
 // not an error, so it is safe to call for records that never had an image.
 func deleteImageFiles(dir string, id uuid.UUID) error {

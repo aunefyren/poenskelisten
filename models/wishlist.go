@@ -109,4 +109,7 @@ type WishlistMembershipDeletionRequest struct {
 
 type WishlistCollaboratorDeletionRequest struct {
 	User uuid.UUID `json:"user_id"`
+	// TakeOverWishes also makes the wishlist's owner the owner of the wishes
+	// the collaborator added to it (see controllers.takeOverWish).
+	TakeOverWishes bool `json:"take_over_wishes"`
 }

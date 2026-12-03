@@ -4,6 +4,8 @@ import (
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"gorm.io/gorm"
 	"io"
 	"net/http/httptest"
@@ -2592,5 +2594,153 @@ func TestAPIUnCollaborateWishlistDeletedMidRequest(t *testing.T) {
 	}
 	if resp["error"] != "Failed to find wishlist." {
 		t.Errorf("error = %v", resp["error"])
+	}
+}
+
+// Removing a collaborator with take_over_wishes makes the wishlist's owner the
+// owner of the wishes they added; without it the wishes stay theirs.
+func TestAPIUnCollaborateWishlistTakesOverWishes(t *testing.T) {
+	for _, takeOver := range []bool{true, false} {
+		t.Run(fmt.Sprintf("take_over_wishes=%v", takeOver), func(t *testing.T) {
+			setupControllersDB(t)
+			owner := createTestUser(t)
+			collaborator := createTestUser(t)
+			other := createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			addWishCollaborator(t, wishlist.ID, collaborator.ID)
+			addWishCollaborator(t, wishlist.ID, other.ID)
+			added := createTestWish(t, collaborator.ID, wishlist.ID)
+			othersWish := createTestWish(t, other.ID, wishlist.ID)
+
+			body := fmt.Sprintf(`{"user_id":"%s","take_over_wishes":%v}`, collaborator.ID, takeOver)
+			code, resp := wlDo(APIUnCollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/un-collaborate", body, authHeader(t, owner.ID, false), wishlistTestParams(wishlist.ID))
+			if code != 201 || resp["took_over_all"] != true || resp["message"] != "Wishlist collaborator removed." {
+				t.Fatalf("status = %d, want 201, took_over_all and the plain message; body=%v", code, resp)
+			}
+
+			want := collaborator.ID
+			if takeOver {
+				want = owner.ID
+			}
+			if got := wishOwner(t, added.ID); got != want {
+				t.Errorf("owner of the collaborator's wish = %v, want %v", got, want)
+			}
+			if got := wishOwner(t, othersWish.ID); got != other.ID {
+				t.Errorf("another collaborator's wish changed hands to %v", got)
+			}
+		})
+	}
+}
+
+// A take-over that fails after the collaborator is removed still answers
+// success, saying some wishes weren't taken over: the removal stands, and
+// sending it again would only fail.
+func TestAPIUnCollaborateWishlistTakeOverFailures(t *testing.T) {
+	cases := []struct {
+		name  string
+		op    string
+		table string
+		skip  int
+	}{
+		{"wishlist lookup", "query", "wishlists", 1},
+		{"wishes lookup", "query", "wishes", 0},
+		{"take over", "update", "wishes", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner := createTestUser(t)
+			collaborator := createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			addWishCollaborator(t, wishlist.ID, collaborator.ID)
+			createTestWish(t, collaborator.ID, wishlist.ID)
+			// Only this one operation fails, so the rest of the answer can
+			// still be built.
+			calls := 0
+			registerDBCallback(t, c.op, func(db *gorm.DB) {
+				if db.Statement.Table != c.table {
+					return
+				}
+				calls++
+				if calls == c.skip+1 {
+					db.AddError(errors.New("injected " + c.op + " failure on " + c.table))
+				}
+			})
+
+			body := `{"user_id":"` + collaborator.ID.String() + `","take_over_wishes":true}`
+			code, resp := wlDo(APIUnCollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/un-collaborate", body, authHeader(t, owner.ID, false), wishlistTestParams(wishlist.ID))
+			if code != 201 || resp["took_over_all"] != false || resp["message"] != "The collaborator was removed, but some of their wishes couldn't be taken over. You can take them over from the wishlist." {
+				t.Fatalf("status = %d, body=%v; want 201 and the partial take-over message", code, resp)
+			}
+			if collaborates, err := database.VerifyWishlistCollaboratorToWishlist(wishlist.ID, collaborator.ID); err != nil || collaborates {
+				t.Errorf("still a collaborator: %v, %v", collaborates, err)
+			}
+		})
+	}
+}
+
+// One wish that can't be taken over doesn't stop the others.
+func TestAPIUnCollaborateWishlistTakeOverKeepsGoing(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	collaborator := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	addWishCollaborator(t, wishlist.ID, collaborator.ID)
+	first := createTestWish(t, collaborator.ID, wishlist.ID)
+	second := createTestWish(t, collaborator.ID, wishlist.ID)
+	calls := 0
+	registerDBCallback(t, "update", func(db *gorm.DB) {
+		if db.Statement.Table != "wishes" {
+			return
+		}
+		calls++
+		if calls == 1 {
+			db.AddError(errors.New("injected update failure on wishes"))
+		}
+	})
+
+	body := `{"user_id":"` + collaborator.ID.String() + `","take_over_wishes":true}`
+	code, resp := wlDo(APIUnCollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/un-collaborate", body, authHeader(t, owner.ID, false), wishlistTestParams(wishlist.ID))
+	if code != 201 || resp["took_over_all"] != false {
+		t.Fatalf("status = %d, body=%v; want 201 and took_over_all false", code, resp)
+	}
+	owners := []uuid.UUID{wishOwner(t, first.ID), wishOwner(t, second.ID)}
+	taken := 0
+	for _, o := range owners {
+		if o == owner.ID {
+			taken++
+		}
+	}
+	if taken != 1 {
+		t.Errorf("owners after the take-over = %v, want exactly one wish taken over", owners)
+	}
+}
+
+// A wish the removed collaborator also keeps on their own list is copied onto
+// the wishlist for its owner, and the original stays theirs.
+func TestAPIUnCollaborateWishlistTakeOverCopiesWishKeptElsewhere(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	collaborator := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	addWishCollaborator(t, wishlist.ID, collaborator.ID)
+	wish := createTestWish(t, collaborator.ID, wishlist.ID)
+	collaboratorsList := createTestWishlist(t, collaborator.ID)
+	if err := database.AddWishToWishlist(wish.ID, collaboratorsList.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+
+	body := `{"user_id":"` + collaborator.ID.String() + `","take_over_wishes":true}`
+	code, resp := wlDo(APIUnCollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/un-collaborate", body, authHeader(t, owner.ID, false), wishlistTestParams(wishlist.ID))
+	if code != 201 {
+		t.Fatalf("status = %d, want 201; body=%v", code, resp)
+	}
+
+	_, onList, err := database.GetWishesFromWishlist(wishlist.ID)
+	if err != nil || len(onList) != 1 || onList[0].ID == wish.ID || onList[0].OwnerID != owner.ID {
+		t.Errorf("wishes on the list = %+v (%v), want the owner's copy", onList, err)
+	}
+	if got := wishOwner(t, wish.ID); got != collaborator.ID {
+		t.Errorf("original's owner = %v, want the collaborator", got)
 	}
 }

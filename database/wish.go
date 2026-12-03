@@ -18,6 +18,9 @@ var ErrWishNotOnWishlist = errors.New("wish is not on that wishlist")
 // ErrWishAlreadyOnWishlist means the wish is already placed on that wishlist.
 var ErrWishAlreadyOnWishlist = errors.New("wish is already on that wishlist")
 
+// ErrWishNotFound means there is no enabled wish with that ID.
+var ErrWishNotFound = errors.New("wish not found")
+
 // GetWishlistsByWishID returns the live wishlists an enabled wish is on, in
 // the order it was placed on them. A deleted wishlist is left out: nobody can
 // see or change a wish through it, so it mustn't count when deciding who may
@@ -128,6 +131,203 @@ func RemoveWishFromWishlist(wishID uuid.UUID, wishlistID uuid.UUID) error {
 		}
 		return syncWishMirror(tx, wishID)
 	})
+}
+
+// SetWishOwner hands a wish from formerOwnerID, who manages none of its
+// lists any more, to ownerID, on every list it is on. The wish's updated_at
+// is left alone, so it keeps its place in lists sorted by it. It returns
+// ErrWishNotFound when there is no enabled wish with that ID still owned by
+// formerOwnerID, or when they have come to own or collaborate on one of its
+// lists again: the caller's checks were made on what has since changed. The
+// condition is part of the update, so nothing can change in between.
+func SetWishOwner(wishID uuid.UUID, formerOwnerID uuid.UUID, ownerID uuid.UUID) error {
+	record := Instance.Model(&models.Wish{}).
+		Where("wishes.id = ? AND wishes.enabled = ? AND wishes.owner_id = ?", wishID, true, formerOwnerID).
+		Where(`NOT EXISTS (SELECT 1 FROM wishlist_wishes
+			JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL
+			WHERE wishlist_wishes.wish_id = wishes.id AND wishlist_wishes.deleted_at IS NULL
+			AND (wishlists.owner_id = ? OR EXISTS (SELECT 1 FROM wishlist_collaborators
+				JOIN users ON users.id = wishlist_collaborators.user_id AND users.enabled = ?
+				WHERE wishlist_collaborators.wishlist_id = wishlists.id AND wishlist_collaborators.user_id = ?
+				AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL)))`, true, formerOwnerID, true, formerOwnerID, true).
+		UpdateColumn("owner_id", ownerID)
+	if record.Error != nil {
+		return record.Error
+	} else if record.RowsAffected != 1 {
+		return ErrWishNotFound
+	}
+	return nil
+}
+
+// ClaimShare names the people on a claim of a wish who are to follow the
+// wish's copy onto a claim of their own (see SplitWishOffWishlist), while the
+// others stay on the claim.
+type ClaimShare struct {
+	ClaimID uuid.UUID
+	UserIDs []uuid.UUID
+}
+
+// SplitWishOffWishlist puts split, a new wish, on wishlistID in place of the
+// wish wishID, in the same category. The wish stays on its other lists.
+// split carries the new wish's ID, owner and fields; its list and category
+// are set here. It returns ErrWishNotFound when the wish is gone or no
+// longer formerOwnerID's.
+//
+// The claims in claimIDs move from the wish onto split. For each share, the
+// people it names leave that claim for a new claim of split with the same
+// units and openness, organized by the claim's organizer if they are among
+// them, or else by the longest-standing of them; when the organizer leaves,
+// the longest-standing participant left takes over the original claim.
+//
+// The caller works out claimIDs and shares before this transaction, so a
+// claim made, joined or left in between isn't seen the way it now is: a new
+// claim, or a new participant, stays on the original, and a share whose
+// people have all left is skipped. Whoever ends up on the original without
+// being able to see it is released by the caller afterwards, as when a wish
+// is taken off a list.
+func SplitWishOffWishlist(wishID uuid.UUID, formerOwnerID uuid.UUID, wishlistID uuid.UUID, split models.Wish, claimIDs []uuid.UUID, shares []ClaimShare) (models.Wish, error) {
+	err := Instance.Transaction(func(tx *gorm.DB) error {
+		// The claims change too: be their only writer from the start.
+		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
+			return ErrWishNotOnWishlist
+		} else if err != nil {
+			return err
+		}
+		// The caller's checks were made on the wish as formerOwnerID's: it
+		// must still be, and still be there.
+		var count int64
+		if err := tx.Model(&models.Wish{}).
+			Where("wishes.id = ? AND wishes.enabled = ? AND wishes.owner_id = ?", wishID, true, formerOwnerID).
+			Count(&count).Error; err != nil {
+			return err
+		} else if count != 1 {
+			return ErrWishNotFound
+		}
+
+		var placement models.WishlistWish
+		record := tx.
+			Where("wishlist_wishes.wish_id = ? AND wishlist_wishes.wishlist_id = ?", wishID, wishlistID).
+			Find(&placement)
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected != 1 {
+			return ErrWishNotOnWishlist
+		}
+
+		split.WishlistID = wishlistID
+		split.CategoryID = placement.CategoryID
+		if err := tx.Create(&split).Error; err != nil {
+			return err
+		}
+		splitPlacement := models.WishlistWish{WishlistID: wishlistID, WishID: split.ID, CategoryID: placement.CategoryID}
+		splitPlacement.ID = uuid.New()
+		if err := tx.Create(&splitPlacement).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Unscoped().Delete(&placement).Error; err != nil {
+			return err
+		}
+		if err := syncWishMirror(tx, wishID); err != nil {
+			return err
+		}
+
+		if len(claimIDs) > 0 {
+			if err := tx.Model(&models.WishClaim{}).
+				Where("wish_claims.id IN ? AND wish_claims.wish_id = ?", claimIDs, wishID).
+				Update("wish_id", split.ID).Error; err != nil {
+				return err
+			}
+		}
+		for _, share := range shares {
+			if err := splitClaimShare(tx, wishID, split.ID, share); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return models.Wish{}, err
+	}
+	return split, nil
+}
+
+// splitClaimShare moves the people of share off their live claim of wishID
+// onto a new claim of splitID; see SplitWishOffWishlist.
+func splitClaimShare(tx *gorm.DB, wishID uuid.UUID, splitID uuid.UUID, share ClaimShare) error {
+	var claim models.WishClaim
+	record := tx.
+		Where("wish_claims.id = ? AND wish_claims.wish_id = ? AND wish_claims.state = ?", share.ClaimID, wishID, models.WishClaimActive).
+		Limit(1).
+		Find(&claim)
+	if record.Error != nil {
+		return record.Error
+	} else if record.RowsAffected == 0 {
+		return nil
+	}
+
+	var participants []models.WishClaimParticipant
+	if err := tx.
+		Where("wish_claim_participants.claim_id = ?", claim.ID).
+		Order("wish_claim_participants.created_at, wish_claim_participants.id").
+		Find(&participants).Error; err != nil {
+		return err
+	}
+	inShare := map[uuid.UUID]bool{}
+	for _, userID := range share.UserIDs {
+		inShare[userID] = true
+	}
+	var leaving, staying []models.WishClaimParticipant
+	for _, participant := range participants {
+		if inShare[participant.UserID] {
+			leaving = append(leaving, participant)
+		} else {
+			staying = append(staying, participant)
+		}
+	}
+	if len(leaving) == 0 {
+		return nil
+	} else if len(staying) == 0 {
+		// Everyone else has left since: the whole claim follows the copy.
+		return tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ?", claim.ID).
+			Update("wish_id", splitID).Error
+	}
+
+	organizer := leaving[0].UserID
+	if inShare[claim.UserID] {
+		organizer = claim.UserID
+	}
+	moved := models.WishClaim{
+		WishID:     splitID,
+		UserID:     organizer,
+		Enabled:    true,
+		Quantity:   claim.Quantity,
+		State:      models.WishClaimActive,
+		OpenToJoin: claim.OpenToJoin,
+	}
+	moved.ID = uuid.New()
+	if err := tx.Create(&moved).Error; err != nil {
+		return err
+	}
+	for _, participant := range leaving {
+		if err := tx.Unscoped().Delete(&participant).Error; err != nil {
+			return err
+		}
+		// The same standing on the new claim as on the old one.
+		follower := models.WishClaimParticipant{ClaimID: moved.ID, UserID: participant.UserID}
+		follower.ID = uuid.New()
+		follower.CreatedAt = participant.CreatedAt
+		if err := tx.Create(&follower).Error; err != nil {
+			return err
+		}
+	}
+	if inShare[claim.UserID] {
+		return tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ?", claim.ID).
+			Update("user_id", staying[0].UserID).Error
+	}
+	return nil
 }
 
 // syncWishMirror copies a wish's first placement into wishes.wishlist_id and
@@ -260,22 +460,6 @@ func GetWishesFromWishlist(WishlistID uuid.UUID) (bool, []models.Wish, error) {
 	}
 
 	return true, wishes, nil
-}
-
-// Verify if a user ID is an owner of a wish
-func VerifyUserOwnershipToWish(UserID uuid.UUID, WishID uuid.UUID) (bool, error) {
-	var wish models.Wish
-
-	wishRecord := Instance.
-		Where("id = ? AND enabled = ? AND owner_id = ?", WishID, true, UserID).
-		Find(&wish)
-
-	if wishRecord.Error != nil {
-		return false, wishRecord.Error
-	} else if wishRecord.RowsAffected != 1 {
-		return false, nil
-	}
-	return true, nil
 }
 
 // CreateWishInDB stores the wish and places it on Wish.WishlistID, with
