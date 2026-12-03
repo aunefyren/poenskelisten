@@ -162,6 +162,9 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   one comes last.
 - **Icon button** (`.profile-icon` holding an `.icon-img`): a 2em circle with a
   24px icon. Always give it a `title` (the tooltip) and an accessible name.
+- **Card action** (`button.icon-button` holding an `.icon-img` with `alt=""`):
+  a bare 24px icon with no button chrome, for the actions at a card's or info
+  box's bottom right. Give the button a `title` and an `aria-label`.
 - **Segmented control** (`.button-grouping` of `button.button-grouping-part`):
   for picking one of a few options, e.g. Keep / Replace / Remove an image. Real
   `<button>`s with `aria-pressed`; the selected part fills `--mediumblue`.
@@ -206,6 +209,9 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 - **Labels** (`.form-label`) sit above their field, left-aligned. Mark
   optional fields with `<span class="form-label-optional">(optional)</span>`
   rather than marking required ones.
+- **Hints** that explain a field go right under it, in a `<p class="form-hint">`
+  (0.85rem, `--mediumblue`, left-aligned). Keep them to a sentence or two;
+  don't use them for errors, which go in the `.form-error`.
 - **One screen.** Put every field of a form on one screen. Don't split it into
   Next / Back steps.
 - **Errors** appear inside the form, in a `.form-error.alert.alert-danger`

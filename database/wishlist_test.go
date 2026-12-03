@@ -650,3 +650,238 @@ func TestGetWishlistOwner_DisabledWishlist(t *testing.T) {
 		t.Errorf("GetWishlistOwner = (%v, %v), want ErrWishlistNotFound and no owner", got, err)
 	}
 }
+
+func addMember(t *testing.T, groupID, userID uuid.UUID) {
+	t.Helper()
+	membership := models.GroupMembership{GroupID: groupID, MemberID: userID, Enabled: true}
+	membership.ID = uuid.New()
+	if _, err := CreateGroupMembershipInDB(membership); err != nil {
+		t.Fatalf("CreateGroupMembershipInDB: %v", err)
+	}
+}
+
+func shareWithGroup(t *testing.T, wishlistID, groupID uuid.UUID) {
+	t.Helper()
+	membership := models.WishlistMembership{WishlistID: wishlistID, GroupID: groupID, Enabled: true}
+	membership.ID = uuid.New()
+	if _, err := CreateWishlistMembershipInDB(membership); err != nil {
+		t.Fatalf("CreateWishlistMembershipInDB: %v", err)
+	}
+}
+
+func TestGetWishlistGroupsWithoutMember(t *testing.T) {
+	setupTestDB(t)
+	owner, user := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	shared, notShared, without, left := createTestGroup(t, owner.ID), createTestGroup(t, owner.ID), createTestGroup(t, owner.ID), createTestGroup(t, owner.ID)
+	for _, group := range []models.Group{shared, notShared, without} {
+		addMember(t, group.ID, owner.ID)
+	}
+	addMember(t, shared.ID, user.ID)
+	shareWithGroup(t, wishlist.ID, shared.ID)
+	shareWithGroup(t, wishlist.ID, without.ID)
+	// Shared with, but the owner isn't in it: it doesn't count.
+	shareWithGroup(t, wishlist.ID, left.ID)
+
+	groups, err := GetWishlistGroupsWithoutMember(wishlist.ID, owner.ID, user.ID)
+	if err != nil {
+		t.Fatalf("GetWishlistGroupsWithoutMember: %v", err)
+	}
+	if len(groups) != 1 || groups[0].ID != without.ID {
+		t.Errorf("groups = %+v, want only the owner's shared group the user isn't in", groups)
+	}
+
+	addMember(t, without.ID, user.ID)
+	if groups, err := GetWishlistGroupsWithoutMember(wishlist.ID, owner.ID, user.ID); err != nil || len(groups) != 0 {
+		t.Errorf("groups = %+v (%v), want none once the user is in every group", groups, err)
+	}
+}
+
+// A soft-deleted membership, of the owner or the user in a group or of the
+// list in a group, doesn't count.
+func TestGetWishlistGroupsWithoutMemberIgnoresDeletedMemberships(t *testing.T) {
+	setupTestDB(t)
+	owner, user := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	group := createTestGroup(t, owner.ID)
+	addMember(t, group.ID, owner.ID)
+	addMember(t, group.ID, user.ID)
+	shareWithGroup(t, wishlist.ID, group.ID)
+	without := func() []models.Group {
+		t.Helper()
+		groups, err := GetWishlistGroupsWithoutMember(wishlist.ID, owner.ID, user.ID)
+		if err != nil {
+			t.Fatalf("GetWishlistGroupsWithoutMember: %v", err)
+		}
+		return groups
+	}
+	if groups := without(); len(groups) != 0 {
+		t.Fatalf("groups = %+v, want none while the user is in the group", groups)
+	}
+
+	// The user's membership deleted: the group counts against them.
+	if err := Instance.Where("group_id = ? AND member_id = ?", group.ID, user.ID).Delete(&models.GroupMembership{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if groups := without(); len(groups) != 1 || groups[0].ID != group.ID {
+		t.Errorf("groups = %+v, want the group the user's deleted membership was in", groups)
+	}
+
+	// The owner's membership deleted too: the owner no longer sees the
+	// list shared there, so it doesn't count.
+	if err := Instance.Where("group_id = ? AND member_id = ?", group.ID, owner.ID).Delete(&models.GroupMembership{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if groups := without(); len(groups) != 0 {
+		t.Errorf("groups = %+v, want none once the owner's membership is deleted", groups)
+	}
+
+	// The list's membership deleted, with the owner back in the group: the
+	// list isn't shared there any more.
+	addMember(t, group.ID, owner.ID)
+	if err := Instance.Where("wishlist_id = ? AND group_id = ?", wishlist.ID, group.ID).Delete(&models.WishlistMembership{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if groups := without(); len(groups) != 0 {
+		t.Errorf("groups = %+v, want none once the list's membership is deleted", groups)
+	}
+}
+
+// Only a collaborator on the list, or someone who shares a group with the
+// owner, may receive it; soft-deleted or disabled rows don't connect anyone.
+func TestWishlistTransferCandidates(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	collaborator, member, stranger := createTestUser(t), createTestUser(t), createTestUser(t)
+	deletedCollaborator, deletedMember, disabledCollaborator, ownerLeft := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+
+	addCollaborator := func(userID uuid.UUID, enabled bool) {
+		t.Helper()
+		row := models.WishlistCollaborator{UserID: userID, WishlistID: wishlist.ID, Enabled: true}
+		row.ID = uuid.New()
+		if err := CreateWishlistCollaboratorInDB(row); err != nil {
+			t.Fatal(err)
+		}
+		if !enabled {
+			if err := Instance.Model(&models.WishlistCollaborator{}).Where("id = ?", row.ID).Update("enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	addCollaborator(collaborator.ID, true)
+	addCollaborator(deletedCollaborator.ID, true)
+	if err := Instance.Where("user_id = ?", deletedCollaborator.ID).Delete(&models.WishlistCollaborator{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	addCollaborator(disabledCollaborator.ID, false)
+
+	group := createTestGroup(t, owner.ID)
+	addMember(t, group.ID, owner.ID)
+	addMember(t, group.ID, member.ID)
+	addMember(t, group.ID, deletedMember.ID)
+	if err := Instance.Where("group_id = ? AND member_id = ?", group.ID, deletedMember.ID).Delete(&models.GroupMembership{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// A group the owner's membership of was deleted: its members aren't
+	// connected to them through it.
+	left := createTestGroup(t, owner.ID)
+	addMember(t, left.ID, owner.ID)
+	addMember(t, left.ID, ownerLeft.ID)
+	if err := Instance.Where("group_id = ? AND member_id = ?", left.ID, owner.ID).Delete(&models.GroupMembership{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	users, err := GetWishlistTransferCandidates(wishlist.ID, owner.ID)
+	if err != nil {
+		t.Fatalf("GetWishlistTransferCandidates: %v", err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, user := range users {
+		got[user.ID] = true
+		if user.Password != nil {
+			t.Errorf("user %v isn't redacted", user.ID)
+		}
+	}
+	if len(users) != 2 || !got[collaborator.ID] || !got[member.ID] {
+		t.Errorf("candidates = %v, want only the collaborator and the group member", got)
+	}
+
+	for name, c := range map[string]struct {
+		user models.User
+		want bool
+	}{
+		"collaborator":          {collaborator, true},
+		"group member":          {member, true},
+		"stranger":              {stranger, false},
+		"deleted collaborator":  {deletedCollaborator, false},
+		"disabled collaborator": {disabledCollaborator, false},
+		"deleted membership":    {deletedMember, false},
+		"group the owner left":  {ownerLeft, false},
+		"the owner":             {owner, false},
+	} {
+		if ok, err := IsWishlistTransferCandidate(wishlist.ID, owner.ID, c.user.ID); err != nil || ok != c.want {
+			t.Errorf("%s: IsWishlistTransferCandidate = %v (%v), want %v", name, ok, err, c.want)
+		}
+	}
+}
+
+func TestTransferWishlist(t *testing.T) {
+	setupTestDB(t)
+	owner, newOwner := createTestUser(t), createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	collab := models.WishlistCollaborator{UserID: newOwner.ID, WishlistID: wishlist.ID, Enabled: true}
+	collab.ID = uuid.New()
+	if err := CreateWishlistCollaboratorInDB(collab); err != nil {
+		t.Fatalf("CreateWishlistCollaboratorInDB: %v", err)
+	}
+
+	if err := TransferWishlist(wishlist.ID, owner.ID, newOwner.ID); err != nil {
+		t.Fatalf("TransferWishlist: %v", err)
+	}
+	if got, err := GetWishlistOwner(wishlist.ID); err != nil || got != newOwner.ID {
+		t.Errorf("owner = %v (%v), want %v", got, err, newOwner.ID)
+	}
+	if ok, err := VerifyWishlistCollaboratorToWishlist(wishlist.ID, owner.ID); err != nil || !ok {
+		t.Errorf("former owner a collaborator = %v (%v), want true", ok, err)
+	}
+	if ok, err := VerifyWishlistCollaboratorToWishlist(wishlist.ID, newOwner.ID); err != nil || ok {
+		t.Errorf("new owner still a collaborator = %v (%v), want false", ok, err)
+	}
+
+	// Only the owner can hand it over.
+	if err := TransferWishlist(wishlist.ID, owner.ID, createTestUser(t).ID); !errors.Is(err, ErrWishlistNotFound) {
+		t.Errorf("transfer by the former owner = %v, want ErrWishlistNotFound", err)
+	}
+}
+
+// Each step failing rolls the whole transfer back.
+func TestTransferWishlistFailures(t *testing.T) {
+	cases := []struct{ name, kind, table string }{
+		{"owner", "update", "wishlists"},
+		{"new owner's collaboration", "update", "wishlist_collaborators"},
+		{"former owner's collaboration", "create", "wishlist_collaborators"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+			owner, newOwner := createTestUser(t), createTestUser(t)
+			wishlist := createTestWishlist(t, owner.ID)
+			injectFault(t, tc.kind, tc.table, 0)
+			if err := TransferWishlist(wishlist.ID, owner.ID, newOwner.ID); err == nil {
+				t.Fatal("TransferWishlist succeeded despite the fault")
+			}
+			if got, err := GetWishlistOwner(wishlist.ID); err != nil || got != owner.ID {
+				t.Errorf("owner = %v (%v), want it unchanged", got, err)
+			}
+		})
+	}
+}
+
+func TestGetWishlistGroupsWithoutMemberFailure(t *testing.T) {
+	setupTestDB(t)
+	injectFault(t, "query", "groups", 0)
+	if _, err := GetWishlistGroupsWithoutMember(uuid.New(), uuid.New(), uuid.New()); err == nil {
+		t.Error("GetWishlistGroupsWithoutMember succeeded despite the fault")
+	}
+}

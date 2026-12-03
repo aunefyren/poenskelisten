@@ -110,3 +110,8 @@ type WishlistMembershipDeletionRequest struct {
 type WishlistCollaboratorDeletionRequest struct {
 	User uuid.UUID `json:"user_id"`
 }
+
+// WishlistTransferRequest hands a wishlist to the user User.
+type WishlistTransferRequest struct {
+	User uuid.UUID `json:"user_id"`
+}

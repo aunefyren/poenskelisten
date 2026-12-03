@@ -291,6 +291,8 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.POST("/wishlists/:wishlist_id/collaborate", controllers.APICollaborateWishlist)
 			auth.POST("/wishlists/:wishlist_id/remove", controllers.RemoveFromWishlist)
 			auth.POST("/wishlists/:wishlist_id/un-collaborate", controllers.APIUnCollaborateWishlist)
+			auth.POST("/wishlists/:wishlist_id/transfer", controllers.APITransferWishlist)
+			auth.GET("/wishlists/:wishlist_id/transfer-candidates", controllers.APIGetWishlistTransferCandidates)
 			auth.POST("/wishlists/:wishlist_id", controllers.APIUpdateWishlist)
 
 			auth.GET("/wishlists/:wishlist_id/categories", controllers.APIGetWishlistCategories)
