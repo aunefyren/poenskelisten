@@ -40,6 +40,7 @@ var boundRequestTypes = map[string]reflect.Type{
 	"models.UpdateCurrencyRequest":               reflect.TypeOf(models.UpdateCurrencyRequest{}),
 	"models.UserAdminRequest":                    reflect.TypeOf(models.UserAdminRequest{}),
 	"models.UserCreationRequest":                 reflect.TypeOf(models.UserCreationRequest{}),
+	"models.UserLanguageRequest":                 reflect.TypeOf(models.UserLanguageRequest{}),
 	"models.UserUpdatePasswordRequest":           reflect.TypeOf(models.UserUpdatePasswordRequest{}),
 	"models.UserUpdateRequest":                   reflect.TypeOf(models.UserUpdateRequest{}),
 	"models.WishClaimCreationRequest":            reflect.TypeOf(models.WishClaimCreationRequest{}),

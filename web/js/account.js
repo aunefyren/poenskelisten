@@ -12,6 +12,11 @@ function load_page(result) {
             var first_name = login_data.data.first_name
             var last_name = login_data.data.last_name
             var user_id = login_data.data.id
+            var userLanguage = login_data.data.language || "";
+            if(!isAvailableLanguage(userLanguage)) {
+                // A language with no catalog any more is the server's default.
+                userLanguage = "";
+            }
             admin = login_data.data.admin;
             mfa_enrollment_required = login_data.mfa_enrollment_required === true;
         } catch {
@@ -19,6 +24,7 @@ function load_page(result) {
             var first_name = ""
             var last_name = ""
             var user_id = 0;
+            var userLanguage = "";
             admin = false;
         }
 
@@ -29,6 +35,7 @@ function load_page(result) {
         var first_name = ""
         var last_name = ""
         var user_id = 0;
+        var userLanguage = "";
     }
 
     try {
@@ -64,34 +71,51 @@ function load_page(result) {
                         <form action="" class="icon-border" style="margin: 0 1em;" data-on-submit="send_update">
 
                             <label id="form-input-icon" for="email"></label>
-                            <input type="email" name="email" id="email" placeholder="Email" value="" required/>
+                            <input type="email" name="email" id="email" placeholder="${t("Email")}" value="" required/>
 
                             <div id="credential-section">
                                 <input class="clickable" data-on-click="change_password_toggle" style="margin-top: 2em;" type="checkbox" id="password-toggle" name="password-toggle" value="confirm" >
-                                <label for="password-toggle" class="clickable">Change my password.</label><br>
+                                <label for="password-toggle" class="clickable">${t("Change my password.")}</label><br>
 
                                 <div id="change-password-box" style="display:none;">
 
                                     <label id="form-input-icon" for="password"></label>
-                                    <input type="password" name="password" id="password" placeholder="New password" />
+                                    <input type="password" name="password" id="password" placeholder="${t("New password")}" />
 
                                     <label id="form-input-icon" for="password_repeat"></label>
-                                    <input type="password" name="password_repeat" id="password_repeat" placeholder="Repeat the password" />
+                                    <input type="password" name="password_repeat" id="password_repeat" placeholder="${t("Repeat the password")}" />
 
                                 </div>
                             </div>
 
-                            <label id="form-input-icon" for="new_profile_image" style="margin-top: 2em;">Replace profile image:</label>
+                            <label id="form-input-icon" for="new_profile_image" style="margin-top: 2em;">${t("Replace profile image:")}</label>
                             <input type="file" name="new_profile_image" id="new_profile_image" placeholder="" value="" accept="image/png, image/jpeg" />
 
                             <div id="password-original-section">
                                 <label id="form-input-icon" for="password_original"></label>
-                                <input type="password" name="password_original" id="password_original" placeholder="Your current password" required />
+                                <input type="password" name="password_original" id="password_original" placeholder="${t("Your current password")}" required />
                             </div>
 
-                            <button id="update-button" style="margin-top: 2em;" type="submit" href="/">Update account</button>
+                            <button id="update-button" style="margin-top: 2em;" type="submit" href="/">${t("Update account")}</button>
 
                         </form>
+
+                    </div>
+
+                    <div class="module" id="language-module">
+
+                        <div class="module color-invert" id="" style="">
+                            <hr>
+                        </div>
+
+                        <b><p style="font-size: 1.25em;">${t("Language")}</p></b>
+                        <p style="margin: 0 1em;">${t("The language of the pages and of the e-mails you receive, on every device you sign in on.")}</p>
+
+                        <div style="margin: 1em;">
+                            <select id="language-select" aria-label="${t("Language")}" ${onChange("saveUserLanguage")}>
+                                ${languageOptionsHTML(userLanguage, t("Server default ({language})", {language: languageName(I18N_DEFAULT_LANGUAGE)}))}
+                            </select>
+                        </div>
 
                     </div>
 
@@ -101,7 +125,7 @@ function load_page(result) {
                             <hr>
                         </div>
 
-                        <b><p style="font-size: 1.25em;">Two-factor authentication</p></b>
+                        <b><p style="font-size: 1.25em;">${t("Two-factor authentication")}</p></b>
                         <p id="mfa-status" style="margin: 0 1em;">...</p>
 
                         <div id="mfa-action" style="margin: 1em;"></div>
@@ -114,11 +138,11 @@ function load_page(result) {
                             <hr>
                         </div>
 
-                        <b><p style="font-size: 1.25em;">Sessions</p></b>
-                        <p style="margin: 0 1em;">Signed in on another device you no longer use? Sign out everywhere.</p>
+                        <b><p style="font-size: 1.25em;">${t("Sessions")}</p></b>
+                        <p style="margin: 0 1em;">${t("Signed in on another device you no longer use? Sign out everywhere.")}</p>
 
                         <div style="margin: 1em;">
-                            <button type="button" style="padding: 0.75em 1em;" data-on-click="logoutAllDevices">Sign out of all devices</button>
+                            <button type="button" style="padding: 0.75em 1em;" data-on-click="logoutAllDevices">${t("Sign out of all devices")}</button>
                         </div>
 
                     </div>
@@ -129,8 +153,8 @@ function load_page(result) {
                             <hr>
                         </div>
 
-                        <b><p style="font-size: 1.25em;">Connected apps</p></b>
-                        <p style="margin: 0 1em;">Apps you've allowed to access your account.</p>
+                        <b><p style="font-size: 1.25em;">${t("Connected apps")}</p></b>
+                        <p style="margin: 0 1em;">${t("Apps you've allowed to access your account.")}</p>
 
                         <div id="connected-apps-list" style="margin: 1em;"></div>
 
@@ -140,7 +164,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Your very own page...';
+    document.getElementById('card-header').innerHTML = t("Your very own page...");
     clearResponse();
 
     if(result !== false) {
@@ -150,8 +174,8 @@ function load_page(result) {
             // Under enforcement the rest of the API is blocked until the user
             // enrolls, so skip the profile calls (they would 403) and take the
             // user straight to enrollment.
-            error("Your administrator requires two-factor authentication. Please set it up to continue.");
-            document.getElementById("mfa-status").innerHTML = "Required by your administrator, but not yet set up.";
+            error(t("Your administrator requires two-factor authentication. Please set it up to continue."));
+            document.getElementById("mfa-status").innerHTML = t("Required by your administrator, but not yet set up.");
             mfaEnroll();
         } else {
             GetUserData(user_id);
@@ -204,7 +228,7 @@ function placeConnectedApps(apps) {
         return;
     }
     if(!apps || apps.length === 0) {
-        container.innerHTML = `<p style="font-size: 0.9em;">No apps connected.</p>`;
+        container.innerHTML = `<p style="font-size: 0.9em;">${t("No apps connected.")}</p>`;
         return;
     }
 
@@ -213,13 +237,13 @@ function placeConnectedApps(apps) {
         var app = apps[i];
         var scopeItems = "";
         for(var j = 0; j < app.scopes.length; j++) {
-            scopeItems += `<li>${escapeAccount(app.scopes[j].description)}</li>`;
+            scopeItems += `<li>${escapeAccount(translateAPIMessage(app.scopes[j].description))}</li>`;
         }
         html += `
             <div style="border: 1px solid; border-radius: 0.5em; padding: 0.75em; margin-bottom: 0.5em; text-align: left;">
                 <b>${escapeAccount(app.client_name)}</b>
                 <ul style="margin: 0.4em 0; padding-left: 1.2em; font-size: 0.85em;">${scopeItems}</ul>
-                <button type="button" style="padding: 0.5em 1em;" ${onClick('revokeConnectedApp', String(escapeAccount(app.client_id)))}>Disconnect</button>
+                <button type="button" style="padding: 0.5em 1em;" ${onClick('revokeConnectedApp', String(escapeAccount(app.client_id)))}>${t("Disconnect")}</button>
             </div>
         `;
     }
@@ -227,7 +251,7 @@ function placeConnectedApps(apps) {
 }
 
 function revokeConnectedApp(clientID) {
-    if(!confirm("Disconnect this app? It will lose access to your account.")) {
+    if(!confirm(t("Disconnect this app? It will lose access to your account."))) {
         return;
     }
 
@@ -238,13 +262,13 @@ function revokeConnectedApp(clientID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e + ' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 getConnectedApps();
             }
         }
@@ -265,14 +289,14 @@ function renderMFASection(enabled) {
     }
 
     if(enabled) {
-        statusEl.innerHTML = "Enabled. Your account is protected by an authenticator app.";
+        statusEl.innerHTML = t("Enabled. Your account is protected by an authenticator app.");
         actionEl.innerHTML = `
-            <button id="mfa-disable-button" data-on-click="renderMFADisable" type="button" style="padding: 0.75em 1em;">Disable two-factor authentication</button>
+            <button id="mfa-disable-button" data-on-click="renderMFADisable" type="button" style="padding: 0.75em 1em;">${t("Disable two-factor authentication")}</button>
         `;
     } else {
-        statusEl.innerHTML = "Disabled. Add an authenticator app for extra protection.";
+        statusEl.innerHTML = t("Disabled. Add an authenticator app for extra protection.");
         actionEl.innerHTML = `
-            <button id="mfa-enable-button" data-on-click="mfaEnroll" type="button" style="padding: 0.75em 1em;">Enable two-factor authentication</button>
+            <button id="mfa-enable-button" data-on-click="mfaEnroll" type="button" style="padding: 0.75em 1em;">${t("Enable two-factor authentication")}</button>
         `;
     }
 }
@@ -286,12 +310,12 @@ function mfaEnroll() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 renderMFAActivate(result.secret, result.otpauth_url, result.qr_code);
             }
@@ -314,24 +338,24 @@ function renderMFAActivate(secret, otpauthURL, qrCode) {
 
     var qrHTML = "";
     if(qrCode) {
-        qrHTML = `<img src="${qrCode}" alt="Scan this QR code with your authenticator app" style="width: 12em; height: 12em; max-width: 100%; margin: 0.5em auto; display: block; image-rendering: pixelated;">`;
+        qrHTML = `<img src="${qrCode}" alt="${t("Scan this QR code with your authenticator app")}" style="width: 12em; height: 12em; max-width: 100%; margin: 0.5em auto; display: block; image-rendering: pixelated;">`;
     }
 
     actionEl.innerHTML = `
-        <p style="margin-bottom: 0.5em;">1. Scan this QR code with your authenticator app:</p>
+        <p style="margin-bottom: 0.5em;">${t("1. Scan this QR code with your authenticator app:")}</p>
         ${qrHTML}
-        <p style="margin: 0.5em 0; font-size: 0.85em;">Can't scan it? Enter this key manually:</p>
+        <p style="margin: 0.5em 0; font-size: 0.85em;">${t("Can't scan it? Enter this key manually:")}</p>
         <p style="font-family: monospace; word-break: break-all; font-size: 1.1em;" id="mfa-secret">${secret}</p>
-        <p style="word-break: break-all; font-size: 0.8em;"><a href="${otpauthURL}">Open in authenticator app</a></p>
+        <p style="word-break: break-all; font-size: 0.8em;"><a href="${otpauthURL}">${t("Open in authenticator app")}</a></p>
 
         <form action="" class="icon-border" style="margin-top: 1em;" data-on-submit="mfaActivate">
-            <p style="margin-bottom: 0.5em;">2. Enter the 6-digit code to confirm:</p>
+            <p style="margin-bottom: 0.5em;">${t("2. Enter the 6-digit code to confirm:")}</p>
             <label id="form-input-icon" for="mfa_activate_code"></label>
-            <input type="text" name="mfa_activate_code" id="mfa_activate_code" placeholder="6-digit code" autocomplete="one-time-code" inputmode="numeric" required/>
-            <button id="mfa-activate-button" type="submit" style="padding: 0.75em 1em;">Confirm and enable</button>
+            <input type="text" name="mfa_activate_code" id="mfa_activate_code" placeholder="${t("6-digit code")}" autocomplete="one-time-code" inputmode="numeric" required/>
+            <button id="mfa-activate-button" type="submit" style="padding: 0.75em 1em;">${t("Confirm and enable")}</button>
         </form>
 
-        <p style="margin-top: 0.5em; font-size: 0.8em; cursor: pointer;"><a data-on-click="renderMFASection" data-click-args="[false]">Cancel</a></p>
+        <p style="margin-top: 0.5em; font-size: 0.8em; cursor: pointer;"><a data-on-click="renderMFASection" data-click-args="[false]">${t("Cancel")}</a></p>
     `;
 }
 
@@ -348,21 +372,21 @@ function mfaActivate() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 try {
                     document.getElementById("mfa_activate_code").value = "";
                 } catch(e) {
                     console.log(e)
                 }
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 if(result.recovery_codes && result.recovery_codes.length) {
-                    document.getElementById("mfa-status").innerHTML = "Enabled. Save your recovery codes below.";
+                    document.getElementById("mfa-status").innerHTML = t("Enabled. Save your recovery codes below.");
                     showRecoveryCodes(result.recovery_codes);
                 } else {
                     // Recovery codes are disabled by the administrator.
@@ -370,7 +394,7 @@ function mfaActivate() {
                 }
             }
         } else {
-            info("Enabling two-factor authentication...");
+            info(t("Enabling two-factor authentication..."));
         }
     };
     xhttp.withCredentials = true;
@@ -396,12 +420,12 @@ function showRecoveryCodes(codes) {
     }
 
     actionEl.innerHTML = `
-        <p style="margin-bottom: 0.5em;"><b>Save these recovery codes.</b> Each can be used once if you lose access to your authenticator. They won't be shown again.</p>
+        <p style="margin-bottom: 0.5em;"><b>${t("Save these recovery codes.")}</b> ${t("Each can be used once if you lose access to your authenticator. They won't be shown again.")}</p>
         <div id="mfa-recovery-codes" style="margin: 0.5em auto; padding: 0.5em; border: 1px solid; max-width: 14em; text-align: center;">
             ${codesHTML}
         </div>
         <br>
-        <button type="button" data-on-click="renderMFASection" data-click-args="[true]" style="padding: 0.75em 1em;">I've saved my codes</button>
+        <button type="button" data-on-click="renderMFASection" data-click-args="[true]" style="padding: 0.75em 1em;">${t("I've saved my codes")}</button>
     `;
 }
 
@@ -414,18 +438,18 @@ function renderMFADisable() {
 
     actionEl.innerHTML = `
         <form action="" class="icon-border" data-on-submit="mfaDisable">
-            <p style="margin-bottom: 0.5em;">Confirm your password and a current code to disable two-factor authentication.</p>
+            <p style="margin-bottom: 0.5em;">${t("Confirm your password and a current code to disable two-factor authentication.")}</p>
 
             <label id="form-input-icon" for="mfa_disable_password"></label>
-            <input type="password" name="mfa_disable_password" id="mfa_disable_password" placeholder="Your current password" required/>
+            <input type="password" name="mfa_disable_password" id="mfa_disable_password" placeholder="${t("Your current password")}" required/>
 
             <label id="form-input-icon" for="mfa_disable_code"></label>
-            <input type="text" name="mfa_disable_code" id="mfa_disable_code" placeholder="Authenticator or recovery code" autocomplete="one-time-code" required/>
+            <input type="text" name="mfa_disable_code" id="mfa_disable_code" placeholder="${t("Authenticator or recovery code")}" autocomplete="one-time-code" required/>
 
-            <button id="mfa-disable-confirm-button" type="submit" style="padding: 0.75em 1em;">Disable</button>
+            <button id="mfa-disable-confirm-button" type="submit" style="padding: 0.75em 1em;">${t("Disable")}</button>
         </form>
 
-        <p style="margin-top: 0.5em; font-size: 0.8em; cursor: pointer;"><a data-on-click="renderMFASection" data-click-args="[true]">Cancel</a></p>
+        <p style="margin-top: 0.5em; font-size: 0.8em; cursor: pointer;"><a data-on-click="renderMFASection" data-click-args="[true]">${t("Cancel")}</a></p>
     `;
 }
 
@@ -443,18 +467,18 @@ function mfaDisable() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 renderMFASection(false);
             }
         } else {
-            info("Disabling two-factor authentication...");
+            info(t("Disabling two-factor authentication..."));
         }
     };
     xhttp.withCredentials = true;
@@ -467,7 +491,7 @@ function mfaDisable() {
 
 // Revoke every session for the current user and return to login.
 function logoutAllDevices() {
-    if(!confirm("Sign out of all devices? You'll need to log in again everywhere.")) {
+    if(!confirm(t("Sign out of all devices? You'll need to log in again everywhere."))) {
         return;
     }
 
@@ -509,7 +533,7 @@ function send_update() {
     if(new_profile_image) {
 
         if(new_profile_image.size > 10000000) {
-            error("Image exceeds 10MB size limit.")
+            error(t("Image exceeds 10MB size limit."))
             return;
         }
 
@@ -559,17 +583,17 @@ function send_update_two(form_data) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message);
+                success(translateAPIMessage(result.message));
 
                 if(result.verified) {
                     location.reload();
@@ -580,7 +604,7 @@ function send_update_two(form_data) {
             }
 
         } else {
-            info("Updating account...");
+            info(t("Updating account..."));
         }
     };
     xhttp.withCredentials = true;
@@ -602,13 +626,13 @@ function GetProfileImage(userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -645,13 +669,13 @@ function GetUserData(userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -681,19 +705,19 @@ function PlaceUserData(user_object) {
         var date = new Date(Date.parse(user_object.created_at));
         var date_string = GetDateString(date)
     } catch(e) {
-        var date_string = "Error"
+        var date_string = t("Error")
         console.log("Join date error: " + e)
     }
 
-    document.getElementById("join_date").innerHTML = "Joined: " + date_string
+    document.getElementById("join_date").innerHTML = t("Joined: {date}", {date: date_string})
 
     if(user_object.admin) {
-        var admin_string = "Yes"
+        var admin_string = t("Yes")
     } else {
-        var admin_string = "No"
+        var admin_string = t("No")
     }
 
-    document.getElementById("user_admin").innerHTML = "Administrator: " + admin_string
+    document.getElementById("user_admin").innerHTML = t("Administrator: {answer}", {answer: admin_string})
 
     if(user_object.auth_source === 'oidc') {
         // OIDC accounts have no local password and no local MFA; those are managed
@@ -715,7 +739,7 @@ function PlaceUserData(user_object) {
 // still be submitted (for the profile image).
 function applyOIDCAccountUI() {
     var providerName = escapeHTML(OIDC_PROVIDER_NAME);
-    showAccountNote("You sign in with <b>" + providerName + "</b>. Your email, password and two-factor authentication are managed there, so they can't be changed here.");
+    showAccountNote(t("You sign in with {provider}. Your email, password and two-factor authentication are managed there, so they can't be changed here.", {provider: "<b>" + providerName + "</b>"}));
 
     var credentialSection = document.getElementById("credential-section");
     if(credentialSection) {
@@ -744,7 +768,7 @@ function applyOIDCAccountUI() {
 // password is still asked for to confirm profile changes.
 function applyLocalLoginDisabledAccountUI() {
     var providerName = escapeHTML(OIDC_PROVIDER_NAME);
-    showAccountNote("Password login is turned off on this server; you sign in with <b>" + providerName + "</b>. Two-factor authentication is managed there. Your current password is still needed to save changes here.");
+    showAccountNote(t("Password login is turned off on this server; you sign in with {provider}. Two-factor authentication is managed there. Your current password is still needed to save changes here.", {provider: "<b>" + providerName + "</b>"}));
 
     var credentialSection = document.getElementById("credential-section");
     if(credentialSection) {
@@ -766,15 +790,45 @@ function showMFAManagedByProvider() {
     var mfaStatus = document.getElementById("mfa-status");
     var mfaAction = document.getElementById("mfa-action");
     if(mfaStatus) {
-        mfaStatus.innerHTML = "Managed by " + escapeHTML(OIDC_PROVIDER_NAME) + ".";
+        mfaStatus.innerHTML = t("Managed by {provider}.", {provider: escapeHTML(OIDC_PROVIDER_NAME)});
     }
     if(mfaAction) {
         mfaAction.innerHTML = "";
     }
 }
 
+// Save the language picked on this page in the user's account, then show the
+// page in it. The empty choice goes back to the server's default.
+function saveUserLanguage() {
+    var language = this.value;
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            var result;
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e + ' - Response: ' + this.responseText);
+                error(t("Could not reach API."));
+                return;
+            }
+            if(result.error) {
+                error(translateAPIMessage(result.error));
+                return;
+            }
+            switchLanguage(result.language, true);
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "auth/users/language");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(JSON.stringify({language: language}));
+}
+
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
+    saveUserLanguage,
     revokeConnectedApp,
     renderMFASection,
     mfaEnroll,

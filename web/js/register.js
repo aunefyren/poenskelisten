@@ -17,11 +17,11 @@ function load_page(result) {
                     <div class="module">
                     
                         <div class="title">
-                            Register
+                            ${t("Register")}
                         </div>
 
                         <div class="text-body">
-                            Did you get an invitation?
+                            ${t("Did you get an invitation?")}
                         </div>
 
                         <br>
@@ -31,38 +31,42 @@ function load_page(result) {
                             <form action="" class="icon-border" data-on-submit="send_registration">
 
                                 <label id="form-input-icon" for="email"></label>
-                                <input type="email" name="email" id="email" placeholder="Email" required/>
+                                <input type="email" name="email" id="email" placeholder="${t("Email")}" required/>
 
                                 <label id="form-input-icon" for="first_name"></label>
-                                <input type="text" name="first_name" id="first_name" placeholder="First name" required/>
+                                <input type="text" name="first_name" id="first_name" placeholder="${t("First name")}" required/>
 
                                 <label id="form-input-icon" for="last_name"></label>
-                                <input type="text" name="last_name" id="last_name" placeholder="Last name" required/>
+                                <input type="text" name="last_name" id="last_name" placeholder="${t("Last name")}" required/>
 
                                 <label id="form-input-icon" for="password"></label>
-                                <input type="password" name="password" id="password" placeholder="Password" required/>
+                                <input type="password" name="password" id="password" placeholder="${t("Password")}" required/>
 
                                 <label id="form-input-icon" for="password_repeat"></label>
-                                <input type="password" name="password_repeat" id="password_repeat" placeholder="Repeat the password" required/>
+                                <input type="password" name="password_repeat" id="password_repeat" placeholder="${t("Repeat the password")}" required/>
 
                                 <label id="form-input-icon" for="invitation_code"></label>
-                                <input type="text" name="invitation_code" id="invitation_code" placeholder="Invitation code" required/>
+                                <input type="text" name="invitation_code" id="invitation_code" placeholder="${t("Invitation code")}" required/>
                                 
                                 <input class="clickable" style="margin-top: 2em;" type="checkbox" id="confirm" name="confirm" value="confirm" required>
-                                <label for="confirm" class="clickable"> I confirm that {{.appName}} can store relevant information about me and that I am atleast thirteen years of age.</label><br>
+                                <label for="confirm" class="clickable"> ${t("I confirm that {appName} can store relevant information about me and that I am at least thirteen years of age.", {appName: `{{.appName}}`})}</label><br>
 
-                                <button id="register-button" type="submit" href="/">Register</button>
+                                <button id="register-button" type="submit" href="/">${t("Register")}</button>
 
                             </form>
                         </div>
                         
                     </div>
 
+                    <div class="module">
+                        ${languagePickerHTML()}
+                    </div>
+
                 </div>
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Tell me more about yourself.';
+    document.getElementById('card-header').innerHTML = t("Tell me more about yourself.");
     clearResponse();
     showLoggedOutMenu();
 }
@@ -77,24 +81,24 @@ function load_page_oidc_only() {
                     <div class="module">
 
                         <div class="title">
-                            Register
+                            ${t("Register")}
                         </div>
 
                         <div class="text-body">
-                            Accounts on this server are managed by ` + providerName + `. Log in with ` + providerName + ` instead; if you're allowed access, your account is set up automatically or by an administrator.
+                            ${t("Accounts on this server are managed by {provider}. Log in with {provider} instead; if you're allowed access, your account is set up automatically or by an administrator.", {provider: providerName})}
                         </div>
 
                         <br>
                         <br>
 
                         <div class="action-block">
-                            <button type="button" data-on-click="navigateTo" data-click-args="[&quot;/login&quot;]">Go to login</button>
+                            <button type="button" data-on-click="navigateTo" data-click-args="[&quot;/login&quot;]">${t("Go to login")}</button>
                         </div>
 
                     </div>
                 </div>
     `;
-    document.getElementById('card-header').innerHTML = 'Tell me more about yourself.';
+    document.getElementById('card-header').innerHTML = t("Tell me more about yourself.");
     clearResponse();
     showLoggedOutMenu();
 }
@@ -127,19 +131,19 @@ function send_registration() {
                 result = JSON.parse(this.responseText);
             } catch (e) {
                 console.log(e + ' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 clear_data();
                 return;
             }
 
             if (result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 clear_data();
 
             } else {
 
-                success(result.message + " Redirecting to login...");
+                success(t("{message} Redirecting to login...", {message: translateAPIMessage(result.message)}));
                 window.setTimeout(function () {
                     navigateTo("/login");
                 }, 1500);
@@ -149,7 +153,7 @@ function send_registration() {
             }
 
         } else {
-            info("Registering...");
+            info(t("Registering..."));
         }
     };
     xhttp.withCredentials = true;

@@ -12,11 +12,15 @@ function load_page(result) {
             <div class="module" id="change_action">
             </div>
 
+            <div class="module" id="language-choice">
+            </div>
+
         </div>
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'What\'s the password?';
+    document.getElementById("language-choice").innerHTML = languagePickerHTML();
+    document.getElementById('card-header').innerHTML = t("What's the password?");
     clearResponse();
 
     var reset_mode = false;
@@ -68,7 +72,7 @@ function load_page(result) {
         clearResponse();
         action_login();
         if(errorMessage) {
-            error(errorMessage);
+            error(translateAPIMessage(errorMessage));
         }
     } else if(mfaToken) {
         clearResponse();
@@ -80,7 +84,7 @@ function load_page(result) {
         clearResponse();
         action_login();
         if(errorMessage) {
-            error(errorMessage);
+            error(translateAPIMessage(errorMessage));
         }
     }
 }
@@ -99,11 +103,11 @@ function action_login() {
 
     var html = `
     <div class="title">
-        Log in
+        ${t("Log in")}
     </div>
 
     <div class="text-body">
-        To make a wish you need to login...
+        ${t("To make a wish you need to login...")}
     </div>
 
     <br>
@@ -113,12 +117,12 @@ function action_login() {
         <form action="" class="icon-border" data-on-submit="send_log_in">
 
             <label id="form-input-icon" for="email"></label>
-            <input type="email" name="email" id="email" value="` + email + `" placeholder="Email" required/>
+            <input type="email" name="email" id="email" value="` + email + `" placeholder="${t("Email")}" required/>
 
             <label id="form-input-icon" for="password"></label>
-            <input type="password" name="password" id="password" placeholder="Password" required/>
+            <input type="password" name="password" id="password" placeholder="${t("Password")}" required/>
 
-            <button id="log-in-button" type="submit" href="/">Log in</button>
+            <button id="log-in-button" type="submit" href="/">${t("Log in")}</button>
 
         </form>
 
@@ -127,7 +131,7 @@ function action_login() {
     `;
 
     var html2 = `
-    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_newpassword">I forgot my password!</i>
+    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_newpassword">${t("I forgot my password!")}</i>
     `;
 
     document.getElementById("action").innerHTML = html;
@@ -141,21 +145,21 @@ function action_login() {
 function action_login_oidc_only() {
     var providerName = escapeHTML(OIDC_PROVIDER_NAME);
 
-    document.getElementById('card-header').innerHTML = 'Welcome!';
+    document.getElementById('card-header').innerHTML = t("Welcome!");
     document.getElementById("action").innerHTML = `
     <div class="title">
-        Log in
+        ${t("Log in")}
     </div>
 
     <div class="text-body">
-        This server uses ` + providerName + ` for sign-in.
+        ${t("This server uses {provider} for sign-in.", {provider: providerName})}
     </div>
 
     <br>
     <br>
 
     <div class="action-block">
-        <button type="button" id="log-in-button" ${onClick('startOIDCLogin')}>Log in with ` + providerName + `</button>
+        <button type="button" id="log-in-button" ${onClick('startOIDCLogin')}>${t("Log in with {provider}", {provider: providerName})}</button>
     </div>
     `;
     document.getElementById("change_action").innerHTML = "";
@@ -188,10 +192,10 @@ function renderOIDCLoginOption() {
                 return;
             }
 
-            var providerName = escapeHTML(result.provider_name || "single sign-on");
+            var providerName = escapeHTML(result.provider_name || t("single sign-on"));
             container.innerHTML = `
-                <div class="text-body" style="font-size: 0.8em; margin-bottom: 0.5em;">or</div>
-                <button type="button" style="padding: 0.75em 1em;" ${onClick('startOIDCLogin')}>Log in with ${providerName}</button>
+                <div class="text-body" style="font-size: 0.8em; margin-bottom: 0.5em;">${t("or")}</div>
+                <button type="button" style="padding: 0.75em 1em;" ${onClick('startOIDCLogin')}>${t("Log in with {provider}", {provider: providerName})}</button>
             `;
         }
     };
@@ -212,11 +216,11 @@ function action_newpassword() {
 
     var html = `
     <div class="title">
-        Reset password
+        ${t("Reset password")}
     </div>
 
     <div class="text-body">
-        It's okay to forget.
+        ${t("It's okay to forget.")}
     </div>
 
     <br>
@@ -226,16 +230,16 @@ function action_newpassword() {
         <form action="" class="icon-border" data-on-submit="reset_password_request">
 
             <label id="form-input-icon" for="email"></label>
-            <input type="email" name="email" id="email" value="` + email + `" placeholder="Email" required/>
+            <input type="email" name="email" id="email" value="` + email + `" placeholder="${t("Email")}" required/>
 
-            <button id="reset-button" type="submit" href="/">Reset password</button>
+            <button id="reset-button" type="submit" href="/">${t("Reset password")}</button>
 
         </form>
     </div>
     `;
 
     var html2 = `
-    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_login">Log in!</i>
+    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_login">${t("Log in!")}</i>
     `;
 
     document.getElementById("action").innerHTML = html;
@@ -249,11 +253,11 @@ function action_resetpassword(reset_code) {
 
     var html = `
     <div class="title">
-        Change password
+        ${t("Change password")}
     </div>
 
     <div class="text-body">
-        Pick something you'll remember this time.
+        ${t("Pick something you'll remember this time.")}
     </div>
 
     <br>
@@ -263,21 +267,21 @@ function action_resetpassword(reset_code) {
         <form action="" class="icon-border" data-on-submit="reset_password">
 
             <label id="form-input-icon" for="password"></label>
-            <input type="password" name="password" id="password" placeholder="New password" />
+            <input type="password" name="password" id="password" placeholder="${t("New password")}" />
 
             <label id="form-input-icon" for="password_repeat"></label>
-            <input type="password" name="password_repeat" id="password_repeat" placeholder="Repeat the password" />
+            <input type="password" name="password_repeat" id="password_repeat" placeholder="${t("Repeat the password")}" />
 
             <input type="hidden" name="reset_code" id="reset_code" value="` + reset_code + `" />
 
-            <button id="reset-button" type="submit" href="/">Change password</button>
+            <button id="reset-button" type="submit" href="/">${t("Change password")}</button>
 
         </form>
     </div>
     `;
 
     var html2 = `
-    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_login">Log in!</i>
+    <a style="font-size:0.75em;cursor:pointer;" data-on-click="action_login">${t("Log in!")}</i>
     `;
 
     document.getElementById("action").innerHTML = html;
@@ -305,14 +309,14 @@ function send_log_in(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 clear_data();
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 clear_data();
 
             } else if(result.mfa_required) {
@@ -334,7 +338,7 @@ function send_log_in(){
             }
 
         } else {
-            info("Logging in...");
+            info(t("Logging in..."));
         }
     };
     xhttp.withCredentials = true;
@@ -383,11 +387,11 @@ function action_mfa(mfaToken) {
 
     var html = `
     <div class="title">
-        Two-factor authentication
+        ${t("Two-factor authentication")}
     </div>
 
     <div class="text-body">
-        Enter the code from your authenticator app. You can also use one of your recovery codes.
+        ${t("Enter the code from your authenticator app. You can also use one of your recovery codes.")}
     </div>
 
     <br>
@@ -397,18 +401,18 @@ function action_mfa(mfaToken) {
         <form action="" class="icon-border" data-on-submit="send_mfa_code">
 
             <label id="form-input-icon" for="mfa_code"></label>
-            <input type="text" name="totp" id="mfa_code" placeholder="Authenticator or recovery code" autocomplete="one-time-code" inputmode="text" aria-label="Authentication code" required autofocus/>
+            <input type="text" name="totp" id="mfa_code" placeholder="${t("Authenticator or recovery code")}" autocomplete="one-time-code" inputmode="text" aria-label="${t("Authentication code")}" required autofocus/>
 
             <input type="hidden" name="mfa_token" id="mfa_token" value="` + mfaToken + `" />
 
-            <button id="log-in-button" type="submit" href="/">Verify</button>
+            <button id="log-in-button" type="submit" href="/">${t("Verify")}</button>
 
         </form>
     </div>
     `;
 
     var html2 = `
-    <a style="font-size:0.75em;cursor:pointer;" data-on-click="backToLogin">Back to log in</i>
+    <a style="font-size:0.75em;cursor:pointer;" data-on-click="backToLogin">${t("Back to log in")}</i>
     `;
 
     document.getElementById("action").innerHTML = html;
@@ -435,13 +439,13 @@ function send_mfa_code() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 try {
                     document.getElementById("mfa_code").value = "";
                 } catch(e) {
@@ -463,7 +467,7 @@ function send_mfa_code() {
             }
 
         } else {
-            info("Verifying code...");
+            info(t("Verifying code..."));
         }
     };
     xhttp.withCredentials = true;
@@ -531,25 +535,25 @@ function reset_password_request(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 clear_data();
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 clear_data();
 
             } else {
 
                 // store jwt to cookie
-                success(result.message)
+                success(translateAPIMessage(result.message))
 
             }
 
         } else {
-            info("Sending request...");
+            info(t("Sending request..."));
         }
     };
     xhttp.withCredentials = true;
@@ -581,27 +585,27 @@ function reset_password(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 clear_data();
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 clear_data();
 
             } else {
 
                 // store jwt to cookie
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 clear_data();
                 action_login();
 
             }
 
         } else {
-            info("Changing password...");
+            info(t("Changing password..."));
         }
     };
     xhttp.withCredentials = true;
@@ -619,17 +623,17 @@ function checkResetCode(resetCode){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 clear_data();
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 clear_data();
             } else {
                 if(result.expired) {
-                    error("Reset link has expired.")
+                    error(t("Reset link has expired."))
                     action_login();
                 } else {
                     action_resetpassword(resetCode);

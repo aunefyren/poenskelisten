@@ -49,59 +49,59 @@ function load_page(result) {
         <div class="modules" id="admin-page">
             
             <div class="server-info" id="server-info">
-                <h3 id="server-info-title">Server info</h3>
+                <h3 id="server-info-title">${t("Server info")}</h3>
                 <div id="server-info-body">
-                    <div class="server-info-line"><div class="server-info-title">Loading</div><div class="server-info-value is-muted">…</div></div>
+                    <div class="server-info-line"><div class="server-info-title">${t("Loading")}</div><div class="server-info-value is-muted">…</div></div>
                 </div>
             </div>
 
             <div class="invites" id="invites">
-                <h3 id="invitation-module-title">Invites</h3>
+                <h3 id="invitation-module-title">${t("Invites")}</h3>
                 <div class="invite-list" id="invite-list">
                 </div>
-                <button type="submit" data-on-click="generate_invite" id="generate_invite_button" style=""><img src="assets/plus.svg" class="btn_logo"><p2>Generate</p2></button>
+                <button type="submit" data-on-click="generate_invite" id="generate_invite_button" style=""><img src="assets/plus.svg" class="btn_logo"><p2>${t("Generate")}</p2></button>
             
             </div>
 
             <div class="users-module" id="users-module">
-                <h3 id="users-module-title">Users</h3>
+                <h3 id="users-module-title">${t("Users")}</h3>
                 <div class="invite-list" id="user-list">
                 </div>
             </div>
 
             <div class="currency-module" id="currency-module">
 
-                <h3 id="currency-module-title">Currency</h3>
+                <h3 id="currency-module-title">${t("Currency")}</h3>
 
-                <input type="text" name="currency" id="currency" placeholder="What currency can wishes be listed in?" value="" autocomplete="off" required />
+                <input type="text" name="currency" id="currency" placeholder="${t("What currency can wishes be listed in?")}" value="" autocomplete="off" required />
 
                 <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="currency-padding" name="currency-padding" value="confirm" >
-                <label for="currency-padding" class="clickable">Pad the currency string</label><br>
+                <label for="currency-padding" class="clickable">${t("Pad the currency string")}</label><br>
 
                 <input class="clickable" style="margin-top: 1em;" type="checkbox" id="currency-left" name="currency-left" value="confirm" >
-                <label for="currency-left" class="clickable">Currency on the left side</label><br>
+                <label for="currency-left" class="clickable">${t("Currency on the left side")}</label><br>
 
-                <button type="submit" data-on-click="update_currency" id="update_currency_button" style=""><img src="assets/check.svg" class="btn_logo"><p2>Update</p2></button>
+                <button type="submit" data-on-click="update_currency" id="update_currency_button" style=""><img src="assets/check.svg" class="btn_logo"><p2>${t("Update")}</p2></button>
 
             </div>
 
             <div class="security-module" id="security-module">
 
-                <h3 id="security-module-title">Security</h3>
+                <h3 id="security-module-title">${t("Security")}</h3>
 
                 <input class="clickable" style="margin-top: 0.5em;" type="checkbox" id="mfa-enforced" name="mfa-enforced" value="confirm" >
-                <label for="mfa-enforced" class="clickable">Require all local users to set up two-factor authentication</label><br>
+                <label for="mfa-enforced" class="clickable">${t("Require all local users to set up two-factor authentication")}</label><br>
 
                 <input class="clickable" style="margin-top: 1em;" type="checkbox" id="mfa-recovery-codes" name="mfa-recovery-codes" value="confirm" >
-                <label for="mfa-recovery-codes" class="clickable">Issue recovery codes when users enroll</label><br>
+                <label for="mfa-recovery-codes" class="clickable">${t("Issue recovery codes when users enroll")}</label><br>
 
-                <button type="submit" data-on-click="update_server_settings" id="update_security_button" style=""><img src="assets/check.svg" class="btn_logo"><p2>Update</p2></button>
+                <button type="submit" data-on-click="update_server_settings" id="update_security_button" style=""><img src="assets/check.svg" class="btn_logo"><p2>${t("Update")}</p2></button>
 
             </div>
 
             <div class="oauth-clients-module" id="oauth-clients-module">
 
-                <h3 id="oauth-clients-title">Connected apps</h3>
+                <h3 id="oauth-clients-title">${t("Connected apps")}</h3>
 
                 <div class="oauth-client-list" id="oauth-client-list"></div>
 
@@ -111,7 +111,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Ultimate power';
+    document.getElementById('card-header').innerHTML = t("Ultimate power");
     clearResponse();
 
     if(result !== false) {
@@ -119,7 +119,7 @@ function load_page(result) {
 
         if(!admin) {
             document.getElementById('content').innerHTML = "...";
-            error("You are not an admin.")
+            error(t("You are not an admin."))
         } else {
             get_server_info();
             get_invites();
@@ -144,13 +144,13 @@ function get_server_info() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -184,12 +184,12 @@ function serverInfoRow(label, value, kind) {
 
     if(kind === "bool") {
         chip = value
-            ? '<div class="server-info-value is-on">Enabled</div>'
-            : '<div class="server-info-value is-off">Disabled</div>';
+            ? '<div class="server-info-value is-on">' + t("Enabled") + '</div>'
+            : '<div class="server-info-value is-off">' + t("Disabled") + '</div>';
     } else {
         var text = (value === null || value === undefined) ? "" : String(value);
         if(text.trim() === "") {
-            chip = '<div class="server-info-value is-muted">Not set</div>';
+            chip = '<div class="server-info-value is-muted">' + t("Not set") + '</div>';
         } else if(kind === "warn") {
             chip = '<div class="server-info-value is-warn">' + escapeServerInfo(text) + '</div>';
         } else if(kind === "mono") {
@@ -212,7 +212,7 @@ function pluralUnit(count, unit) {
     if(count === null || count === undefined) {
         return "";
     }
-    return count + " " + unit + (count === 1 ? "" : "s");
+    return formatDuration(count, unit);
 }
 
 function place_server_info(server_info) {
@@ -220,73 +220,73 @@ function place_server_info(server_info) {
 
     // Application
     var application = [
-        serverInfoRow("Name", server_info.app_name, "text"),
-        serverInfoRow("Version", server_info.poenskelisten_version, "text"),
-        serverInfoRow("Environment", server_info.poenskelisten_environment, "text"),
+        serverInfoRow(t("Name"), server_info.app_name, "text"),
+        serverInfoRow(t("Version"), server_info.poenskelisten_version, "text"),
+        serverInfoRow(t("Environment"), server_info.poenskelisten_environment, "text"),
         (server_info.poenskelisten_external_url || "").trim() === ""
-            ? serverInfoRow("External URL", ((server_info.poenskelisten_additional_urls || []).length === 0
-                ? "Not set: login only works from "
-                : "Not set: links and single sign-on use ") + server_info.oauth_issuer, "warn")
-            : serverInfoRow("External URL", server_info.poenskelisten_external_url, "mono"),
-        serverInfoRow("Additional URLs", (server_info.poenskelisten_additional_urls || []).join(", "), "mono"),
-        serverInfoRow("Trusted proxies", (server_info.poenskelisten_trusted_proxies || []).join(", "), "mono"),
-        serverInfoRow("Port", server_info.poenskelisten_port, "text"),
-        serverInfoRow("Timezone", server_info.timezone, "text"),
-        serverInfoRow("Log level", server_info.poenskelisten_log_level, "text")
+            ? serverInfoRow(t("External URL"), ((server_info.poenskelisten_additional_urls || []).length === 0
+                ? t("Not set: login only works from {url}", {url: server_info.oauth_issuer})
+                : t("Not set: links and single sign-on use {url}", {url: server_info.oauth_issuer})), "warn")
+            : serverInfoRow(t("External URL"), server_info.poenskelisten_external_url, "mono"),
+        serverInfoRow(t("Additional URLs"), (server_info.poenskelisten_additional_urls || []).join(", "), "mono"),
+        serverInfoRow(t("Trusted proxies"), (server_info.poenskelisten_trusted_proxies || []).join(", "), "mono"),
+        serverInfoRow(t("Port"), server_info.poenskelisten_port, "text"),
+        serverInfoRow(t("Timezone"), server_info.timezone, "text"),
+        serverInfoRow(t("Log level"), server_info.poenskelisten_log_level, "text")
     ];
     if((server_info.poenskelisten_environment || "").toLowerCase() === "test") {
-        application.push(serverInfoRow("Test email", server_info.poenskelisten_test_email, "mono"));
+        application.push(serverInfoRow(t("Test email"), server_info.poenskelisten_test_email, "mono"));
     }
-    groups.push(serverInfoGroup("Application", application));
+    groups.push(serverInfoGroup(t("Application"), application));
 
     // Database
-    var database = [ serverInfoRow("Type", server_info.database_type, "text") ];
+    var database = [ serverInfoRow(t("Type"), server_info.database_type, "text") ];
     if((server_info.database_type || "").toLowerCase() === "sqlite") {
-        database.push(serverInfoRow("File", server_info.database_location, "mono"));
+        database.push(serverInfoRow(t("File"), server_info.database_location, "mono"));
     } else {
-        database.push(serverInfoRow("Name", server_info.database_name, "text"));
-        database.push(serverInfoRow("Host", server_info.database_host, "mono"));
-        database.push(serverInfoRow("Port", server_info.database_port, "text"));
-        database.push(serverInfoRow("SSL", server_info.database_ssl, "bool"));
+        database.push(serverInfoRow(t("Name"), server_info.database_name, "text"));
+        database.push(serverInfoRow(t("Host"), server_info.database_host, "mono"));
+        database.push(serverInfoRow(t("Port"), server_info.database_port, "text"));
+        database.push(serverInfoRow(t("SSL"), server_info.database_ssl, "bool"));
     }
-    groups.push(serverInfoGroup("Database", database));
+    groups.push(serverInfoGroup(t("Database"), database));
 
     // Email
-    var email = [ serverInfoRow("Status", server_info.smtp_enabled, "bool") ];
+    var email = [ serverInfoRow(t("Status"), server_info.smtp_enabled, "bool") ];
     if(server_info.smtp_enabled) {
-        email.push(serverInfoRow("Host", server_info.smtp_host, "mono"));
-        email.push(serverInfoRow("Port", server_info.smtp_port, "text"));
-        email.push(serverInfoRow("From", server_info.smtp_from, "mono"));
+        email.push(serverInfoRow(t("Host"), server_info.smtp_host, "mono"));
+        email.push(serverInfoRow(t("Port"), server_info.smtp_port, "text"));
+        email.push(serverInfoRow(t("From"), server_info.smtp_from, "mono"));
     }
-    groups.push(serverInfoGroup("Email", email));
+    groups.push(serverInfoGroup(t("Email"), email));
 
     // Single sign-on
-    var sso = [ serverInfoRow("Status", server_info.oidc_enabled, "bool") ];
+    var sso = [ serverInfoRow(t("Status"), server_info.oidc_enabled, "bool") ];
     if(server_info.oidc_enabled) {
-        sso.push(serverInfoRow("Provider", server_info.oidc_provider_name, "text"));
-        sso.push(serverInfoRow("Issuer", server_info.oidc_issuer_url, "mono"));
-        sso.push(serverInfoRow("Client ID", server_info.oidc_client_id, "mono"));
-        sso.push(serverInfoRow("Redirect URL", server_info.oidc_redirect_url, "mono"));
-        sso.push(serverInfoRow("Auto-create users", server_info.oidc_auto_create_users, "bool"));
-        sso.push(serverInfoRow("Password login", server_info.local_login_enabled, "bool"));
+        sso.push(serverInfoRow(t("Provider"), server_info.oidc_provider_name, "text"));
+        sso.push(serverInfoRow(t("Issuer"), server_info.oidc_issuer_url, "mono"));
+        sso.push(serverInfoRow(t("Client ID"), server_info.oidc_client_id, "mono"));
+        sso.push(serverInfoRow(t("Redirect URL"), server_info.oidc_redirect_url, "mono"));
+        sso.push(serverInfoRow(t("Auto-create users"), server_info.oidc_auto_create_users, "bool"));
+        sso.push(serverInfoRow(t("Password login"), server_info.local_login_enabled, "bool"));
     }
-    groups.push(serverInfoGroup("Single sign-on", sso));
+    groups.push(serverInfoGroup(t("Single sign-on"), sso));
 
     // Security
-    groups.push(serverInfoGroup("Security", [
-        serverInfoRow("Require MFA", server_info.mfa_enforced, "bool"),
-        serverInfoRow("Recovery codes", server_info.mfa_recovery_codes_enabled, "bool"),
-        serverInfoRow("Access token lifetime", pluralUnit(server_info.access_token_minutes, "minute"), "text"),
-        serverInfoRow("Login lasts", pluralUnit(server_info.refresh_token_days, "day"), "text")
+    groups.push(serverInfoGroup(t("Security"), [
+        serverInfoRow(t("Require MFA"), server_info.mfa_enforced, "bool"),
+        serverInfoRow(t("Recovery codes"), server_info.mfa_recovery_codes_enabled, "bool"),
+        serverInfoRow(t("Access token lifetime"), pluralUnit(server_info.access_token_minutes, "minute"), "text"),
+        serverInfoRow(t("Login lasts"), pluralUnit(server_info.refresh_token_days, "day"), "text")
     ]));
 
     // AI assistants: registering third-party apps is only possible while MCP is on.
-    var mcp = [ serverInfoRow("Status", server_info.mcp_enabled, "bool") ];
+    var mcp = [ serverInfoRow(t("Status"), server_info.mcp_enabled, "bool") ];
     if(server_info.mcp_enabled) {
-        mcp.push(serverInfoRow("Endpoint", server_info.mcp_endpoint, "mono"));
+        mcp.push(serverInfoRow(t("Endpoint"), server_info.mcp_endpoint, "mono"));
     }
-    mcp.push(serverInfoRow("App registration", server_info.mcp_enabled, "bool"));
-    groups.push(serverInfoGroup("AI assistants (MCP)", mcp));
+    mcp.push(serverInfoRow(t("App registration"), server_info.mcp_enabled, "bool"));
+    groups.push(serverInfoGroup(t("AI assistants (MCP)"), mcp));
 
     document.getElementById("server-info-body").innerHTML = groups.join("");
 
@@ -310,14 +310,14 @@ function update_server_settings() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 document.getElementById('mfa-enforced').checked = result.mfa_enforced === true
                 document.getElementById('mfa-recovery-codes').checked = result.mfa_recovery_codes_enabled === true
             }
@@ -342,13 +342,13 @@ function get_invites() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -381,20 +381,20 @@ function place_invites(invites_array) {
             html += `
                 <div id="" class="invitation-object">
                     <div class="leaderboard-object-code">
-                        Code: ` + invites_array[i].invite_code + `
+                        ${t("Code: {code}", {code: invites_array[i].invite_code})}
                     </div>
             `;
 
             if(invites_array[i].invite_used) {
                 html += `
                         <div class="leaderboard-object-user clickable" ${onClick('GetUserData', String(invites_array[i].user.id))}>
-                            Used by: ` + invites_array[i].user.first_name + ` ` + invites_array[i].user.last_name + `
+                            ${t("Used by: {name}", {name: invites_array[i].user.first_name + " " + invites_array[i].user.last_name})}
                         </div>
                     `;
             } else {
                 html += `
                         <div class="leaderboard-object-user">
-                            Not used
+                            ${t("Not used")}
                         </div>
                         <img class="icon-img clickable" ${onClick('delete_invite', String(invites_array[i].id))} src="/assets/trash-2.svg"></img>
                     `;
@@ -421,17 +421,17 @@ function generate_invite() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 place_invites(result.invites)
                 
             }
@@ -449,7 +449,7 @@ function generate_invite() {
 
 function delete_invite(invide_id) {
 
-    if(!confirm("Are you sure you want to delete this invite?")) {
+    if(!confirm(t("Are you sure you want to delete this invite?"))) {
         return
     }
 
@@ -461,17 +461,17 @@ function delete_invite(invide_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 place_invites(result.invites)
                 
             }
@@ -495,11 +495,11 @@ function get_currency() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 //console.log(result)
                 document.getElementById('currency').value = result.currency;
@@ -538,17 +538,17 @@ function update_currency() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
-                success(result.message)
+                success(translateAPIMessage(result.message))
                 document.getElementById('currency').value = result.currency;
                 document.getElementById('currency-padding').checked = result.padding;
                 document.getElementById('currency-left').checked = result.left;
@@ -573,11 +573,11 @@ function get_oauth_clients() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 place_oauth_clients(result.clients);
             }
@@ -599,17 +599,17 @@ function place_oauth_clients(clients) {
         for(var i = 0; i < clients.length; i++) {
             var c = clients[i];
             var name = (c.client_name && c.client_name.trim() !== "") ? c.client_name : c.client_id;
-            var suffix = c.enabled ? "" : " (revoked)";
+            var label = c.enabled ? escapeServerInfo(name) : t("{name} (revoked)", {name: escapeServerInfo(name)});
 
             html += `<div class="invitation-object">`;
-            html += `<div class="leaderboard-object-code">${escapeServerInfo(name)}${suffix}</div>`;
+            html += `<div class="leaderboard-object-code">${label}</div>`;
 
             if(c.is_first_party) {
-                html += `<div class="leaderboard-object-user">Built-in</div>`;
+                html += `<div class="leaderboard-object-user">${t("Built-in")}</div>`;
             } else if(c.enabled) {
-                html += `<img class="icon-img clickable" ${onClick('revoke_oauth_client', String(escapeServerInfo(c.client_id)))} src="/assets/trash-2.svg" title="Revoke"></img>`;
+                html += `<img class="icon-img clickable" ${onClick('revoke_oauth_client', String(escapeServerInfo(c.client_id)))} src="/assets/trash-2.svg" title="${t("Revoke")}"></img>`;
             } else {
-                html += `<div class="leaderboard-object-user">Revoked</div>`;
+                html += `<div class="leaderboard-object-user">${t("Revoked")}</div>`;
             }
 
             html += `</div>`;
@@ -619,7 +619,7 @@ function place_oauth_clients(clients) {
 }
 
 function revoke_oauth_client(clientID) {
-    if(!confirm("Revoke this app's access? It will need to be authorized again.")) {
+    if(!confirm(t("Revoke this app's access? It will need to be authorized again."))) {
         return;
     }
 
@@ -630,13 +630,13 @@ function revoke_oauth_client(clientID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 get_oauth_clients();
             }
         }
@@ -665,15 +665,15 @@ function isSSOUser(user_object) {
 
 function signInMethodLabel(user_object) {
     if(user_object.auth_source === "oidc") {
-        return "Single sign-on";
+        return t("Single sign-on");
     } else if(user_object.oidc_linked) {
-        return "Password and single sign-on";
+        return t("Password and single sign-on");
     }
-    return "Password";
+    return t("Password");
 }
 
 function identityProviderName() {
-    return (typeof OIDC_PROVIDER_NAME === "string" && OIDC_PROVIDER_NAME.trim() !== "") ? OIDC_PROVIDER_NAME : "the identity provider";
+    return (typeof OIDC_PROVIDER_NAME === "string" && OIDC_PROVIDER_NAME.trim() !== "") ? OIDC_PROVIDER_NAME : t("the identity provider");
 }
 
 // The app name as plain text, for confirm(). The template fills it in
@@ -692,12 +692,12 @@ function get_users() {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 adminUsers = result.users || [];
                 place_users();
@@ -718,7 +718,7 @@ function place_users() {
         return;
     }
 
-    document.getElementById("users-module-title").textContent = "Users (" + adminUsers.length + ")";
+    document.getElementById("users-module-title").textContent = t("Users ({count})", {count: adminUsers.length});
 
     var html = "";
     for(var i = 0; i < adminUsers.length; i++) {
@@ -726,14 +726,14 @@ function place_users() {
         // A <button> holds only phrasing content, so the row is built of spans.
         var labels = `<span class="server-info-value">${escapeServerInfo(signInMethodLabel(user_object))}</span>`;
         if(user_object.admin) {
-            labels += `<span class="server-info-value">Administrator</span>`;
+            labels += `<span class="server-info-value">${t("Administrator")}</span>`;
         }
         if(user_object.auth_source !== "oidc" && user_object.mfa_enabled) {
-            labels += `<span class="server-info-value">Two-factor</span>`;
+            labels += `<span class="server-info-value">${t("Two-factor")}</span>`;
         }
 
         html += `
-            <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="Show account">
+            <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="${t("Show account")}">
                 <span class="admin-user-row">
                     <span class="profile-icon icon-border icon-background" id="admin_user_image_${escapeServerInfo(user_object.id)}">
                         <img class="icon-img" src="/assets/user.svg" alt="">
@@ -763,12 +763,12 @@ function GetUserData(userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 PlaceUserDataInModal(result.user)
             }
@@ -789,7 +789,7 @@ function PlaceUserDataInModal(user_object) {
         var date = new Date(Date.parse(user_object.created_at));
         var date_string = GetDateString(date)
     } catch(e) {
-        var date_string = "Error"
+        var date_string = t("Error")
         console.log("Join date error: " + e)
     }
 
@@ -799,42 +799,42 @@ function PlaceUserDataInModal(user_object) {
     var passwordAccount = user_object.auth_source !== "oidc";
 
     var details = [
-        "Name: " + user_object.first_name + " " + user_object.last_name,
-        "Email: " + user_object.email,
-        "Joined: " + date_string,
-        "Administrator: " + (user_object.admin ? "Yes" : "No"),
-        "Sign-in: " + signInMethodLabel(user_object)
+        t("Name: {name}", {name: user_object.first_name + " " + user_object.last_name}),
+        t("Email: {email}", {email: user_object.email}),
+        t("Joined: {date}", {date: date_string}),
+        t("Administrator: {answer}", {answer: user_object.admin ? t("Yes") : t("No")}),
+        t("Sign-in: {method}", {method: signInMethodLabel(user_object)})
     ];
     if(passwordAccount) {
-        details.push("Two-factor: " + (user_object.mfa_enabled ? "Enabled" : "Disabled"));
+        details.push(user_object.mfa_enabled ? t("Two-factor: Enabled") : t("Two-factor: Disabled"));
     }
-    details.push("Status: " + (user_object.enabled ? "Active" : "Deleted"));
+    details.push(user_object.enabled ? t("Status: Active") : t("Status: Deleted"));
 
     // A deleted account has nothing left to sign out of or delete.
     var actions = "";
     if(user_object.enabled) {
-        actions += `<button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Sign out everywhere</button>`;
+        actions += `<button id="revoke-sessions-button" ${onClick('adminRevokeUserSessions', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Sign out everywhere")}</button>`;
         if(passwordAccount && user_object.mfa_enabled) {
-            actions += `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete two-factor authentication</button>`;
+            actions += `<button id="delete-mfa-button" ${onClick('adminDeleteUserMFA', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Delete two-factor authentication")}</button>`;
         }
         // Not offered on your own account: the server refuses it, so nobody
         // removes the last admin by mistake.
         if(user_object.id != adminSelfID) {
             if(user_object.admin) {
-                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Remove administrator rights</button>`;
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), false)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Remove administrator rights")}</button>`;
             } else {
-                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Make administrator</button>`;
+                actions += `<button id="admin-rights-button" ${onClick('adminSetUserAdmin', String(user_object.id), true)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Make administrator")}</button>`;
             }
         }
         // A reset link sets a password, which an account that only signs in
         // through the identity provider doesn't use.
         if(passwordAccount) {
-            actions += `<button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Create a password reset link</button>`;
+            actions += `<button id="password-reset-button" ${onClick('adminIssuePasswordReset', String(user_object.id))} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Create a password reset link")}</button>`;
             actions += `<div id="password-reset-result" class="password-reset-result"></div>`;
         }
-        actions += `<button id="delete-user-button" class="button-danger" ${onClick('deleteUser', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">Delete user</button>`;
+        actions += `<button id="delete-user-button" class="button-danger" ${onClick('deleteUser', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Delete user")}</button>`;
         if(ssoAccount) {
-            actions += `<p class="admin-user-note">Deleting the user removes their {{.appName}} account only. Their account at ${escapeServerInfo(identityProviderName())} is not deleted.</p>`;
+            actions += `<p class="admin-user-note">${t("Deleting the user removes their {appName} account only. Their account at {provider} is not deleted.", {appName: `{{.appName}}`, provider: escapeServerInfo(identityProviderName())})}</p>`;
         }
     }
 
@@ -868,12 +868,12 @@ function GetProfileImage(userID, divID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 if(!result.default) {
                     PlaceProfileImage(result.image, divID)
@@ -898,7 +898,7 @@ function PlaceProfileImage(imageBase64, divID) {
 }
 
 function adminDeleteUserMFA(userID) {
-    if(!confirm("Remove two-factor authentication for this user? They will be able to log in with just their password.")) {
+    if(!confirm(t("Remove two-factor authentication for this user? They will be able to log in with just their password."))) {
         return;
     }
 
@@ -909,15 +909,15 @@ function adminDeleteUserMFA(userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 toggleModal(false);
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 get_users();
             }
         }
@@ -931,9 +931,9 @@ function adminDeleteUserMFA(userID) {
 }
 
 function adminRevokeUserSessions(userID, ssoAccount) {
-    var message = "Sign this user out of all their sessions? They will need to log in again everywhere.";
+    var message = t("Sign this user out of all their sessions? They will need to log in again everywhere.");
     if(ssoAccount) {
-        message += "\n\nThis signs them out of " + appNameText() + " only, not out of " + identityProviderName() + ".";
+        message += "\n\n" + t("This signs them out of {appName} only, not out of {provider}.", {appName: appNameText(), provider: identityProviderName()});
     }
     if(!confirm(message)) {
         return;
@@ -946,15 +946,15 @@ function adminRevokeUserSessions(userID, ssoAccount) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 toggleModal(false);
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 get_users();
             }
         }
@@ -969,8 +969,8 @@ function adminRevokeUserSessions(userID, ssoAccount) {
 
 function adminSetUserAdmin(userID, makeAdmin) {
     var question = makeAdmin
-        ? "Make this user an administrator? They will get full control of this instance."
-        : "Remove this user's administrator rights? They will be signed out everywhere.";
+        ? t("Make this user an administrator? They will get full control of this instance.")
+        : t("Remove this user's administrator rights? They will be signed out everywhere.");
     if(!confirm(question)) {
         return;
     }
@@ -982,15 +982,15 @@ function adminSetUserAdmin(userID, makeAdmin) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 toggleModal(false);
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 get_users();
             }
         }
@@ -1006,7 +1006,7 @@ function adminSetUserAdmin(userID, makeAdmin) {
 // Shows the link in the window, for the admin to pass on: the user may have
 // no working e-mail, or the instance no SMTP.
 function adminIssuePasswordReset(userID) {
-    if(!confirm("Create a password reset link for this user? Their current password keeps working until the link is used.")) {
+    if(!confirm(t("Create a password reset link for this user? Their current password keeps working until the link is used."))) {
         return;
     }
 
@@ -1017,16 +1017,16 @@ function adminIssuePasswordReset(userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                var note = "Give this link to the user. It works once, for 24 hours.";
+                var note = t("Give this link to the user. It works once, for 24 hours.");
                 if(result.emailed) {
-                    note += " It was also sent to them by e-mail.";
+                    note += " " + t("It was also sent to them by e-mail.");
                 }
                 document.getElementById("password-reset-result").innerHTML = `
                     <p>${escapeHTML(note)}</p>
@@ -1051,9 +1051,9 @@ function selectPasswordResetLink() {
 }
 
 function deleteUser(userID, ssoAccount) {
-    var message = "Are you sure you want to delete this user?";
+    var message = t("Are you sure you want to delete this user?");
     if(ssoAccount) {
-        message += "\n\nThis deletes their " + appNameText() + " account only. Their account at " + identityProviderName() + " is not deleted.";
+        message += "\n\n" + t("This deletes their {appName} account only. Their account at {provider} is not deleted.", {appName: appNameText(), provider: identityProviderName()});
     }
     if(!confirm(message)) {
         return;
@@ -1066,15 +1066,15 @@ function deleteUser(userID, ssoAccount) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 toggleModal(false);
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 get_invites();
                 get_users();
             }

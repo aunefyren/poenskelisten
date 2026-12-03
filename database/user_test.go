@@ -507,3 +507,109 @@ func TestSetUserAdmin(t *testing.T) {
 		t.Error("another user was made an administrator")
 	}
 }
+
+func TestSetUserLanguage(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUser(t)
+
+	for _, language := range []string{"en-GB", "en-GB", ""} {
+		if err := SetUserLanguage(user.ID, language); err != nil {
+			t.Fatalf("SetUserLanguage(%q) error: %v", language, err)
+		}
+		stored, err := GetAllUserInformation(user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Language != language {
+			t.Errorf("language = %q, want %q", stored.Language, language)
+		}
+	}
+
+	if err := SetUserLanguage(uuid.New(), "en-GB"); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("SetUserLanguage for an unknown user error = %v, want ErrUserNotFound", err)
+	}
+
+	if err := Instance.Model(&models.User{}).Where("users.id = ?", user.ID).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := SetUserLanguage(user.ID, "en-GB"); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("SetUserLanguage for a disabled user error = %v, want ErrUserNotFound", err)
+	}
+}
+
+// A user record read before the user switched language, saved afterwards,
+// doesn't switch it back.
+func TestUpdateUserInDBKeepsLanguage(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUser(t)
+	stale, err := GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetUserLanguage(user.ID, "en-GB"); err != nil {
+		t.Fatal(err)
+	}
+
+	stale.FirstName = "Renamed"
+	if _, err := UpdateUserInDB(stale); err != nil {
+		t.Fatalf("UpdateUserInDB error: %v", err)
+	}
+
+	saved, err := GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.FirstName != "Renamed" {
+		t.Errorf("FirstName = %q, the rest of the record must still save", saved.FirstName)
+	}
+	if saved.Language != "en-GB" {
+		t.Errorf("language = %q, want the en-GB set after the record was read", saved.Language)
+	}
+}
+
+// MySQL reports no affected row for an update that changes nothing; that is
+// not a missing user.
+func TestSetUserLanguageUnchangedRow(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUser(t)
+	forceRowsAffected(t, "update", "users", 0)
+
+	if err := SetUserLanguage(user.ID, "en-GB"); err != nil {
+		t.Errorf("SetUserLanguage error = %v, want nil for an existing user", err)
+	}
+}
+
+func TestSetUserLanguageFailures(t *testing.T) {
+	runClosedDBCases(t, map[string]func() error{
+		"SetUserLanguage": func() error { return SetUserLanguage(uuid.New(), "en-GB") },
+	})
+
+	setupTestDB(t)
+	user := createTestUser(t)
+	forceRowsAffected(t, "update", "users", 0)
+	injectFault(t, "query", "users", 0)
+	if err := SetUserLanguage(user.ID, "en-GB"); !errors.Is(err, errInjected) {
+		t.Errorf("SetUserLanguage error = %v, want the failed count", err)
+	}
+}
+
+// Accounts created before the language column existed get NULL there when it
+// is added, and must load as "follow the default".
+func TestLanguageColumnAddedToExistingUsers(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUser(t)
+	if err := Instance.Migrator().DropColumn(&models.User{}, "language"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Instance.AutoMigrate(&models.User{}); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, err := GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatalf("loading a user whose language is NULL failed: %v", err)
+	}
+	if stored.Language != "" {
+		t.Errorf("language = %q, want empty", stored.Language)
+	}
+}
