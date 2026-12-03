@@ -926,10 +926,6 @@ func APIUpdateWishlist(context *gin.Context) {
 		}
 	}
 
-	if wishlistOriginal.Description != wishlist.Description && wishlist.Description != "" {
-
-	}
-
 	// Parse expiration date
 	if wishlist.Date != nil {
 		newDate, err := time.Parse("2006-01-02T15:04:05.000Z", *wishlist.Date)

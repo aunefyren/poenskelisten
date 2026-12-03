@@ -1019,19 +1019,45 @@ func TestAPIUpdateGroupDuplicateName(t *testing.T) {
 	}
 }
 
-func TestAPIUpdateGroupDescriptionTooShort(t *testing.T) {
+// The description is optional: a group can be created without one, and an
+// edit can clear it.
+func TestRegisterGroupWithoutDescription(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+
+	ctx, w := groupTestContext("POST", "/api/groups", `{"name":"My Group"}`)
+	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
+	RegisterGroup(ctx)
+
+	if w.Code != 201 {
+		t.Fatalf("status = %d, want 201; body=%s", w.Code, w.Body.String())
+	}
+	exists, group, err := database.VerifyGroupExistsByNameForUser("My Group", owner.ID)
+	if err != nil || !exists || group.Description != "" {
+		t.Errorf("group = %+v (exists=%v err=%v), want one without a description", group, exists, err)
+	}
+}
+
+func TestAPIUpdateGroupClearsDescription(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	group := createTestGroup(t, owner.ID)
 	addGroupMembership(t, group.ID, owner.ID)
+	if err := database.UpdateGroupValuesByID(group.ID, group.Name, "To be removed"); err != nil {
+		t.Fatalf("failed to set the description: %v", err)
+	}
 
-	ctx, w := groupTestContext("PUT", "/api/groups/"+group.ID.String(), `{"name":"`+group.Name+`","description":"hi"}`)
+	ctx, w := groupTestContext("PUT", "/api/groups/"+group.ID.String(), `{"name":"`+group.Name+`","description":""}`)
 	ctx.Params = gin.Params{{Key: "group_id", Value: group.ID.String()}}
 	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
 	APIUpdateGroup(ctx)
 
-	if w.Code != 400 {
-		t.Fatalf("status = %d, want 400 for a too-short description", w.Code)
+	if w.Code != 201 {
+		t.Fatalf("status = %d, want 201; body=%s", w.Code, w.Body.String())
+	}
+	stored, err := database.GetGroupInformation(group.ID)
+	if err != nil || stored.Description != "" {
+		t.Errorf("description = %q (%v), want it cleared", stored.Description, err)
 	}
 }
 

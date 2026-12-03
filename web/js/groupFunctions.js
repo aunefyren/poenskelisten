@@ -31,12 +31,18 @@ function editGroupTwo(user_id, group_id, groupObject) {
     html += `
         <form action="" class="" ${onSubmit('updateGroup', String(group_id), String(user_id))}>
                                 
-            <label for="group_name" style="">Edit group:</label><br>
+            <div class="title-two">Edit group</div>
+
+            <label class="form-label" for="group_name">Name</label>
             <input type="text" name="group_name" id="group_name" placeholder="Group name" value="${groupObject.name}" autocomplete="off" required />
             
-            <textarea type="text" name="group_description" id="group_description" placeholder="Group description" value="${groupObject.description}" autocomplete="off" required >${groupObject.description}</textarea>
+            <label class="form-label" for="group_description">Description <span class="form-label-optional">(optional)</span></label>
+            <textarea name="group_description" id="group_description" placeholder="Group description" autocomplete="off">${groupObject.description}</textarea>
 
-            <button id="register-button" type="submit" href="/">Save group</button>
+            <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
+
+            <button id="register-button" type="submit">Save group</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
 
         </form>
     `;
@@ -45,12 +51,20 @@ function editGroupTwo(user_id, group_id, groupObject) {
 }
 
 function updateGroup(group_id, user_id) {
-    if(!confirm("Are you sure you want to update this group?")) {
-        return;
+    var submit = document.getElementById("register-button");
+    if(submit.disabled) {
+        return false;
     }
+    hideFormError("group-form-error");
 
     var group_title = document.getElementById("group_name").value;
     var group_description = document.getElementById("group_description").value;
+
+    if(group_title.trim().length < 5) {
+        showFormError("group-form-error", "The name of the group must be five or more letters.");
+        document.getElementById("group_name").focus();
+        return false;
+    }
 
     var form_obj = { 
         "name" : group_title,
@@ -67,22 +81,20 @@ function updateGroup(group_id, user_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                showFormError("group-form-error", "Could not reach API.");
                 return;
             }
-            
-            toggleModal();
-            if(result.error) {
-                error(result.error);
-            } else {
-                success(result.message);
-                placeGroup(result.group, true);                
-            }
 
-        } else {
-            info("Updating group...");
+            if(result.error) {
+                showFormError("group-form-error", result.error);
+            } else {
+                toggleModal();
+                success(result.message);
+                placeGroup(result.group, true);
+            }
         }
     };
+    submit.disabled = true;
     xhttp.withCredentials = true;
     xhttp.open("post", api_url + "auth/groups/" + group_id);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
@@ -409,16 +421,21 @@ function createGroup(userID, groupObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('createGroupTwo', String(userID), String(groupObjectBase64))}>  
-            <label for="group_name" style="">Create a new group:</label><br>
+            <div class="title-two">Create group</div>
 
-            <input type="text" name="group_name" id="group_name" placeholder="Group name" autocomplete="off" min="5" value="${groupObject.name}" required />
+            <label class="form-label" for="group_name">Name</label>
+            <input type="text" name="group_name" id="group_name" placeholder="Group name" autocomplete="off" value="${groupObject.name}" required />
             
-            <textarea type="text" name="group_description" id="group_description" placeholder="Group description" min="5" autocomplete="off" required />${groupObject.description}</textarea>
+            <label class="form-label" for="group_description">Description <span class="form-label-optional">(optional)</span></label>
+            <textarea name="group_description" id="group_description" placeholder="Group description" autocomplete="off">${groupObject.description}</textarea>
 
             <div id="newMembers" class="newMembers">
             </div>
-            
-            <button id="register-button" type="submit" href="/">Next</button>
+
+            <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
+
+            <button id="register-button" type="submit">Next</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
         </form>
     `;
 
@@ -426,6 +443,12 @@ function createGroup(userID, groupObjectBase64) {
 }
 
 function createGroupTwo(userID, groupObjectBase64){
+    var submit = document.getElementById("register-button");
+    if(submit && submit.disabled) {
+        return false;
+    }
+    hideFormError("group-form-error");
+
     var groupObject = JSON.parse(fromBASE64(groupObjectBase64))
 
     try {
@@ -434,8 +457,9 @@ function createGroupTwo(userID, groupObjectBase64){
         groupObject.name = groupName
         groupObject.description = groupDescription
 
-        if(groupName.length < 5 || groupDescription.length < 5) {
-            alert("Name and description must be five or more characters.")
+        if(groupName.trim().length < 5) {
+            showFormError("group-form-error", "The name of the group must be five or more letters.");
+            document.getElementById("group_name").focus();
             return
         }
     } catch (error) {
@@ -451,17 +475,20 @@ function createGroupTwo(userID, groupObjectBase64){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                showFormError("group-form-error", "Could not reach API.");
                 return;
             }
-            
+
             if(result.error) {
-                error(result.error);
+                showFormError("group-form-error", result.error);
             } else {
                 createGroupThree(result.users, userID, groupObjectBase64)
             }
         }
     };
+    if(submit) {
+        submit.disabled = true;
+    }
     xhttp.withCredentials = true;
     xhttp.open("get", api_url + "auth/users");
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
@@ -617,11 +644,28 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
         </div>
 
         <form action="" class="" ${onSubmit('createGroupSix', String(userID), String(groupObjectBase64))}>
+            <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
             <button id="register-button" type="submit" href="/">Create group</button>
         </form>
     `;
 
     toggleModal(html);
+
+    // Wishlists chosen before, when coming back to this step.
+    var groupObject = {};
+    try {
+        groupObject = JSON.parse(fromBASE64(groupObjectBase64));
+    } catch (e) {}
+    (groupObject.wishlists || []).forEach(wishlistID => {
+        var options = document.getElementById("userIDList").children;
+        for (let index = 0; index < options.length; index++) {
+            if(options[index].value == wishlistID) {
+                document.getElementById("newMemberID").value = options[index].innerHTML;
+                addWishlistToSelection();
+                break;
+            }
+        }
+    });
 }
 
 
@@ -635,6 +679,7 @@ function createGroupSix(userID, groupObjectBase64) {
         var newMemberMail = newMembersDivChildren[i].id.replace("newMember-", "")
         selectedWishlists.push(newMemberMail)
     }
+    groupObject.wishlists = selectedWishlists
 
     var form_obj = { 
         "name" : groupObject.name,
@@ -644,6 +689,10 @@ function createGroupSix(userID, groupObjectBase64) {
     };
     var form_data = JSON.stringify(form_obj);
 
+    if(!disableModalSubmit()) {
+        return false;
+    }
+
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -651,12 +700,20 @@ function createGroupSix(userID, groupObjectBase64) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
-                return;
+                result = {error: "Could not reach API."};
             }
-            
+
             if(result.error) {
-                error(result.error);
+                if(!modalIsOpen()) {
+                    error(result.error);
+                } else if(isNameError(result.error)) {
+                    // Fixed on the name step: go back to it, with what was
+                    // entered.
+                    createGroup(userID, toBASE64(JSON.stringify(groupObject)));
+                    showFormError("group-form-error", result.error);
+                } else {
+                    showFormError("group-form-error", result.error);
+                }
             } else {
                 success(result.message);
                 groups = result.groups;
