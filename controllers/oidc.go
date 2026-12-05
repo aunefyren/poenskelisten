@@ -225,10 +225,12 @@ func mergeUserInfoClaims(provider *oidc.Provider, token *oauth2.Token, subject s
 
 // deriveNames picks a first/last name from the available claims, falling back to
 // the display name and finally the email local-part so the account always has
-// something readable.
+// something readable. Characters a local registration rejects are dropped rather
+// than failing the sign-in, since the user can't fix them from here.
 func deriveNames(given string, family string, name string, email string) (firstName string, lastName string) {
-	given = strings.TrimSpace(given)
-	family = strings.TrimSpace(family)
+	given = strings.TrimSpace(dropDisallowedTextCharacters(given))
+	family = strings.TrimSpace(dropDisallowedTextCharacters(family))
+	name = dropDisallowedTextCharacters(name)
 	if given != "" || family != "" {
 		return given, family
 	}
@@ -242,10 +244,21 @@ func deriveNames(given string, family string, name string, email string) (firstN
 		return fields[0], strings.Join(fields[1:], " ")
 	}
 
-	if at := strings.Index(email, "@"); at > 0 {
-		return email[:at], ""
+	local, _, found := strings.Cut(email, "@")
+	if local = strings.TrimSpace(dropDisallowedTextCharacters(local)); found && local != "" {
+		return local, ""
 	}
 	return "User", ""
+}
+
+// dropDisallowedTextCharacters removes what ValidateTextCharacters rejects.
+func dropDisallowedTextCharacters(text string) string {
+	return strings.Map(func(r rune) rune {
+		if valid, _ := utilities.ValidateTextCharacters(string(r)); !valid {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 // oidcResolveErrorMessage maps resolution errors to safe user-facing text.

@@ -23,6 +23,13 @@ func TestDeriveNames(t *testing.T) {
 		{"", "", "", "", "User", ""},
 		{"  ", "  ", "  Ada  Lovelace ", "x@y.com", "Ada", "Lovelace"},
 		{"", "", "Mary Jane Watson", "mj@example.com", "Mary", "Jane Watson"},
+		// Characters a local registration rejects are dropped.
+		{"<b>Ada", "Love\"lace`", "", "ada@example.com", "bAda", "Lovelace"},
+		{"", "", "<img src=x>", "x@example.com", "img", "src=x"},
+		{"<>", "\"", "Grace Hopper", "grace@example.com", "Grace", "Hopper"},
+		{"<", ">", "`", "alan@example.com", "alan", ""},
+		{"", "", "", "<alan>@example.com", "alan", ""},
+		{"", "", "<>", "<>@example.com", "User", ""},
 	}
 
 	for _, c := range cases {
