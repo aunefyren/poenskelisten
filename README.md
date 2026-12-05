@@ -168,6 +168,9 @@ works the same afterwards.
 3. Otherwise a new account is created **only if** `oidc_auto_create_users` is on
    (default off); the account is created pre-verified with no local password.
 
+Names from the IdP follow the same character rule as local registration: `<`,
+`>`, `"` and backticks are removed before a new account is stored.
+
 **Example with Authelia**: register Pønskelisten as an OIDC client in your
 Authelia configuration:
 
