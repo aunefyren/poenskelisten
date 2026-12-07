@@ -12,7 +12,7 @@ Pønskelisten — a self-hosted wishlist-sharing web app. Go/Gin backend (module
 
 Known bugs, intentional coverage gaps and planned features are tracked as GitHub issues (`gh issue list`) — check them before assuming behavior is correct or a coverage gap is accidental.
 
-Never run `git` commands (commit, push, branch, reset, etc.) in this repo — git is managed by the maintainer.
+Git is managed by the maintainer. Read-only `git` commands (`status`, `log`, `diff`, `show`, `fetch`) are fine; run commands that change the repo (commit, push, branch, checkout, rebase, reset, stash, etc.) only when explicitly told to, and only the ones asked for.
 
 ## Commands
 

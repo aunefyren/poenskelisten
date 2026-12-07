@@ -82,17 +82,33 @@ func TestRegisterWishlistRequiresAuth(t *testing.T) {
 	}
 }
 
-func TestRegisterWishlistNameTooShort(t *testing.T) {
+// A wishlist may have a name of any length, but not none: one of only spaces
+// is trimmed to nothing.
+func TestRegisterWishlistShortName(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 
-	body := `{"name":"abcd","expires":false}`
+	body := `{"name":"Jul","expires":false}`
 	code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", body, authHeader(t, owner.ID, false), nil)
-	if code != 400 {
-		t.Fatalf("status = %d, want 400 for a short name; body=%v", code, resp)
+	if code != 201 {
+		t.Fatalf("status = %d, want 201 for a short name; body=%v", code, resp)
 	}
-	if resp["field"] != "name" {
-		t.Errorf("field = %v, want name", resp["field"])
+}
+
+func TestRegisterWishlistBlankName(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+
+	for _, name := range []string{"", "   "} {
+		raw, _ := json.Marshal(map[string]any{"name": name, "expires": false})
+		body := string(raw)
+		code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", body, authHeader(t, owner.ID, false), nil)
+		if code != 400 || resp["error"] != "The wishlist needs a name." {
+			t.Errorf("name %q: status = %d, body=%v; want 400 and the missing-name error", name, code, resp)
+		}
+		if resp["field"] != "name" {
+			t.Errorf("name %q: field = %v, want name", name, resp["field"])
+		}
 	}
 }
 
@@ -690,7 +706,7 @@ func TestAPIUpdateWishlistAsCollaborator(t *testing.T) {
 	}
 }
 
-func TestAPIUpdateWishlistNameTooShort(t *testing.T) {
+func TestAPIUpdateWishlistShortName(t *testing.T) {
 	setupControllersDB(t)
 	owner := createTestUser(t)
 	wishlist := createTestWishlist(t, owner.ID)
@@ -698,8 +714,28 @@ func TestAPIUpdateWishlistNameTooShort(t *testing.T) {
 	body := `{"name":"ab","expires":false}`
 	code, resp := wlDo(APIUpdateWishlist, "PUT", "/api/auth/wishlists/"+wishlist.ID.String(), body, authHeader(t, owner.ID, false),
 		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
-	if code != 400 {
-		t.Fatalf("status = %d, want 400 for a too-short name; body=%v", code, resp)
+	if code != 201 {
+		t.Fatalf("status = %d, want 201 for a short name; body=%v", code, resp)
+	}
+	stored, err := database.GetWishlist(wishlist.ID)
+	if err != nil {
+		t.Fatalf("GetWishlist: %v", err)
+	}
+	if stored.Name != "ab" {
+		t.Errorf("name = %q, want %q", stored.Name, "ab")
+	}
+}
+
+func TestAPIUpdateWishlistBlankName(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+
+	body := `{"name":"   ","expires":false}`
+	code, resp := wlDo(APIUpdateWishlist, "PUT", "/api/auth/wishlists/"+wishlist.ID.String(), body, authHeader(t, owner.ID, false),
+		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
+	if code != 400 || resp["error"] != "The wishlist needs a name." {
+		t.Fatalf("status = %d, body=%v; want 400 and the missing-name error", code, resp)
 	}
 	if resp["field"] != "name" {
 		t.Errorf("field = %v, want name", resp["field"])

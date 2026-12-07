@@ -75,8 +75,10 @@ func RegisterWishlist(context *gin.Context) {
 		return
 	}
 
-	if len(wishlist.Name) < 5 || wishlist.Name == "" {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters.", "field": "name"})
+	// Any name will do, however short; bindJSON has trimmed it, so one of
+	// only spaces is empty here.
+	if wishlist.Name == "" {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The wishlist needs a name.", "field": "name"})
 		context.Abort()
 		return
 	}
@@ -902,15 +904,15 @@ func APIUpdateWishlist(context *gin.Context) {
 		return
 	}
 
+	// Any name will do, however short, but not none; bindJSON has trimmed it.
+	if wishlist.Name == "" {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The wishlist needs a name.", "field": "name"})
+		context.Abort()
+		return
+	}
+
 	// Validate if name has changed
 	if wishlistOriginal.Name != wishlist.Name {
-
-		if len(wishlist.Name) < 5 || wishlist.Name == "" {
-			context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters.", "field": "name"})
-			context.Abort()
-			return
-		}
-
 		// Names are unique per owner, and a collaborator edits on the owner's
 		// behalf, so check against the owner's wishlists rather than the caller's.
 		unique_wish_name, err := database.VerifyUniqueWishlistNameForUser(wishlist.Name, wishlistOriginal.OwnerID)
