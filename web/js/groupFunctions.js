@@ -29,7 +29,7 @@ function editGroupTwo(user_id, group_id, groupObject) {
     var html = '';
 
     html += `
-        <form action="" class="" ${onSubmit('updateGroup', String(group_id), String(user_id))}>
+        <form action="" class="" ${onSubmit('updateGroup', String(group_id), String(user_id), String(groupObject.name))}>
                                 
             <div class="title-two">Edit group</div>
 
@@ -50,7 +50,9 @@ function editGroupTwo(user_id, group_id, groupObject) {
     toggleModal(html);
 }
 
-function updateGroup(group_id, user_id) {
+// savedName is the group's stored name, which the server takes back unchecked
+// even if it's shorter than it would accept now.
+function updateGroup(group_id, user_id, savedName) {
     var submit = document.getElementById("register-button");
     if(submit.disabled) {
         return false;
@@ -60,7 +62,7 @@ function updateGroup(group_id, user_id) {
     var group_title = document.getElementById("group_name").value;
     var group_description = document.getElementById("group_description").value;
 
-    if(group_title.trim().length < 5) {
+    if(group_title.trim() !== savedName && nameTooShort(group_title)) {
         showFormError("group-form-error", "The name of the group must be five or more letters.");
         document.getElementById("group_name").focus();
         return false;
@@ -457,7 +459,7 @@ function createGroupTwo(userID, groupObjectBase64){
         groupObject.name = groupName
         groupObject.description = groupDescription
 
-        if(groupName.trim().length < 5) {
+        if(nameTooShort(groupName)) {
             showFormError("group-form-error", "The name of the group must be five or more letters.");
             document.getElementById("group_name").focus();
             return
@@ -706,7 +708,7 @@ function createGroupSix(userID, groupObjectBase64) {
             if(result.error) {
                 if(!modalIsOpen()) {
                     error(result.error);
-                } else if(isNameError(result.error)) {
+                } else if(isNameError(result)) {
                     // Fixed on the name step: go back to it, with what was
                     // entered.
                     createGroup(userID, toBASE64(JSON.stringify(groupObject)));

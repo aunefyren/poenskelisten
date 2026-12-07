@@ -47,6 +47,12 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
         var wishlistDescription = document.getElementById("wishlist_description").value;
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
+
+        if(nameTooShort(wishlistName)) {
+            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+            document.getElementById("wishlist_name").focus();
+            return false;
+        }
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
     }
@@ -299,7 +305,7 @@ function createWishlist(groupContextID, userID, wishlistObjectBase64) {
             if(result.error) {
                 if(!modalIsOpen()) {
                     error(result.error);
-                } else if(isNameError(result.error)) {
+                } else if(isNameError(result)) {
                     // Fixed on the name step: go back to it, with what was
                     // entered, the groups ticked here included.
                     createNewWishlist(groupContextID, userID, backBase64);
@@ -446,6 +452,9 @@ function editWishlist(userID, wishlistID){
             if(result.error) {
                 error(result.error);
             } else {
+                // The stored name, which the server takes back unchecked
+                // even if it's shorter than it would accept now.
+                result.wishlist.saved_name = result.wishlist.name;
                 editWishlistTwo(userID, wishlistID, toBASE64(JSON.stringify(result.wishlist)))
             }
         }
@@ -490,6 +499,12 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
         var wishlistDescription = document.getElementById("wishlist_description").value;
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
+
+        if(wishlistName.trim() !== wishlistObject.saved_name && nameTooShort(wishlistName)) {
+            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+            document.getElementById("wishlist_name").focus();
+            return false;
+        }
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
     }
@@ -656,7 +671,7 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
             if(result.error) {
                 if(!modalIsOpen()) {
                     error(result.error);
-                } else if(isNameError(result.error)) {
+                } else if(isNameError(result)) {
                     // Fixed on the name step: go back to it, with what was
                     // entered.
                     editWishlistTwo(userID, wishlistID, backBase64);
@@ -1068,21 +1083,13 @@ function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID, coll
     return false;
 }
 
-// Shows why the removal failed inside the form, which stays open.
-function showRemoveCollaboratorError(message) {
-    var errorBox = document.getElementById("remove-collaborator-error");
-    errorBox.textContent = message;
-    errorBox.style.display = "block";
-    document.getElementById("remove-collaborator-submit").disabled = false;
-}
-
 function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
     var submit = document.getElementById("remove-collaborator-submit");
     if(submit.disabled) {
         return false;
     }
     submit.disabled = true;
-    document.getElementById("remove-collaborator-error").style.display = "none";
+    hideFormError("remove-collaborator-error");
 
     var form_obj = {
         "user_id" : collaboratorUserID,
@@ -1097,12 +1104,12 @@ function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                showRemoveCollaboratorError("Could not reach API.");
+                showFormError("remove-collaborator-error", "Could not reach API.");
                 return;
             }
             
             if(result.error) {
-                showRemoveCollaboratorError(result.error);
+                showFormError("remove-collaborator-error", result.error);
             } else {
                 showWishlistCollaboratorsInWishlist(wishlistID, userID);
                 // The collaborator is removed even when some of their wishes

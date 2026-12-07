@@ -788,9 +788,18 @@ function modalIsOpen() {
 }
 
 // Whether a refused save is about the name, which is fixed on a dialog's
-// first step (a name already in use, or too short).
-function isNameError(message) {
-    return /\bname\b/i.test(message || "");
+// first step (a name already in use, or too short). The server marks such a
+// refusal with field "name"; its wording can't be matched, as it may be
+// translated.
+function isNameError(result) {
+    return !!result && result.field === "name";
+}
+
+// Whether a group or wishlist name is shorter than the server accepts. The
+// server trims the name and counts its UTF-8 bytes, so this does the same:
+// counting characters would refuse names the server takes, like "Øyå".
+function nameTooShort(name) {
+    return new TextEncoder().encode(String(name).trim()).length < 5;
 }
 
 // The submit button of the open modal's form, disabled while it is sent.

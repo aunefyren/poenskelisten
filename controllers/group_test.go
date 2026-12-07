@@ -107,6 +107,9 @@ func TestRegisterGroupNameTooShort(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatalf("status = %d, want 400 for a too-short name", w.Code)
 	}
+	if field := groupJSONBody(t, w)["field"]; field != "name" {
+		t.Errorf("field = %v, want name", field)
+	}
 }
 
 // Surrounding whitespace doesn't count towards the five-letter minimum...
@@ -183,6 +186,9 @@ func TestRegisterGroupDuplicateName(t *testing.T) {
 	RegisterGroup(ctx2)
 	if w2.Code != 400 {
 		t.Fatalf("second create status = %d, want 400 for a duplicate name", w2.Code)
+	}
+	if field := groupJSONBody(t, w2)["field"]; field != "name" {
+		t.Errorf("field = %v, want name", field)
 	}
 }
 
@@ -999,6 +1005,9 @@ func TestAPIUpdateGroupNameTooShort(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatalf("status = %d, want 400 for a too-short name", w.Code)
 	}
+	if field := groupJSONBody(t, w)["field"]; field != "name" {
+		t.Errorf("field = %v, want name", field)
+	}
 }
 
 func TestAPIUpdateGroupDuplicateName(t *testing.T) {
@@ -1016,6 +1025,9 @@ func TestAPIUpdateGroupDuplicateName(t *testing.T) {
 
 	if w.Code != 400 {
 		t.Fatalf("status = %d, want 400 for a name collision with another owned group", w.Code)
+	}
+	if field := groupJSONBody(t, w)["field"]; field != "name" {
+		t.Errorf("field = %v, want name", field)
 	}
 }
 

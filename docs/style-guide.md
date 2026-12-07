@@ -310,5 +310,6 @@ you're already working on that code, or in a PR of its own.
 | `.close` and modal zoom | 40px/15px sizes; zoom runs under reduced motion | `em` sizes; disable the zoom under `prefers-reduced-motion` |
 | `.profile-icon`, `.clickable`, wishlist and group card actions | Clickable `<div>`s and `<img>`s, named only by `title` | `<button type="button">` with an accessible name |
 | Whole app | No `:focus-visible` styles | Add the focus rule above |
-| Wish (until #197), wishlist, group, login and account forms | Placeholder-only, centered, several steps, errors close the modal | Move to the form rules above |
-| Form and modal titles in `web/js` | Trailing colons ("Edit wishlist:") | Drop the colon |
+| Wish (until #197), login and account forms | Placeholder-only, centered, several steps, errors close the modal | Move to the form rules above |
+| Wishlist and group forms (their name step until #212) | Several steps; the steps after the name have no title, field labels or Cancel, and editing a wishlist still asks `confirm()` before saving | Move to one screen with the form rules above |
+| Form and modal titles in `web/js` | Trailing colons ("Add group members:") | Drop the colon |

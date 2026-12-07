@@ -91,6 +91,9 @@ func TestRegisterWishlistNameTooShort(t *testing.T) {
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a short name; body=%v", code, resp)
 	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
+	}
 }
 
 func TestRegisterWishlistDuplicateName(t *testing.T) {
@@ -104,6 +107,9 @@ func TestRegisterWishlistDuplicateName(t *testing.T) {
 	code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", body, authHeader(t, owner.ID, false), nil)
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a duplicate name; body=%v", code, resp)
+	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
 	}
 }
 
@@ -694,6 +700,9 @@ func TestAPIUpdateWishlistNameTooShort(t *testing.T) {
 		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a too-short name; body=%v", code, resp)
+	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
 	}
 }
 
@@ -2156,6 +2165,9 @@ func TestAPIUpdateWishlistDuplicateName(t *testing.T) {
 	}
 	if resp["error"] != "There is already a wishlist with that name on your profile." {
 		t.Errorf("error = %v", resp["error"])
+	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
 	}
 }
 

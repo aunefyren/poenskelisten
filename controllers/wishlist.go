@@ -76,7 +76,7 @@ func RegisterWishlist(context *gin.Context) {
 	}
 
 	if len(wishlist.Name) < 5 || wishlist.Name == "" {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters.", "field": "name"})
 		context.Abort()
 		return
 	}
@@ -109,7 +109,7 @@ func RegisterWishlist(context *gin.Context) {
 		context.Abort()
 		return
 	} else if !unique_wish_name {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wishlist with that name on your profile."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wishlist with that name on your profile.", "field": "name"})
 		context.Abort()
 		return
 	}
@@ -906,7 +906,7 @@ func APIUpdateWishlist(context *gin.Context) {
 	if wishlistOriginal.Name != wishlist.Name {
 
 		if len(wishlist.Name) < 5 || wishlist.Name == "" {
-			context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters."})
+			context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the wishlist must be five or more letters.", "field": "name"})
 			context.Abort()
 			return
 		}
@@ -920,7 +920,7 @@ func APIUpdateWishlist(context *gin.Context) {
 			context.Abort()
 			return
 		} else if !unique_wish_name {
-			context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wishlist with that name on your profile."})
+			context.JSON(http.StatusBadRequest, gin.H{"error": "There is already a wishlist with that name on your profile.", "field": "name"})
 			context.Abort()
 			return
 		}
