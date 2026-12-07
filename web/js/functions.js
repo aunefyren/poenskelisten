@@ -754,6 +754,68 @@ function toggleModal(modalHTML) {
     }
 }
 
+// Shows a form's error in its .form-error box (errorID), inside the form,
+// which stays open, and enables the form's submit button again. Without
+// the box, as on a step that has none, it shows error() instead and
+// enables the open modal's submit button.
+function showFormError(errorID, message) {
+    var errorBox = document.getElementById(errorID);
+    var form = errorBox ? errorBox.closest("form") : document.querySelector("#modalContent form");
+    var submit = form ? form.querySelector('button[type="submit"]') : null;
+    if(submit) {
+        submit.disabled = false;
+    }
+    if(!errorBox) {
+        error(message);
+        return;
+    }
+    errorBox.textContent = message;
+    errorBox.style.display = "block";
+}
+
+function hideFormError(errorID) {
+    var errorBox = document.getElementById(errorID);
+    if(errorBox) {
+        errorBox.style.display = "none";
+    }
+}
+
+// Whether the modal is open: an answer that arrives after it was closed
+// shouldn't open it again.
+function modalIsOpen() {
+    var modal = document.getElementById("myModal");
+    return !!modal && !modal.classList.contains("closed") && modal.style.display !== "none";
+}
+
+// Whether a refused save is about the name, which is fixed on a dialog's
+// first step (a name already in use, or too short). The server marks such a
+// refusal with field "name"; its wording can't be matched, as it may be
+// translated.
+function isNameError(result) {
+    return !!result && result.field === "name";
+}
+
+// Whether a group or wishlist name is shorter than the server accepts. The
+// server trims the name and counts its UTF-8 bytes, so this does the same:
+// counting characters would refuse names the server takes, like "Øyå".
+function nameTooShort(name) {
+    return new TextEncoder().encode(String(name).trim()).length < 5;
+}
+
+// The submit button of the open modal's form, disabled while it is sent.
+// Returns false if it was already disabled: a save is under way.
+function disableModalSubmit() {
+    var submit = document.querySelector('#modalContent form button[type="submit"]');
+    if(!submit) {
+        return true;
+    }
+    if(submit.disabled) {
+        return false;
+    }
+    submit.disabled = true;
+    return true;
+}
+
 function freezerScrolling(freeze) {
     if(freeze) {
         document.getElementsByTagName("BODY")[0].style.overflow = 'hidden';

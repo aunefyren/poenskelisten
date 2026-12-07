@@ -91,6 +91,9 @@ func TestRegisterWishlistNameTooShort(t *testing.T) {
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a short name; body=%v", code, resp)
 	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
+	}
 }
 
 func TestRegisterWishlistDuplicateName(t *testing.T) {
@@ -104,6 +107,9 @@ func TestRegisterWishlistDuplicateName(t *testing.T) {
 	code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", body, authHeader(t, owner.ID, false), nil)
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a duplicate name; body=%v", code, resp)
+	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
 	}
 }
 
@@ -694,6 +700,9 @@ func TestAPIUpdateWishlistNameTooShort(t *testing.T) {
 		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
 	if code != 400 {
 		t.Fatalf("status = %d, want 400 for a too-short name; body=%v", code, resp)
+	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
 	}
 }
 
@@ -2157,6 +2166,9 @@ func TestAPIUpdateWishlistDuplicateName(t *testing.T) {
 	if resp["error"] != "There is already a wishlist with that name on your profile." {
 		t.Errorf("error = %v", resp["error"])
 	}
+	if resp["field"] != "name" {
+		t.Errorf("field = %v, want name", resp["field"])
+	}
 }
 
 func TestAPIUpdateWishlistSetsDate(t *testing.T) {
@@ -2742,5 +2754,38 @@ func TestAPIUnCollaborateWishlistTakeOverCopiesWishKeptElsewhere(t *testing.T) {
 	}
 	if got := wishOwner(t, wish.ID); got != collaborator.ID {
 		t.Errorf("original's owner = %v, want the collaborator", got)
+	}
+}
+
+// The description is optional: a wishlist can be created without one, and an
+// edit can clear it.
+func TestRegisterWishlistWithoutDescription(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+
+	body := `{"name":"Birthday list","expires":false}`
+	code, resp := wlDo(RegisterWishlist, "POST", "/api/auth/wishlists", body, authHeader(t, owner.ID, false), nil)
+	if code != 201 {
+		t.Fatalf("status = %d, want 201; body=%v", code, resp)
+	}
+	wishlists, err := database.GetOwnedWishlists(owner.ID)
+	if err != nil || len(wishlists) != 1 || wishlists[0].Description != "" {
+		t.Errorf("owned wishlists = %+v (%v), want one without a description", wishlists, err)
+	}
+}
+
+func TestAPIUpdateWishlistClearsDescription(t *testing.T) {
+	setupControllersDB(t)
+	owner := createTestUser(t)
+	wishlist := wishlistTestSave(t, createTestWishlist(t, owner.ID), func(w *models.Wishlist) { w.Description = "To be removed" })
+
+	body := `{"name":"` + wishlist.Name + `","description":"","expires":false}`
+	code, resp := wlDo(APIUpdateWishlist, "PUT", "/api/auth/wishlists/"+wishlist.ID.String(), body, authHeader(t, owner.ID, false), wishlistTestParams(wishlist.ID))
+	if code != 201 {
+		t.Fatalf("status = %d, want 201; body=%v", code, resp)
+	}
+	stored, err := database.GetWishlist(wishlist.ID)
+	if err != nil || stored.Description != "" {
+		t.Errorf("description = %q (%v), want it cleared", stored.Description, err)
 	}
 }

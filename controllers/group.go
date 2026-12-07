@@ -52,7 +52,7 @@ func RegisterGroup(context *gin.Context) {
 	// Verify that the group name is not empty and has at least 5 characters
 	if len(group.Name) < 5 || group.Name == "" {
 		// If the group name is not valid, return a Bad Request response
-		context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the group must be five or more letters."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the group must be five or more letters.", "field": "name"})
 		context.Abort()
 		return
 	}
@@ -65,7 +65,7 @@ func RegisterGroup(context *gin.Context) {
 		context.Abort()
 		return
 	} else if groupExists {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Owner already has a group with this name."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Owner already has a group with this name.", "field": "name"})
 		context.Abort()
 		return
 	}
@@ -869,7 +869,7 @@ func APIUpdateGroup(context *gin.Context) {
 		// Verify that the group name is not empty and has at least 5 characters
 		if len(group.Name) < 5 || group.Name == "" {
 			// If the group name is not valid, return a Bad Request response
-			context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the group must be five or more letters."})
+			context.JSON(http.StatusBadRequest, gin.H{"error": "The name of the group must be five or more letters.", "field": "name"})
 			context.Abort()
 			return
 		}
@@ -882,17 +882,7 @@ func APIUpdateGroup(context *gin.Context) {
 			context.Abort()
 			return
 		} else if groupExists {
-			context.JSON(http.StatusBadRequest, gin.H{"error": "That group name is already in use."})
-			context.Abort()
-			return
-		}
-
-	}
-
-	if group.Description != groupOriginal.Description {
-		if len(group.Description) < 5 || group.Description == "" {
-			// If the group desc is not valid, return a Bad Request response
-			context.JSON(http.StatusBadRequest, gin.H{"error": "The description of the group must be five or more letters."})
+			context.JSON(http.StatusBadRequest, gin.H{"error": "That group name is already in use.", "field": "name"})
 			context.Abort()
 			return
 		}

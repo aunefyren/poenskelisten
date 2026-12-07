@@ -21,12 +21,18 @@ function createNewWishlist(groupContextID, userID, wishlistObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))}>      
-            <label for="wishlist_name" style="">Create a new wishlist:</label><br>
+            <div class="title-two">Create wishlist</div>
+
+            <label class="form-label" for="wishlist_name">Name</label>
             <input type="text" name="wishlist_name" id="wishlist_name" placeholder="Wishlist name" autocomplete="off" required value="${wishlistObject.name}" />
-            
-            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
-            
-            <button id="register-button" type="submit" href="/">Next</button>
+
+            <label class="form-label" for="wishlist_description">Description <span class="form-label-optional">(optional)</span></label>
+            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3">${wishlistObject.description}</textarea>
+
+            <div class="alert alert-danger form-error" id="wishlist-form-error" role="alert" style="display: none;"></div>
+
+            <button id="register-button" type="submit">Next</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
         </form>
     `;
 
@@ -41,6 +47,12 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
         var wishlistDescription = document.getElementById("wishlist_description").value;
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
+
+        if(nameTooShort(wishlistName)) {
+            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+            document.getElementById("wishlist_name").focus();
+            return false;
+        }
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
     }
@@ -184,15 +196,19 @@ function createNewWishlistFour(groupContextID, userID, wishlistObjectBase64) {
             <div id="addToGroups">
             </div>
 
+            <div class="alert alert-danger form-error" id="wishlist-form-error" role="alert" style="display: none;"></div>
+
             <button id="register-button" type="submit" href="/">Create wishlist</button>
         </form>
     `;
 
     toggleModal(html);
-    getGroupsForWishlist(groupContextID);
+    getGroupsForWishlist(groupContextID, wishlistObject.groups);
 }
 
-function getGroupsForWishlist(groupContextID) {
+// selectedGroups, when given, are the group IDs to tick (those chosen
+// before); otherwise the group the page is about is ticked.
+function getGroupsForWishlist(groupContextID, selectedGroups) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -207,7 +223,7 @@ function getGroupsForWishlist(groupContextID) {
             if(result.error) {
                 error(result.error);
             } else {
-                placeGroupCheckboxes(result.groups, groupContextID);
+                placeGroupCheckboxes(result.groups, groupContextID, selectedGroups);
             }
         }
     };
@@ -219,7 +235,7 @@ function getGroupsForWishlist(groupContextID) {
     return false;
 }
 
-function placeGroupCheckboxes(groupArray, groupContextID) {
+function placeGroupCheckboxes(groupArray, groupContextID, selectedGroups) {
     groupOfCheckboxes = document.getElementById("addToGroups");
 
     if(groupArray.length == 0) {
@@ -229,7 +245,7 @@ function placeGroupCheckboxes(groupArray, groupContextID) {
     groupArray.forEach(group => {
         var groupHTML = ""
 
-        if(groupContextID && groupContextID == group.id) {
+        if(selectedGroups ? selectedGroups.includes(group.id) : (groupContextID && groupContextID == group.id)) {
             groupHTML = "checked"
         }
 
@@ -252,6 +268,8 @@ function createWishlist(groupContextID, userID, wishlistObjectBase64) {
             groupsToAdd.push(groupIDToAdd);
         }
     }
+    wishlistObject.groups = groupsToAdd;
+    var backBase64 = toBASE64(JSON.stringify(wishlistObject));
 
     var form_obj = { 
         "name" : wishlistObject.name,
@@ -270,28 +288,36 @@ function createWishlist(groupContextID, userID, wishlistObjectBase64) {
         groupContextIDString = "?groupContextID=" + groupContextID
     }
 
+    if(!disableModalSubmit()) {
+        return false;
+    }
+
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
-            
             try {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
-                return;
+                result = {error: "Could not reach API."};
             }
-            
+
             if(result.error) {
-                error(result.error);
+                if(!modalIsOpen()) {
+                    error(result.error);
+                } else if(isNameError(result)) {
+                    // Fixed on the name step: go back to it, with what was
+                    // entered, the groups ticked here included.
+                    createNewWishlist(groupContextID, userID, backBase64);
+                    showFormError("wishlist-form-error", result.error);
+                } else {
+                    showFormError("wishlist-form-error", result.error);
+                }
             } else {
                 success(result.message);
                 wishlists = result.wishlists;
                 placeWishlists(wishlists, userID, groupContextID);
             }
-
-        } else {
-            info("Creating wishlist...");
         }
     };
     xhttp.withCredentials = true;
@@ -426,6 +452,9 @@ function editWishlist(userID, wishlistID){
             if(result.error) {
                 error(result.error);
             } else {
+                // The stored name, which the server takes back unchecked
+                // even if it's shorter than it would accept now.
+                result.wishlist.saved_name = result.wishlist.name;
                 editWishlistTwo(userID, wishlistID, toBASE64(JSON.stringify(result.wishlist)))
             }
         }
@@ -444,12 +473,18 @@ function editWishlistTwo(userID, wishlistID, wishlistObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))}>      
-            <label for="wishlist_name" style="">Edit wishlist:</label><br>
-            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="Wishlist name" autocomplete="off" required value="${wishlistObject.name}" />
-            
-            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3" required>${wishlistObject.description}</textarea>
+            <div class="title-two">Edit wishlist</div>
 
-            <button id="register-button" type="submit" href="/">Next</button>
+            <label class="form-label" for="wishlist_name">Name</label>
+            <input type="text" name="wishlist_name" id="wishlist_name" placeholder="Wishlist name" autocomplete="off" required value="${wishlistObject.name}" />
+
+            <label class="form-label" for="wishlist_description">Description <span class="form-label-optional">(optional)</span></label>
+            <textarea name="wishlist_description" id="wishlist_description" placeholder="Wishlist description" autocomplete="off" rows="3">${wishlistObject.description}</textarea>
+
+            <div class="alert alert-danger form-error" id="wishlist-form-error" role="alert" style="display: none;"></div>
+
+            <button id="register-button" type="submit">Next</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
         </form>
     `;
 
@@ -464,6 +499,12 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
         var wishlistDescription = document.getElementById("wishlist_description").value;
         wishlistObject.name = wishlistName
         wishlistObject.description = wishlistDescription
+
+        if(wishlistName.trim() !== wishlistObject.saved_name && nameTooShort(wishlistName)) {
+            showFormError("wishlist-form-error", "The name of the wishlist must be five or more letters.");
+            document.getElementById("wishlist_name").focus();
+            return false;
+        }
     } catch (error) {
         console.log("Failed to get values. Error: " + error)
     }
@@ -572,6 +613,8 @@ function editWishlistFour(wishlistID, userID, wishlistObjectBase64) {
             <input class="clickable" data-on-click="publicWishlistCheck" style="" type="checkbox" id="wishlist_public" name="wishlist_public" value="confirm" ${publicHTML}>
             <label for="wishlist_public" style="margin-bottom: 1em;" class="clickable">Make this wishlist public and shareable.</label><br>
             
+            <div class="alert alert-danger form-error" id="wishlist-form-error" role="alert" style="display: none;"></div>
+
             <button id="register-button" type="submit" href="/">Update wishlist</button>
         </form>
     `;
@@ -605,6 +648,16 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
         return;
     }
 
+    if(!disableModalSubmit()) {
+        return false;
+    }
+
+    // What was chosen on this step, kept if a refusal sends us back.
+    wishlistObject.claimable = wishlistClaimable;
+    wishlistObject.hide_claimers = wishlistHideClaimers;
+    wishlistObject.public = wishlistPublic;
+    var backBase64 = toBASE64(JSON.stringify(wishlistObject));
+
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -612,12 +665,20 @@ function editWishlistFive(wishlistID, userID, wishlistObjectBase64) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
-                return;
+                result = {error: "Could not reach API."};
             }
-            
+
             if(result.error) {
-                error(result.error);
+                if(!modalIsOpen()) {
+                    error(result.error);
+                } else if(isNameError(result)) {
+                    // Fixed on the name step: go back to it, with what was
+                    // entered.
+                    editWishlistTwo(userID, wishlistID, backBase64);
+                    showFormError("wishlist-form-error", result.error);
+                } else {
+                    showFormError("wishlist-form-error", result.error);
+                }
             } else {
                 success(result.message)
                 placeWishlist(result.wishlist, result.public_url);
@@ -1022,21 +1083,13 @@ function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID, coll
     return false;
 }
 
-// Shows why the removal failed inside the form, which stays open.
-function showRemoveCollaboratorError(message) {
-    var errorBox = document.getElementById("remove-collaborator-error");
-    errorBox.textContent = message;
-    errorBox.style.display = "block";
-    document.getElementById("remove-collaborator-submit").disabled = false;
-}
-
 function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
     var submit = document.getElementById("remove-collaborator-submit");
     if(submit.disabled) {
         return false;
     }
     submit.disabled = true;
-    document.getElementById("remove-collaborator-error").style.display = "none";
+    hideFormError("remove-collaborator-error");
 
     var form_obj = {
         "user_id" : collaboratorUserID,
@@ -1051,12 +1104,12 @@ function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                showRemoveCollaboratorError("Could not reach API.");
+                showFormError("remove-collaborator-error", "Could not reach API.");
                 return;
             }
             
             if(result.error) {
-                showRemoveCollaboratorError(result.error);
+                showFormError("remove-collaborator-error", result.error);
             } else {
                 showWishlistCollaboratorsInWishlist(wishlistID, userID);
                 // The collaborator is removed even when some of their wishes
