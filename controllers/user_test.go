@@ -643,6 +643,46 @@ func TestAPIChangePasswordSuccess(t *testing.T) {
 	}
 }
 
+// A reset link can't give an account that signs in only through the identity
+// provider a password, even one issued before links were refused to it. A local
+// account linked to the provider keeps its password and can still reset it.
+func TestAPIChangePasswordSingleSignOn(t *testing.T) {
+	setupControllersDB(t)
+	ssoUser := createTestOIDCUser(t)
+	linked := createTestUser(t)
+	subject := "linked-subject"
+	linked.OIDCSubject = &subject
+	if _, err := database.UpdateUserInDB(linked); err != nil {
+		t.Fatalf("failed to link the user: %v", err)
+	}
+
+	for _, c := range []struct {
+		name     string
+		userID   uuid.UUID
+		wantCode int
+	}{
+		{"single sign-on account", ssoUser.ID, 400},
+		{"linked local account", linked.ID, 200},
+	} {
+		resetCode, err := database.GenerateRandomResetCodeForUser(c.userID, true)
+		if err != nil {
+			t.Fatalf("failed to generate reset code: %v", err)
+		}
+		body := `{"reset_code":"` + resetCode + `","password":"NewPassword1!","password_repeat":"NewPassword1!"}`
+		if code, resp, _ := doRequest(APIChangePassword, "POST", "/api/open/users/password", body, nil, nil); code != c.wantCode {
+			t.Errorf("%s: status = %d, want %d; body=%v", c.name, code, c.wantCode, resp)
+		}
+	}
+
+	reloaded, err := database.GetAllUserInformation(ssoUser.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.HasPassword() {
+		t.Error("a single sign-on account must not get a password")
+	}
+}
+
 // userTestPendingChallenge gives the user a pending MFA sign-in and returns
 // its ID.
 func userTestPendingChallenge(t *testing.T, userID uuid.UUID) uuid.UUID {
@@ -1385,6 +1425,30 @@ func TestAPIResetPasswordSuccess(t *testing.T) {
 	}
 	if srv.messageCount() != 1 {
 		t.Errorf("messageCount = %d, want 1", srv.messageCount())
+	}
+}
+
+// An account that signs in only through the identity provider gets no reset
+// e-mail, and the answer stays the one every address gets.
+func TestAPIResetPasswordSingleSignOn(t *testing.T) {
+	setupControllersDB(t)
+	ssoUser := createTestOIDCUser(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+
+	code, resp := requestPasswordReset(*ssoUser.Email)
+	if code != 200 || resp["message"] != "If the user exists, an email with a password reset has been sent." {
+		t.Fatalf("status = %d body = %v, want the answer every address gets", code, resp)
+	}
+	if srv.messageCount() != 0 {
+		t.Errorf("messageCount = %d, want 0", srv.messageCount())
+	}
+	reloaded, err := database.GetAllUserInformation(ssoUser.ID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if reloaded.ResetCode != nil {
+		t.Error("a single sign-on account must not get a reset code")
 	}
 }
 

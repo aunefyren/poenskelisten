@@ -410,7 +410,7 @@ don't publish Pønskelisten's own port to the internet.
 
 If a user (including yourself) has lost their password or their MFA device, anyone who can start Pønskelisten can recover the account. Neither option needs SMTP.
 
-- **`resetpassword <e-mail>`** issues a password reset link and writes it to the log (`files/poenskelisten.log` and the console/`docker logs`). Open the link to choose a new password. It works like the e-mailed reset link: valid for 24 hours, single-use, and the normal password rules apply. In OIDC-only mode, also set `disablelocallogin: false`, since password reset is part of local login.
+- **`resetpassword <e-mail>`** issues a password reset link and writes it to the log (`files/poenskelisten.log` and the console/`docker logs`). Open the link to choose a new password. It works like the e-mailed reset link: valid for 24 hours, single-use, and the normal password rules apply. In OIDC-only mode, also set `disablelocallogin: false`, since password reset is part of local login. An account that signs in only through single sign-on has no password, so its link is refused.
 - **`resetmfa <e-mail>`** removes MFA and the recovery codes for the user, the same as the admin panel's "remove MFA". If MFA is enforced, the user sets it up again at their next login.
 
 The e-mail is matched ignoring case. Surrounding whitespace and quotes are trimmed, and anything that isn't a plain address is refused before any account is touched.
