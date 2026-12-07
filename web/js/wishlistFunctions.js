@@ -967,7 +967,8 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
             html += '</div>'
 
             if(ownerID == userID && wishlistObject.collaborators[j].id !== userID) {
-                html += `<div class="profile-icon clickable" ${onClick('removeWishlistCollaborator', String(wishlistID), String(wishlistObject.collaborators[j].user.id), String(userID))} title="Remove collaborator">`
+                var collaboratorName = wishlistObject.collaborators[j].user.first_name + " " + wishlistObject.collaborators[j].user.last_name;
+                html += `<div class="profile-icon clickable" ${onClick('removeWishlistCollaborator', String(wishlistID), String(wishlistObject.collaborators[j].user.id), String(userID), collaboratorName)} title="Remove collaborator">`
                 html += '<img class="icon-img " src="/assets/x.svg">'
                 html += '</div>'
             }
@@ -992,13 +993,54 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
     }
 }
 
-function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID) {
-    if(!confirm("Are you sure you want to remove this collaborator from your wishlist?")) {
-        return;
-    }
+// Asks before removing a collaborator, and whether the wishlist's owner takes
+// over the wishes they added to it (they can also do that later, wish by
+// wish).
+function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID, collaboratorName) {
+    var html = `
+        <div class="top-left-button">
+            <button type="button" class="profile-icon clickable icon-button" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))} title="Go back" aria-label="Go back">
+                <img class="icon-img " src="/assets/arrow-left.svg" alt="">
+            </button>
+        </div>
 
-    var form_obj = { 
-        "user_id" : collaboratorUserID
+        <form action="" ${onSubmit('removeWishlistCollaboratorTwo', String(wishlistID), String(collaboratorUserID), String(userID))}>
+            <p class="text-body">${escapeHTML("Remove " + collaboratorName + " from the collaborators of your wishlist?")}</p>
+            <div class="take-over-option">
+                <input type="checkbox" id="take-over-wishes" name="take-over-wishes" checked>
+                <label for="take-over-wishes">Take over the wishes they added to this wishlist</label>
+            </div>
+            <p class="text-body take-over-help">You become their owner. A wish that is also on a wishlist you don't manage, such as one of theirs, is copied onto yours instead. You can also take a wish over later, from your wishlist.</p>
+
+            <div class="alert alert-danger form-error" id="remove-collaborator-error" role="alert" style="display: none;"></div>
+
+            <button id="remove-collaborator-submit" type="submit">Remove collaborator</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+        </form>
+    `;
+    toggleModal(html);
+    return false;
+}
+
+// Shows why the removal failed inside the form, which stays open.
+function showRemoveCollaboratorError(message) {
+    var errorBox = document.getElementById("remove-collaborator-error");
+    errorBox.textContent = message;
+    errorBox.style.display = "block";
+    document.getElementById("remove-collaborator-submit").disabled = false;
+}
+
+function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
+    var submit = document.getElementById("remove-collaborator-submit");
+    if(submit.disabled) {
+        return false;
+    }
+    submit.disabled = true;
+    document.getElementById("remove-collaborator-error").style.display = "none";
+
+    var form_obj = {
+        "user_id" : collaboratorUserID,
+        "take_over_wishes" : document.getElementById("take-over-wishes").checked
     };
     var form_data = JSON.stringify(form_obj);
 
@@ -1009,14 +1051,23 @@ function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                showRemoveCollaboratorError("Could not reach API.");
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                showRemoveCollaboratorError(result.error);
             } else {
                 showWishlistCollaboratorsInWishlist(wishlistID, userID);
+                // The collaborator is removed even when some of their wishes
+                // couldn't be taken over; the message says so.
+                if(result.took_over_all === false) {
+                    error(result.message);
+                }
+                // On the wishlist's own page, its wishes may have changed hands.
+                if(typeof get_wishes === "function" && typeof wishlist_id !== "undefined" && typeof group_id !== "undefined" && wishlist_id == wishlistID) {
+                    get_wishes(wishlistID, group_id, userID, true);
+                }
             }
 
         }
@@ -1199,6 +1250,7 @@ registerActions({
     addGroupsToWishlistThree,
     showWishlistCollaboratorsInWishlist,
     removeWishlistCollaborator,
+    removeWishlistCollaboratorTwo,
     addWishlistCollaborator,
     addWishlistCollaboratorThree,
     ToggleHideClaimersOption,

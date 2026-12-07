@@ -173,13 +173,11 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 		return models.WishObject{}, errors.New("Failed to convert wishlist collaborators to objects.")
 	}
 
-	// Whoever may change the wish on this list never sees its claims.
+	// Whoever may change the wish on this list never sees its claims. Having
+	// added the wish doesn't count: someone no longer on any of its lists, such
+	// as a removed collaborator, sees and claims it like anyone else.
 	requesterCanEdit := false
 	if requestUserID != nil {
-		if wish.OwnerID == *requestUserID {
-			wishClaimObject = []models.WishClaimObject{}
-		}
-
 		if wishlistOwnerUser.ID == *requestUserID {
 			wishClaimObject = []models.WishClaimObject{}
 			requesterCanEdit = true
@@ -197,7 +195,7 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 	// here too, and can't claim it: through a list they only view, they would
 	// otherwise learn who is buying a wish they help manage.
 	claimable := wishlist.Claimable != nil && *wishlist.Claimable
-	if requestUserID != nil && !requesterCanEdit && wish.OwnerID != *requestUserID {
+	if requestUserID != nil && !requesterCanEdit {
 		managesAny, err := database.UserManagesAnyWishlistOfWish(*requestUserID, wish.ID)
 		if err != nil {
 			logger.Log.Error("Failed to check whether the viewer manages a wishlist of wish '" + wish.ID.String() + "'. Returning. Error: " + err.Error())
@@ -969,6 +967,225 @@ func RemoveWishFromWishlist(context *gin.Context) {
 		logger.Log.Error("Failed to release the claims of those who lost sight of wish '" + wishID.String() + "'. Error: " + err.Error())
 	}
 	NotifyClaimsReleased(*wish, []models.Wishlist{wishlist}, remaining, released)
+}
+
+// TakeOverWish makes the caller, who owns the wishlist, the owner of a wish
+// on it that someone else added and no longer manages there
+// (POST /wishes/:wish_id/wishlists/:wishlist_id/take-over), usually a
+// collaborator since removed. See takeOverWish for what that does. It
+// answers with the list's wishes and the ID of the wish now the caller's.
+func TakeOverWish(context *gin.Context) {
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishID, err := utilities.ParseID(context.Param("wish_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wish ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wish ID."})
+		context.Abort()
+		return
+	}
+
+	wishlistID, err := utilities.ParseID(context.Param("wishlist_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wishlist ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wishlist ID."})
+		context.Abort()
+		return
+	}
+
+	owns, err := database.VerifyUserOwnershipToWishlist(userID, wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to verify ownership of wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify ownership of wishlist."})
+		context.Abort()
+		return
+	} else if !owns {
+		context.JSON(http.StatusForbidden, gin.H{"error": "Only the wishlist's owner can take over its wishes."})
+		context.Abort()
+		return
+	}
+
+	found, wishlist, err := database.GetWishlistByWishlistID(wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wishlist. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
+		context.Abort()
+		return
+	} else if !found {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist."})
+		context.Abort()
+		return
+	}
+
+	wish, err := database.GetWishOnWishlist(wishID, wishlistID)
+	if err != nil {
+		logger.Log.Error("Failed to get wish. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wish."})
+		context.Abort()
+		return
+	} else if wish == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wish on that wishlist."})
+		context.Abort()
+		return
+	} else if wish.OwnerID == userID {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The wish is already yours."})
+		context.Abort()
+		return
+	}
+
+	ownerCollaborates, err := database.VerifyWishlistCollaboratorToWishlist(wishlistID, wish.OwnerID)
+	if err != nil {
+		logger.Log.Error("Failed to verify wishlist collaborator status. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist collaborator status."})
+		context.Abort()
+		return
+	} else if ownerCollaborates {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The wish's owner still collaborates on this wishlist."})
+		context.Abort()
+		return
+	}
+
+	taken, err := takeOverWish(userID, *wish, wishlist)
+	if errors.Is(err, database.ErrWishNotOnWishlist) || errors.Is(err, database.ErrWishNotFound) {
+		// Someone took it over, or took it off the list, in the meantime.
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The wish is no longer on this wishlist as it was. Reload the page and try again."})
+		context.Abort()
+		return
+	} else if err != nil {
+		logger.Log.Error("Failed to take over wish '" + wishID.String() + "'. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to take over the wish."})
+		context.Abort()
+		return
+	}
+
+	wishObjects, ok := wishesOnWishlistForResponse(context, wishlistID, userID)
+	if !ok {
+		return
+	}
+	context.JSON(http.StatusOK, gin.H{"message": "Wish taken over.", "wish_id": taken.ID, "wishes": wishObjects})
+}
+
+// takeOverWish makes userID, the owner of wishlist, the owner of wish there.
+// The caller has checked that the wish's owner no longer manages that list.
+//
+// When userID may change the wish on every list it is on and its owner
+// manages none of them any more, it is simply handed over. Otherwise its
+// owner still keeps it on another list, or it is on a list userID doesn't
+// manage: the wish is split, and userID gets a copy of it on wishlist (same
+// fields, image, category and dates, so it keeps its place in the list)
+// while the original stays on its other lists. A claim moves to the copy when none of
+// the people on it can still see the original; the others stay on the
+// original, and whoever on them could only see the wish through wishlist is
+// released from them as when a wish is taken off a list.
+func takeOverWish(userID uuid.UUID, wish models.Wish, wishlist models.Wishlist) (models.Wish, error) {
+	wishlists, err := database.GetWishlistsByWishID(wish.ID)
+	if err != nil {
+		return models.Wish{}, err
+	}
+	editsAll, _, err := wishEditRights(userID, wishlists)
+	if err != nil {
+		return models.Wish{}, err
+	}
+	ownerManagesAny, err := database.UserManagesAnyWishlistOfWish(wish.OwnerID, wish.ID)
+	if err != nil {
+		return models.Wish{}, err
+	}
+	if editsAll && !ownerManagesAny {
+		if err := database.SetWishOwner(wish.ID, wish.OwnerID, userID); err != nil {
+			return models.Wish{}, err
+		}
+		wish.OwnerID = userID
+		return wish, nil
+	}
+
+	remaining := []models.Wishlist{}
+	for _, other := range wishlists {
+		if other.ID != wishlist.ID {
+			remaining = append(remaining, other)
+		}
+	}
+
+	claims, err := database.GetWishClaimFromWish(wish.ID)
+	if err != nil {
+		return models.Wish{}, err
+	}
+	// A claim whose people all lose sight of the original moves to the copy,
+	// as long as one of them sees the copy's list; otherwise it stays, and
+	// they are released below. When only some of them lose sight of it,
+	// those who see the copy's list follow it onto a claim of their own,
+	// rather than being released from a wish that looks to them just as it
+	// did.
+	moved := []uuid.UUID{}
+	shares := []database.ClaimShare{}
+	for _, claim := range claims {
+		keptInSight := false
+		following := []uuid.UUID{}
+		for _, participant := range claim.Participants {
+			seen, err := firstWishlistUserCanView(participant.ID, remaining, false)
+			if err != nil {
+				return models.Wish{}, err
+			} else if seen != nil {
+				keptInSight = true
+				continue
+			}
+			seesCopy, err := firstWishlistUserCanView(participant.ID, []models.Wishlist{wishlist}, false)
+			if err != nil {
+				return models.Wish{}, err
+			} else if seesCopy != nil {
+				following = append(following, participant.ID)
+			}
+		}
+		if len(following) == 0 {
+			continue
+		} else if !keptInSight {
+			moved = append(moved, claim.ID)
+		} else {
+			shares = append(shares, database.ClaimShare{ClaimID: claim.ID, UserIDs: following})
+		}
+	}
+
+	// The copy starts from the wish, so a field added to models.Wish later
+	// is carried over too. Lists sort their wishes by its dates, which it
+	// keeps, so it keeps the wish's place.
+	split := wish
+	splitID := uuid.New()
+	split.GormModel = models.GormModel{ID: splitID, CreatedAt: wish.CreatedAt, UpdatedAt: wish.UpdatedAt}
+	split.Enabled = true
+	split.OwnerID = userID
+	split.ClaimVersion = 0
+	split.Owner = models.User{}
+	split.Wishlist = models.Wishlist{}
+
+	if err := copyWishImage(wish.ID, split.ID); err != nil {
+		return models.Wish{}, err
+	}
+	split, err = database.SplitWishOffWishlist(wish.ID, wish.OwnerID, wishlist.ID, split, moved, shares)
+	if err != nil {
+		if cleanupErr := deleteImageFiles(wishImageDir, splitID); cleanupErr != nil {
+			logger.Log.Warn("Failed to delete the image copied for a wish that wasn't split. Error: " + cleanupErr.Error())
+		}
+		return models.Wish{}, err
+	}
+
+	// Those left on a claim of either wish that they can't see are released:
+	// on the original, whoever only saw it on this list; on the copy,
+	// whoever came along with a claim that moved but can't see this list.
+	released := []uuid.UUID{}
+	for _, id := range []uuid.UUID{wish.ID, split.ID} {
+		off, err := releaseClaimsOfThoseWhoLostSight(id)
+		if err != nil {
+			logger.Log.Error("Failed to release the claims of those who lost sight of wish '" + id.String() + "'. Error: " + err.Error())
+		}
+		released = append(released, off...)
+	}
+	NotifyClaimsReleased(wish, []models.Wishlist{wishlist}, remaining, released)
+	return split, nil
 }
 
 // loadWishForPlacementChange reads the wish in the request and its
@@ -1823,7 +2040,9 @@ func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID
 
 	// Whoever owns or collaborates on any of the wish's lists helps manage it
 	// and is kept from seeing its claims, so they can't claim it through
-	// another list.
+	// another list. Who added the wish doesn't matter: whoever added it is on
+	// one of its lists, unless they have since been removed from it, and then
+	// they may claim it like any other member.
 	for _, wishlist := range wishlists {
 		if wishlist.OwnerID == userID {
 			context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot claim wishes on your own wishlist."})
@@ -1831,28 +2050,17 @@ func checkClaimRequest(context *gin.Context) (userID uuid.UUID, wishID uuid.UUID
 			return
 		}
 	}
-	for _, wishlist := range wishlists {
-		collaborationStatus, err := database.VerifyWishlistCollaboratorToWishlist(wishlist.ID, userID)
-		if err != nil {
-			logger.Log.Error("Failed to verify wishlist collaborator status. Error: " + err.Error())
-			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist collaborator status."})
-			context.Abort()
-			return
-		} else if collaborationStatus {
-			context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot claim wishes on wishlists where you are a collaborator."})
-			context.Abort()
-			return
-		}
-	}
-
-	ownsWish, err := database.VerifyUserOwnershipToWish(userID, wishID)
+	// The owners are refused above with their own answer, so whoever still
+	// manages one of the wish's lists collaborates on it. This is the same
+	// rule ConvertWishToWishObject hides the claims by.
+	manages, err := database.UserManagesAnyWishlistOfWish(userID, wishID)
 	if err != nil {
-		logger.Log.Error("Failed to verify ownership of wishlist. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify ownership of wishlist."})
+		logger.Log.Error("Failed to verify wishlist collaborator status. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist collaborator status."})
 		context.Abort()
 		return
-	} else if ownsWish {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot claim your own wish."})
+	} else if manages {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You cannot claim wishes on wishlists where you are a collaborator."})
 		context.Abort()
 		return
 	}

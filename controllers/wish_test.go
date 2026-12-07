@@ -5,7 +5,9 @@ import (
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -621,6 +623,79 @@ func TestRegisterWishClaim_OwnWish(t *testing.T) {
 	RegisterWishClaim(ctx)
 	if w.Code != 400 {
 		t.Fatalf("status = %d, want 400 when claiming your own wish", w.Code)
+	}
+}
+
+// removeWishCollaborator takes userID off wishlistID's collaborators, as the
+// list's owner does from the wishlist page.
+func removeWishCollaborator(t *testing.T, wishlistID, userID uuid.UUID) {
+	t.Helper()
+	collab, err := database.GetWishlistCollaboratorByUserIDAndWishlistID(wishlistID, userID)
+	if err != nil {
+		t.Fatalf("failed to find wishlist collaborator: %v", err)
+	}
+	if err := database.DeleteWishlistCollaboratorByWishlistCollaboratorID(collab.ID); err != nil {
+		t.Fatalf("failed to remove wishlist collaborator: %v", err)
+	}
+}
+
+// A collaborator can't claim a wish they added to the list, but once removed
+// from it they claim it like any other member: having added it doesn't count.
+func TestRegisterWishClaim_RemovedCollaboratorClaimsWishTheyAdded(t *testing.T) {
+	setupControllersDB(t)
+	_, member, wishlist, _ := claimSetup(t)
+	addWishCollaborator(t, wishlist.ID, member.ID)
+	wish := createTestWish(t, member.ID, wishlist.ID)
+
+	claim := func() *httptest.ResponseRecorder {
+		w, ctx := wishCtx("POST", "/api/wishes/"+wish.ID.String()+"/claim", `{}`)
+		ctx.Params = gin.Params{{Key: "wish_id", Value: wish.ID.String()}}
+		ctx.Request.Header.Set("Authorization", authHeader(t, member.ID, false))
+		RegisterWishClaim(ctx)
+		return w
+	}
+
+	if w := claim(); w.Code != 400 {
+		t.Fatalf("status = %d, want 400 for a collaborator; body=%s", w.Code, w.Body.String())
+	}
+
+	removeWishCollaborator(t, wishlist.ID, member.ID)
+	if w := claim(); w.Code != 201 {
+		t.Fatalf("status = %d, want 201 once no longer a collaborator; body=%s", w.Code, w.Body.String())
+	}
+	if !isOnClaim(t, wish.ID, member.ID) {
+		t.Error("the removed collaborator's claim wasn't stored")
+	}
+}
+
+// Once removed, a collaborator sees the claims of a wish they added and may
+// claim it; while still a collaborator they see neither.
+func TestConvertWishToWishObject_RemovedCollaboratorSeesClaimsOfWishTheyAdded(t *testing.T) {
+	setupControllersDB(t)
+	_, member, wishlist, _ := claimSetup(t)
+	other := createTestUser(t)
+	addWishCollaborator(t, wishlist.ID, member.ID)
+	wish := createTestWish(t, member.ID, wishlist.ID)
+	wishTestSeedClaim(t, wish.ID, other.ID)
+
+	wishObject, err := ConvertWishToWishObject(wish, &member.ID)
+	if err != nil {
+		t.Fatalf("ConvertWishToWishObject: %v", err)
+	}
+	if len(wishObject.WishClaim) != 0 || wishObject.ClaimedQuantity != 0 {
+		t.Errorf("a collaborator saw the claims: %+v", wishObject.WishClaim)
+	}
+
+	removeWishCollaborator(t, wishlist.ID, member.ID)
+	wishObject, err = ConvertWishToWishObject(wish, &member.ID)
+	if err != nil {
+		t.Fatalf("ConvertWishToWishObject: %v", err)
+	}
+	if len(wishObject.WishClaim) != 1 || wishObject.ClaimedQuantity != 1 {
+		t.Errorf("claims = %+v (claimed %d), want the one claim", wishObject.WishClaim, wishObject.ClaimedQuantity)
+	}
+	if !wishObject.WishClaimable {
+		t.Error("the wish isn't claimable for the removed collaborator")
 	}
 }
 
@@ -2072,12 +2147,13 @@ func TestRegisterWishClaim_InjectedFailures(t *testing.T) {
 		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to get wishlist."},
 		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify ownership of wishlist."},
 		{name: "membership check", fixture: fixture, op: "query", table: "wishlist_memberships", want: 500, wantErr: "Failed to verify membership to wishlist."},
-		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
-		{name: "wish ownership check", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to verify ownership of wishlist."},
+		// The check that the caller manages none of the wish's lists is the
+		// first query of wishlist_wishes.
+		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
 		{name: "create claim", fixture: fixture, op: "create", table: "wish_claims", want: 500, wantErr: "Failed to create claim."},
-		// The second query of wishes is the claim reading the wish's quantity.
-		{name: "read quantity", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to create claim."},
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
+		// The first query of wishes is the claim reading the wish's quantity.
+		{name: "read quantity", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to create claim."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -3231,8 +3307,7 @@ func TestUpdateWishClaim_InjectedFailures(t *testing.T) {
 	}
 	wishTestRunFailures(t, []wishTestFailCase{
 		{name: "save", fixture: fixture, op: "update", table: "wish_claims", want: 500, wantErr: "Failed to update claim."},
-		// After the owner check's read of the wish.
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -4255,4 +4330,508 @@ func TestReleaseFailuresDontFailTheChange(t *testing.T) {
 		t.Fatalf("remove = %d %s, want 200", w.Code, w.Body.String())
 	}
 	releaseLostClaimsOnWishlists(f.listA.ID)
+}
+
+// --- TakeOverWish ---
+
+// takeOverSetup builds owner's claimable wishlist, seen by claimant through a
+// group, and a wish former added to it as a collaborator before being
+// removed.
+func takeOverSetup(t *testing.T) (owner, former, claimant models.User, wishlist models.Wishlist, wish models.Wish) {
+	t.Helper()
+	owner, claimant, wishlist, _ = claimSetup(t)
+	former = createTestUser(t)
+	addWishCollaborator(t, wishlist.ID, former.ID)
+	wish = createTestWish(t, former.ID, wishlist.ID)
+	removeWishCollaborator(t, wishlist.ID, former.ID)
+	return
+}
+
+func takeOverReq(wishID, wishlistID, userID uuid.UUID) wishTestReq {
+	return wishTestReq{
+		handler: TakeOverWish,
+		method:  "POST",
+		params:  gin.Params{{Key: "wish_id", Value: wishID.String()}, {Key: "wishlist_id", Value: wishlistID.String()}},
+		userID:  userID,
+	}
+}
+
+func wishOwner(t *testing.T, wishID uuid.UUID) uuid.UUID {
+	t.Helper()
+	wish, err := database.GetWishByWishID(wishID)
+	if err != nil || wish == nil {
+		t.Fatalf("GetWishByWishID = %v, %v", wish, err)
+	}
+	return wish.OwnerID
+}
+
+// A wish only on the owner's lists is simply handed over.
+func TestTakeOverWish_HandsOverTheWish(t *testing.T) {
+	setupControllersDB(t)
+	owner, _, _, wishlist, wish := takeOverSetup(t)
+
+	req := takeOverReq(wish.ID, wishlist.ID, owner.ID)
+	w := wishTestSend(t, req, authHeader(t, owner.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	body := parseWishBody(t, w)
+	if body["wish_id"] != wish.ID.String() {
+		t.Errorf("wish_id = %v, want the same wish %v", body["wish_id"], wish.ID)
+	}
+	if len(wishTestWishNames(t, body)) != 2 {
+		t.Errorf("wishes = %v, want the list's two wishes", body["wishes"])
+	}
+	stored, err := database.GetWishByWishID(wish.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("GetWishByWishID = %v, %v", stored, err)
+	}
+	if stored.OwnerID != owner.ID {
+		t.Errorf("owner = %v, want the wishlist's owner %v", stored.OwnerID, owner.ID)
+	}
+	if !stored.UpdatedAt.Equal(wish.UpdatedAt) {
+		t.Errorf("updated_at = %v, want it left at %v so the wish keeps its place", stored.UpdatedAt, wish.UpdatedAt)
+	}
+}
+
+// The wish is copied rather than handed over whenever its owner still keeps
+// it on a list they manage, even one the wishlist's owner may change too.
+func TestTakeOverWish_CopiesAWishItsOwnerStillManagesElsewhere(t *testing.T) {
+	cases := map[string]func(t *testing.T, owner, former models.User, wish models.Wish) models.Wishlist{
+		"the owner collaborates on the former collaborator's list": func(t *testing.T, owner, former models.User, wish models.Wish) models.Wishlist {
+			formersList := createTestWishlist(t, former.ID)
+			addWishCollaborator(t, formersList.ID, owner.ID)
+			return formersList
+		},
+		"the former collaborator still collaborates on another of the owner's lists": func(t *testing.T, owner, former models.User, wish models.Wish) models.Wishlist {
+			ownersOther := createTestWishlist(t, owner.ID)
+			addWishCollaborator(t, ownersOther.ID, former.ID)
+			return ownersOther
+		},
+	}
+	for name, otherList := range cases {
+		t.Run(name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner, former, _, wishlist, wish := takeOverSetup(t)
+			other := otherList(t, owner, former, wish)
+			if err := database.AddWishToWishlist(wish.ID, other.ID, nil); err != nil {
+				t.Fatalf("AddWishToWishlist: %v", err)
+			}
+
+			w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), authHeader(t, owner.ID, false))
+			if w.Code != 200 {
+				t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+			}
+			if parseWishBody(t, w)["wish_id"] == wish.ID.String() {
+				t.Error("the wish was handed over, want a copy")
+			}
+			if original, err := database.GetWishOnWishlist(wish.ID, other.ID); err != nil || original == nil || original.OwnerID != former.ID {
+				t.Errorf("the original on the other list = %+v (%v), want it still the former collaborator's", original, err)
+			}
+		})
+	}
+}
+
+// A wish also on a list the wishlist's owner doesn't manage is split: the
+// owner gets a copy on their list, with the image and the claims of those who
+// only see it there, and the original stays on the other list.
+func TestTakeOverWish_SplitsAWishAlsoOnAnotherList(t *testing.T) {
+	setupControllersDB(t)
+	imageDir := wishTestImageDir(t)
+	owner, former, claimant, wishlist, wish := takeOverSetup(t)
+	formersList := createTestWishlist(t, former.ID)
+	if err := database.AddWishToWishlist(wish.ID, formersList.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+	formersFriend := createTestUser(t)
+	group := createTestGroup(t, former.ID)
+	addGroupMembership(t, group.ID, formersFriend.ID)
+	addWishlistMembership(t, formersList.ID, group.ID)
+	if err := database.Instance.Model(&models.Wish{}).Where("id = ?", wish.ID).Update("quantity", 2).Error; err != nil {
+		t.Fatalf("failed to set quantity: %v", err)
+	}
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	wishTestSeedClaim(t, wish.ID, formersFriend.ID)
+	for _, thumbnail := range []bool{false, true} {
+		if err := os.MkdirAll(imageDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(imageFilePath(imageDir, wish.ID, thumbnail), []byte("image"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before, err := database.GetWishByWishID(wish.ID)
+	if err != nil || before == nil {
+		t.Fatalf("GetWishByWishID = %v, %v", before, err)
+	}
+
+	w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), authHeader(t, owner.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	splitID, err := uuid.Parse(parseWishBody(t, w)["wish_id"].(string))
+	if err != nil || splitID == wish.ID {
+		t.Fatalf("wish_id = %v (%v), want a new wish", splitID, err)
+	}
+
+	split, err := database.GetWishOnWishlist(splitID, wishlist.ID)
+	if err != nil || split == nil || split.OwnerID != owner.ID || split.Name != wish.Name {
+		t.Fatalf("copy on the list = %+v (%v), want the owner's copy of %q", split, err, wish.Name)
+	}
+	if !split.CreatedAt.Equal(before.CreatedAt) || !split.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("copy's dates = %v / %v, want the wish's %v / %v", split.CreatedAt, split.UpdatedAt, before.CreatedAt, before.UpdatedAt)
+	}
+	if original, err := database.GetWishOnWishlist(wish.ID, wishlist.ID); err != nil || original != nil {
+		t.Errorf("the original is still on the list: %v, %v", original, err)
+	}
+	if original, err := database.GetWishOnWishlist(wish.ID, formersList.ID); err != nil || original == nil || original.OwnerID != former.ID {
+		t.Errorf("the original on its other list = %+v (%v), want it still the former collaborator's", original, err)
+	}
+	if !isOnClaim(t, splitID, claimant.ID) {
+		t.Error("the claim of someone who only sees the list didn't move to the copy")
+	}
+	if !isOnClaim(t, wish.ID, formersFriend.ID) {
+		t.Error("the claim of someone who sees the other list left the original")
+	}
+	for _, thumbnail := range []bool{false, true} {
+		if _, err := os.Stat(imageFilePath(imageDir, splitID, thumbnail)); err != nil {
+			t.Errorf("copy's image (thumbnail %v): %v", thumbnail, err)
+		}
+		if _, err := os.Stat(imageFilePath(imageDir, wish.ID, thumbnail)); err != nil {
+			t.Errorf("original's image (thumbnail %v): %v", thumbnail, err)
+		}
+	}
+}
+
+// In a shared claim, someone who saw the wish only on the taken-over list
+// follows the copy onto a claim of their own, with the same units, and isn't
+// told they were released; whoever still sees the original stays on it.
+func TestTakeOverWish_SplitsASharedClaim(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	original := claimsReleasedNotifier
+	t.Cleanup(func() { claimsReleasedNotifier = original })
+	notified := make(chan []uuid.UUID, 1)
+	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
+		notified <- released
+	}
+
+	owner, former, claimant, wishlist, wish := takeOverSetup(t)
+	formersList := createTestWishlist(t, former.ID)
+	if err := database.AddWishToWishlist(wish.ID, formersList.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+	formersFriend := createTestUser(t)
+	group := createTestGroup(t, former.ID)
+	addGroupMembership(t, group.ID, formersFriend.ID)
+	addWishlistMembership(t, formersList.ID, group.ID)
+	if err := database.Instance.Model(&models.Wish{}).Where("id = ?", wish.ID).Update("quantity", 3).Error; err != nil {
+		t.Fatalf("failed to set quantity: %v", err)
+	}
+	// formersFriend organizes an open claim of 2 units, and claimant joins it.
+	claim := models.WishClaim{UserID: formersFriend.ID, WishID: wish.ID, Enabled: true, Quantity: 2, OpenToJoin: true}
+	claim.ID = uuid.New()
+	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+		t.Fatalf("CreateWishClaimInDB: %v", err)
+	}
+	if err := database.JoinWishClaim(wish.ID, claim.ID, claimant.ID); err != nil {
+		t.Fatalf("JoinWishClaim: %v", err)
+	}
+
+	w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), authHeader(t, owner.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	splitID, err := uuid.Parse(parseWishBody(t, w)["wish_id"].(string))
+	if err != nil || splitID == wish.ID {
+		t.Fatalf("wish_id = %v (%v), want a new wish", splitID, err)
+	}
+
+	onCopy, err := database.GetWishClaimFromWish(splitID)
+	if err != nil || len(onCopy) != 1 {
+		t.Fatalf("claims on the copy = %+v (%v), want one", onCopy, err)
+	}
+	if c := onCopy[0]; c.Quantity != 2 || !c.OpenToJoin || c.User.ID != claimant.ID || len(c.Participants) != 1 {
+		t.Errorf("copy's claim = %+v, want claimant's, open, of 2 units", c)
+	}
+	onOriginal, err := database.GetWishClaimFromWish(wish.ID)
+	if err != nil || len(onOriginal) != 1 {
+		t.Fatalf("claims on the original = %+v (%v), want one", onOriginal, err)
+	}
+	if c := onOriginal[0]; c.ID != claim.ID || c.User.ID != formersFriend.ID || len(c.Participants) != 1 || c.Quantity != 2 {
+		t.Errorf("original's claim = %+v, want formersFriend's alone, of 2 units", c)
+	}
+	select {
+	case released := <-notified:
+		t.Errorf("released and told: %v, want nobody", released)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestTakeOverWish_Refusals(t *testing.T) {
+	cases := []struct {
+		name     string
+		prepare  func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq
+		wantErr  string
+		wantCode int
+	}{
+		{"not the wishlist's owner", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			collaborator := createTestUser(t)
+			addWishCollaborator(t, wishlist.ID, collaborator.ID)
+			return takeOverReq(wish.ID, wishlist.ID, collaborator.ID)
+		}, "Only the wishlist's owner can take over its wishes.", 403},
+		{"wish not on the list", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			return takeOverReq(uuid.New(), wishlist.ID, owner.ID)
+		}, "Failed to find wish on that wishlist.", 400},
+		{"already theirs", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			own := createTestWish(t, owner.ID, wishlist.ID)
+			return takeOverReq(own.ID, wishlist.ID, owner.ID)
+		}, "The wish is already yours.", 400},
+		{"owner still collaborates", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			addWishCollaborator(t, wishlist.ID, former.ID)
+			return takeOverReq(wish.ID, wishlist.ID, owner.ID)
+		}, "The wish's owner still collaborates on this wishlist.", 400},
+		{"bad wish ID", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			req := takeOverReq(wish.ID, wishlist.ID, owner.ID)
+			req.params[0].Value = "nope"
+			return req
+		}, "Failed to parse wish ID.", 400},
+		{"bad wishlist ID", func(t *testing.T, owner, former models.User, wishlist models.Wishlist, wish models.Wish) wishTestReq {
+			req := takeOverReq(wish.ID, wishlist.ID, owner.ID)
+			req.params[1].Value = "nope"
+			return req
+		}, "Failed to parse wishlist ID.", 400},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			owner, former, _, wishlist, wish := takeOverSetup(t)
+			req := c.prepare(t, owner, former, wishlist, wish)
+			w := wishTestSend(t, req, authHeader(t, req.userID, false))
+			if w.Code != c.wantCode {
+				t.Fatalf("status = %d, want %d; body=%s", w.Code, c.wantCode, w.Body.String())
+			}
+			if got := parseWishBody(t, w)["error"]; got != c.wantErr {
+				t.Errorf("error = %v, want %q", got, c.wantErr)
+			}
+			if got := wishOwner(t, wish.ID); got != former.ID {
+				t.Errorf("the wish changed hands to %v", got)
+			}
+		})
+	}
+}
+
+func TestTakeOverWish_BadToken(t *testing.T) {
+	setupControllersDB(t)
+	owner, _, _, wishlist, wish := takeOverSetup(t)
+	w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), "Bearer nope")
+	if w.Code != 400 {
+		t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestTakeOverWish_InjectedFailures(t *testing.T) {
+	fixture := func(t *testing.T) wishTestReq {
+		owner, _, _, wishlist, wish := takeOverSetup(t)
+		return takeOverReq(wish.ID, wishlist.ID, owner.ID)
+	}
+	wishTestRunFailures(t, []wishTestFailCase{
+		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", want: 500, wantErr: "Failed to verify ownership of wishlist."},
+		{name: "wishlist lookup", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to get wishlist."},
+		{name: "wish lookup", fixture: fixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to get wish."},
+		{name: "collaborator check", fixture: fixture, op: "query", table: "wishlist_collaborators", want: 500, wantErr: "Failed to verify wishlist collaborator status."},
+		{name: "whether the wish's owner manages a list of it", fixture: fixture, op: "query", table: "wishlist_wishes", skip: 1, want: 500, wantErr: "Failed to take over the wish."},
+		{name: "take over", fixture: fixture, op: "update", table: "wishes", want: 500, wantErr: "Failed to take over the wish."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+	})
+}
+
+// A wish the former collaborator also keeps on a list of their own, so it is
+// split when taken over.
+func takeOverSplitSetup(t *testing.T) wishTestReq {
+	t.Helper()
+	owner, former, claimant, wishlist, wish := takeOverSetup(t)
+	formersList := createTestWishlist(t, former.ID)
+	if err := database.AddWishToWishlist(wish.ID, formersList.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	return takeOverReq(wish.ID, wishlist.ID, owner.ID)
+}
+
+// A wish deleted between the handler's checks and the split gets a 400, and
+// nothing is copied.
+func TestTakeOverWish_SplitWishGoneMeanwhile(t *testing.T) {
+	setupControllersDB(t)
+	req := takeOverSplitSetup(t)
+	wishID := uuid.MustParse(req.params[0].Value)
+	header := authHeader(t, req.userID, false)
+	var before int64
+	if err := database.Instance.Model(&models.Wish{}).Where("owner_id = ?", req.userID).Count(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The split's first update of wishes locks the wish's claims.
+	onDBOperation(t, "update", "wishes", 0, func(tx *gorm.DB) {
+		if err := tx.Exec("UPDATE wishes SET enabled = ? WHERE id = ?", false, wishID).Error; err != nil {
+			t.Errorf("failed to disable the wish: %v", err)
+		}
+	})
+
+	w := wishTestSend(t, req, header)
+	if w.Code != 400 {
+		t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+	}
+	if got := parseWishBody(t, w)["error"]; got != "The wish is no longer on this wishlist as it was. Reload the page and try again." {
+		t.Errorf("error = %v", got)
+	}
+	var after int64
+	if err := database.Instance.Model(&models.Wish{}).Where("owner_id = ?", req.userID).Count(&after).Error; err != nil || after != before {
+		t.Errorf("wishes of the list's owner = %d (%v), want still %d: no copy", after, err, before)
+	}
+}
+
+// A claim whose people can see neither the original nor the copy's list
+// stays on the original, and is released there.
+func TestTakeOverWish_ClaimNobodySeesStays(t *testing.T) {
+	setupControllersDB(t)
+	silenceReleaseMail(t)
+	owner, former, _, wishlist, wish := takeOverSetup(t)
+	formersList := createTestWishlist(t, former.ID)
+	if err := database.AddWishToWishlist(wish.ID, formersList.ID, nil); err != nil {
+		t.Fatalf("AddWishToWishlist: %v", err)
+	}
+	gone := createTestUser(t)
+	group := createTestGroup(t, owner.ID)
+	membership := addGroupMembership(t, group.ID, gone.ID)
+	addWishlistMembership(t, wishlist.ID, group.ID)
+	claim := models.WishClaim{UserID: gone.ID, WishID: wish.ID, Enabled: true}
+	claim.ID = uuid.New()
+	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+		t.Fatalf("CreateWishClaimInDB: %v", err)
+	}
+	if err := database.Instance.Model(&models.GroupMembership{}).Where("id = ?", membership.ID).Update("enabled", false).Error; err != nil {
+		t.Fatalf("failed to end the membership: %v", err)
+	}
+
+	w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), authHeader(t, owner.ID, false))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var stored models.WishClaim
+	if err := database.Instance.Where("id = ?", claim.ID).First(&stored).Error; err != nil {
+		t.Fatalf("failed to read the claim: %v", err)
+	}
+	if stored.WishID != wish.ID || stored.State != models.WishClaimReleased {
+		t.Errorf("claim = wish %v, state %q; want released on the original %v", stored.WishID, stored.State, wish.ID)
+	}
+}
+
+func TestTakeOverWish_SplitFailures(t *testing.T) {
+	wishTestRunFailures(t, []wishTestFailCase{
+		{name: "wishlists of the wish", fixture: takeOverSplitSetup, op: "query", table: "wishlists", skip: 2, want: 500, wantErr: "Failed to take over the wish."},
+		// The first is the handler's check that the wish's owner left the list.
+		{name: "edit rights", fixture: takeOverSplitSetup, op: "query", table: "wishlist_collaborators", skip: 1, want: 500, wantErr: "Failed to take over the wish."},
+		{name: "claims", fixture: takeOverSplitSetup, op: "query", table: "wish_claims", want: 500, wantErr: "Failed to take over the wish."},
+		{name: "claimer's sight", fixture: takeOverSplitSetup, op: "query", table: "wishlist_memberships", want: 500, wantErr: "Failed to take over the wish."},
+		{name: "split", fixture: takeOverSplitSetup, op: "create", table: "wishes", want: 500, wantErr: "Failed to take over the wish."},
+	})
+}
+
+// The copy's image is removed again when the split fails.
+func TestTakeOverWish_SplitFailureLeavesNoImage(t *testing.T) {
+	setupControllersDB(t)
+	imageDir := wishTestImageDir(t)
+	req := takeOverSplitSetup(t)
+	wishID := uuid.MustParse(req.params[0].Value)
+	if err := os.MkdirAll(imageDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imageFilePath(imageDir, wishID, false), []byte("image"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	header := authHeader(t, req.userID, false)
+	failDBOperation(t, "create", "wishes", 0)
+
+	if w := wishTestSend(t, req, header); w.Code != 500 {
+		t.Fatalf("status = %d, want 500; body=%s", w.Code, w.Body.String())
+	}
+	entries, err := os.ReadDir(imageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("image files = %d, want only the original's", len(entries))
+	}
+}
+
+// A thumbnail that can't be read after the full-size image was copied
+// leaves no copied file behind.
+func TestCopyWishImage_PartialCopyIsRemoved(t *testing.T) {
+	imageDir := wishTestImageDir(t)
+	from, to := uuid.New(), uuid.New()
+	if err := os.MkdirAll(imageDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imageFilePath(imageDir, from, false), []byte("image"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// A directory where the thumbnail should be can't be read as a file.
+	if err := os.MkdirAll(imageFilePath(imageDir, from, true), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyWishImage(from, to); err == nil {
+		t.Fatal("copyWishImage succeeded with an unreadable thumbnail")
+	}
+	for _, thumbnail := range []bool{false, true} {
+		if _, err := os.Stat(imageFilePath(imageDir, to, thumbnail)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("copied image (thumbnail %v) left behind: %v", thumbnail, err)
+		}
+	}
+}
+
+// A wish taken over, or taken off the list, between the checks and the
+// change gets a 400 rather than a 500.
+func TestTakeOverWish_WishGoneMeanwhile(t *testing.T) {
+	setupControllersDB(t)
+	owner, former, _, wishlist, wish := takeOverSetup(t)
+	onDBOperation(t, "update", "wishes", 0, func(tx *gorm.DB) {
+		if err := tx.Exec("UPDATE wishes SET enabled = ? WHERE id = ?", false, wish.ID).Error; err != nil {
+			t.Errorf("failed to disable the wish: %v", err)
+		}
+	})
+
+	w := wishTestSend(t, takeOverReq(wish.ID, wishlist.ID, owner.ID), authHeader(t, owner.ID, false))
+	if w.Code != 400 {
+		t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+	}
+	if got := parseWishBody(t, w)["error"]; got != "The wish is no longer on this wishlist as it was. Reload the page and try again." {
+		t.Errorf("error = %v", got)
+	}
+	var stored models.Wish
+	if err := database.Instance.Where("id = ?", wish.ID).First(&stored).Error; err != nil || stored.OwnerID != former.ID {
+		t.Errorf("wish = %+v (%v), want it still the former collaborator's", stored, err)
+	}
+}
+
+// An image that can't be read stops the split before anything changes.
+func TestTakeOverWish_SplitImageCopyFailure(t *testing.T) {
+	setupControllersDB(t)
+	req := takeOverSplitSetup(t)
+	wishID := uuid.MustParse(req.params[0].Value)
+	imageDir := wishTestImageDir(t)
+	// A directory where the image should be can't be read as a file.
+	if err := os.MkdirAll(imageFilePath(imageDir, wishID, false), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	w := wishTestSend(t, req, authHeader(t, req.userID, false))
+	if w.Code != 500 {
+		t.Fatalf("status = %d, want 500; body=%s", w.Code, w.Body.String())
+	}
+	if original, err := database.GetWishOnWishlist(wishID, uuid.MustParse(req.params[1].Value)); err != nil || original == nil {
+		t.Errorf("the wish left the list: %v, %v", original, err)
+	}
 }

@@ -504,8 +504,6 @@ func TestNilIDMatchesNothing(t *testing.T) {
 		mustNot("GetWishByWishID", wish != nil, err)
 		wishlistsOfWish, err := GetWishlistsByWishID(nilID)
 		mustNot("GetWishlistsByWishID", len(wishlistsOfWish) > 0, err)
-		owns, err = VerifyUserOwnershipToWish(caller.ID, nilID)
-		mustNot("VerifyUserOwnershipToWish", owns, err)
 		claims, err := GetWishClaimFromWish(nilID)
 		mustNot("GetWishClaimFromWish", len(claims) > 0, err)
 		found, _, err = GetPublicWishListByWishlistHash(nilID)

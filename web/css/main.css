@@ -399,6 +399,29 @@ button:disabled {
   opacity: 0.5;
 }
 
+/* A bare icon as a button: a card's action, with no button chrome, the
+   same size and spacing as the icons beside it. */
+button.icon-button {
+  width: auto;
+  max-width: none;
+  margin: 0.25em;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+
+@media (hover: hover) {
+  button.icon-button:hover {
+    background: none;
+  }
+}
+
+button.icon-button:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
 .groups, .wishlists, .wishes {
   width: 100%;
   width: -webkit-fill-available;
@@ -549,6 +572,18 @@ button:disabled {
   align-content: center;
   padding: 0.12em;
   box-sizing: border-box;
+}
+
+/* A .profile-icon that is a real <button> (button.icon-button) keeps the 2em
+   circle of the clickable icons beside it. Before the touch rule below, which
+   makes it larger on touch screens. */
+.profile-icon.icon-button {
+  width: 2em;
+  height: 2em;
+  margin: 0;
+  padding: 0.12em;
+  border-radius: 100%;
+  flex-shrink: 0;
 }
 
 /* A wish on several wishlists shows how many on its list icon. */
@@ -1993,4 +2028,20 @@ button.button-secondary {
     height: 7em;
     margin: 1em auto;
   }
+}
+
+/* Removing a wishlist collaborator: whether to take over their wishes. */
+.take-over-option {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    margin: 1em 0 0.5em 0;
+}
+
+.take-over-help {
+    margin: 0 0.5em 0.5em 0.5em;
+    color: var(--mediumblue);
+    font-size: 0.85rem;
+    max-width: 30em;
 }
