@@ -1218,7 +1218,7 @@ func APICollaborateWishlist(context *gin.Context) {
 			context.Abort()
 			return
 		} else if wishlistOwnerID != UserID {
-			context.JSON(http.StatusUnauthorized, gin.H{"error": "Only the wishlist owner can add collaborators."})
+			context.JSON(http.StatusForbidden, gin.H{"error": "Only the wishlist owner can add collaborators."})
 			context.Abort()
 			return
 		}
@@ -1318,7 +1318,7 @@ func APIUnCollaborateWishlist(context *gin.Context) {
 		context.Abort()
 		return
 	} else if wishlistOwnerID != UserID {
-		context.JSON(http.StatusUnauthorized, gin.H{"error": "Only the wishlist owner can add collaborators."})
+		context.JSON(http.StatusForbidden, gin.H{"error": "Only the wishlist owner can remove collaborators."})
 		context.Abort()
 		return
 	}

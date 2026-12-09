@@ -794,8 +794,11 @@ func TestAPICollaborateWishlistNotOwner(t *testing.T) {
 	body := `{"users":["` + collaborator.ID.String() + `"]}`
 	code, resp := wlDo(APICollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/collaborators", body, authHeader(t, other.ID, false),
 		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
-	if code != 401 {
-		t.Fatalf("status = %d, want 401 for a non-owner; body=%v", code, resp)
+	if code != 403 {
+		t.Fatalf("status = %d, want 403 for a non-owner; body=%v", code, resp)
+	}
+	if resp["error"] != "Only the wishlist owner can add collaborators." {
+		t.Fatalf("error = %v, want the add-collaborators refusal", resp["error"])
 	}
 }
 
@@ -1459,8 +1462,11 @@ func TestAPIUnCollaborateWishlistNotOwner(t *testing.T) {
 	body := `{"user_id":"` + collaborator.ID.String() + `"}`
 	code, resp := wlDo(APIUnCollaborateWishlist, "POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/collaborators/remove", body, authHeader(t, other.ID, false),
 		gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}})
-	if code != 401 {
-		t.Fatalf("status = %d, want 401 for a non-owner; body=%v", code, resp)
+	if code != 403 {
+		t.Fatalf("status = %d, want 403 for a non-owner; body=%v", code, resp)
+	}
+	if resp["error"] != "Only the wishlist owner can remove collaborators." {
+		t.Fatalf("error = %v, want the remove-collaborators refusal", resp["error"])
 	}
 }
 

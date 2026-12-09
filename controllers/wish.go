@@ -1079,10 +1079,10 @@ func TakeOverWish(context *gin.Context) {
 // owner still keeps it on another list, or it is on a list userID doesn't
 // manage: the wish is split, and userID gets a copy of it on wishlist (same
 // fields, image, category and dates, so it keeps its place in the list)
-// while the original stays on its other lists. A claim moves to the copy when none of
-// the people on it can still see the original; the others stay on the
-// original, and whoever on them could only see the wish through wishlist is
-// released from them as when a wish is taken off a list.
+// while the original stays on its other lists. A claim moves to the copy
+// when none of the people on it can still see the original; the others stay
+// on the original, and whoever on them could only see the wish through
+// wishlist is released from them as when a wish is taken off a list.
 func takeOverWish(userID uuid.UUID, wish models.Wish, wishlist models.Wishlist) (models.Wish, error) {
 	wishlists, err := database.GetWishlistsByWishID(wish.ID)
 	if err != nil {
