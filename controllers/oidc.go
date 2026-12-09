@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -25,6 +26,10 @@ const (
 	// oidcFlowCookieMaxAge bounds how long a login attempt (state/nonce) is valid.
 	oidcFlowCookieMaxAge = 600 // 10 minutes
 )
+
+// htmlTagPattern matches a whole tag-like span, so a provider name such as
+// "<img src=x>" is removed outright instead of leaving "img src=x" behind.
+var htmlTagPattern = regexp.MustCompile(`<[^<>]*>`)
 
 // APIGetOIDCConfig exposes just enough for the login page to render (or hide) the
 // single sign-on button. It is intentionally public and reveals no secrets.
@@ -228,37 +233,41 @@ func mergeUserInfoClaims(provider *oidc.Provider, token *oauth2.Token, subject s
 // something readable. Characters a local registration rejects are dropped rather
 // than failing the sign-in, since the user can't fix them from here.
 func deriveNames(given string, family string, name string, email string) (firstName string, lastName string) {
-	given = strings.TrimSpace(dropDisallowedTextCharacters(given))
-	family = strings.TrimSpace(dropDisallowedTextCharacters(family))
-	name = dropDisallowedTextCharacters(name)
-	if given != "" || family != "" {
+	given = cleanProviderName(given)
+	family = cleanProviderName(family)
+	name = cleanProviderName(name)
+	// The given name decides, not the pair: a family name alone would leave the
+	// account with an empty first name.
+	if given != "" {
 		return given, family
 	}
 
 	// strings.Fields collapses runs of whitespace, so "Ada  Lovelace" splits
 	// cleanly and a middle name folds into the last name.
 	if fields := strings.Fields(name); len(fields) > 0 {
-		if len(fields) == 1 {
-			return fields[0], ""
-		}
 		return fields[0], strings.Join(fields[1:], " ")
 	}
 
-	local, _, found := strings.Cut(email, "@")
-	if local = strings.TrimSpace(dropDisallowedTextCharacters(local)); found && local != "" {
-		return local, ""
+	firstName = "User"
+	if local, _, found := strings.Cut(email, "@"); found {
+		if local = cleanProviderName(local); local != "" {
+			firstName = local
+		}
 	}
-	return "User", ""
+	return firstName, family
 }
 
-// dropDisallowedTextCharacters removes what ValidateTextCharacters rejects.
-func dropDisallowedTextCharacters(text string) string {
-	return strings.Map(func(r rune) rune {
+// cleanProviderName removes tag-like spans and then any stray character that
+// ValidateTextCharacters rejects, and trims the result.
+func cleanProviderName(text string) string {
+	text = htmlTagPattern.ReplaceAllString(text, " ")
+	text = strings.Map(func(r rune) rune {
 		if valid, _ := utilities.ValidateTextCharacters(string(r)); !valid {
 			return -1
 		}
 		return r
 	}, text)
+	return strings.TrimSpace(text)
 }
 
 // oidcResolveErrorMessage maps resolution errors to safe user-facing text.
