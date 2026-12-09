@@ -783,6 +783,12 @@ func sendPasswordReset(email string) {
 		return
 	}
 
+	// Such an account has no password to reset; the request was answered the
+	// same as for any address.
+	if !user.IsLocalAuth() {
+		return
+	}
+
 	_, err = database.GenerateRandomResetCodeForUser(user.ID, true)
 	if err != nil {
 		logger.Log.Error("Failed to generate reset code for user during password reset. Error: " + err.Error())
@@ -857,6 +863,15 @@ func APIChangePassword(context *gin.Context) {
 	// Check if code has expired
 	if user.ResetExpiration.Before(now) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Reset code has expired."})
+		context.Abort()
+		return
+	}
+
+	// An account that signs in only through the identity provider has no
+	// password, and giving it one would let it sign in without the identity
+	// provider. Refusing here covers every way a link was issued, older ones too.
+	if !user.IsLocalAuth() {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "This user signs in through single sign-on and has no password to reset."})
 		context.Abort()
 		return
 	}
