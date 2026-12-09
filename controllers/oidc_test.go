@@ -23,6 +23,22 @@ func TestDeriveNames(t *testing.T) {
 		{"", "", "", "", "User", ""},
 		{"  ", "  ", "  Ada  Lovelace ", "x@y.com", "Ada", "Lovelace"},
 		{"", "", "Mary Jane Watson", "mj@example.com", "Mary", "Jane Watson"},
+		// Characters a local registration rejects are dropped, and tag-like
+		// spans are removed whole.
+		{"<b>Ada</b>", "Love\"lace`", "", "ada@example.com", "Ada", "Lovelace"},
+		{"", "", "<img src=x>", "x@example.com", "x", ""},
+		{"", "", "Ada <i>Byron</i> Lovelace", "ada@example.com", "Ada", "Byron Lovelace"},
+		{"Ada", "Lovelace <3", "", "ada@example.com", "Ada", "Lovelace 3"},
+		{"<>", "\"", "Grace Hopper", "grace@example.com", "Grace", "Hopper"},
+		{"<", ">", "`", "alan@example.com", "alan", ""},
+		{"", "", "", "a<l>an@example.com", "a an", ""},
+		{"", "", "", "<alan>@example.com", "User", ""},
+		{"", "", "<>", "<>@example.com", "User", ""},
+		// A family name alone doesn't leave the first name empty.
+		{"", "Hopper", "Grace Hopper", "grace@example.com", "Grace", "Hopper"},
+		{"", "Hopper", "", "grace@example.com", "grace", "Hopper"},
+		{"<img src=x>", "Hopper", "", "grace@example.com", "grace", "Hopper"},
+		{"", "Hopper", "", "", "User", "Hopper"},
 	}
 
 	for _, c := range cases {

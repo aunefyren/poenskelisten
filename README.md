@@ -170,6 +170,11 @@ works the same afterwards.
 3. Otherwise a new account is created **only if** `oidc_auto_create_users` is on
    (default off); the account is created pre-verified with no local password.
 
+Names from the IdP follow the same character rule as local registration: tags
+such as `<b>` are removed whole, then any remaining `<`, `>`, `"` and backticks,
+before a new account is stored. If the IdP sends no usable given name, the first
+name comes from the display name, then the part of the e-mail before the `@`.
+
 **Example with Authelia**: register Pønskelisten as an OIDC client in your
 Authelia configuration:
 
