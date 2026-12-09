@@ -1709,6 +1709,15 @@ button.button-grouping-part-border {
   font-size: 0.85rem;
 }
 
+/* A note under a form field saying what it does or what it needs. */
+.form-hint {
+  align-self: stretch;
+  margin: 0.25em 0.5em 0.5em 0.5em;
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+  text-align: left;
+}
+
 /* A form's own error message, shown in the form so it stays open. */
 .form-error {
   align-self: stretch;
@@ -1860,7 +1869,8 @@ button.button-secondary {
    boxes. Below 22em a card's four icons would no longer fit beside its date,
    so the narrowest phones keep the regular size. */
 @media (pointer: coarse) {
-  .bottom-right-button .icon-img.clickable {
+  .bottom-right-button .icon-img.clickable,
+  .bottom-right-button .icon-button .icon-img {
     padding: 0.25em;
   }
 

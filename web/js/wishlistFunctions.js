@@ -1279,6 +1279,124 @@ function publicWishlistCheck() {
     }
 }
 
+// Asks whom to hand the wishlist to: one of its collaborators or someone in
+// the owner's groups. The server refuses someone who isn't in every group it
+// is shared with.
+function transferWishlist(wishlistID, userID) {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                var result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                error("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                error(result.error);
+                return;
+            }
+
+            var users = result.users.filter(function(user) {
+                return user.id != userID;
+            });
+            if(users.length == 0) {
+                toggleModal(`
+                    <form action="">
+                        <div class="title-two">Transfer wishlist</div>
+                        <p class="form-hint">There's nobody to transfer it to. You can transfer a wishlist to a collaborator on it or to someone in one of your groups.</p>
+                        <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+                    </form>
+                `);
+                return;
+            }
+
+            var options = '<option value="" selected disabled>Choose someone</option>';
+            users.sort(function(a, b) {
+                return (a.first_name + " " + a.last_name).localeCompare(b.first_name + " " + b.last_name);
+            });
+            for(var i = 0; i < users.length; i++) {
+                options += `<option value="${escapeHTML(users[i].id)}">${escapeHTML(users[i].first_name + " " + users[i].last_name)}</option>`;
+            }
+
+            var html = `
+                <form action="" ${onSubmit('transferWishlistTwo', String(wishlistID), String(userID))}>
+                    <div class="title-two">Transfer wishlist</div>
+
+                    <label class="form-label" for="transfer-wishlist-user">New owner</label>
+                    <select id="transfer-wishlist-user" name="transfer-wishlist-user" required>${options}</select>
+                    <p class="form-hint">They become its owner, and you stay on as a collaborator; the wishes you added stay yours. They must be in every one of your groups the wishlist is shared with.</p>
+
+                    <div class="alert alert-danger form-error" id="transfer-form-error" role="alert" style="display: none;"></div>
+
+                    <button id="transfer-form-submit" type="submit">Transfer wishlist</button>
+                    <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+                </form>
+            `;
+            toggleModal(html);
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/wishlists/" + wishlistID + "/transfer-candidates");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
+// Shows why the transfer failed inside the form, which stays open.
+function showTransferError(message) {
+    var errorBox = document.getElementById("transfer-form-error");
+    errorBox.textContent = message;
+    errorBox.style.display = "block";
+    document.getElementById("transfer-form-submit").disabled = false;
+}
+
+function transferWishlistTwo(wishlistID, userID) {
+    var submit = document.getElementById("transfer-form-submit");
+    if(submit.disabled) {
+        return false;
+    }
+    document.getElementById("transfer-form-error").style.display = "none";
+
+    var select = document.getElementById("transfer-wishlist-user");
+    var newOwnerName = select.options[select.selectedIndex].text;
+    if(!confirm("Transfer this wishlist to " + newOwnerName + "? You will no longer be its owner.")) {
+        return false;
+    }
+    submit.disabled = true;
+
+    var form_data = JSON.stringify({ "user_id": select.value });
+
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            try {
+                var result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                showTransferError("Could not reach API.");
+                return;
+            }
+
+            if(result.error) {
+                showTransferError(result.error);
+            } else {
+                // You are a collaborator now: the page shows the list as one.
+                window.location.reload();
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + "auth/wishlists/" + wishlistID + "/transfer");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(form_data);
+    return false;
+}
+
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
     createNewWishlist,
@@ -1301,6 +1419,8 @@ registerActions({
     showWishlistCollaboratorsInWishlist,
     removeWishlistCollaborator,
     removeWishlistCollaboratorTwo,
+    transferWishlist,
+    transferWishlistTwo,
     addWishlistCollaborator,
     addWishlistCollaboratorThree,
     ToggleHideClaimersOption,

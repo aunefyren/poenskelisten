@@ -79,6 +79,7 @@ function load_page(result) {
                                 <img class="icon-img  clickable" id="collaborators-wishlist" src="/assets/smile.svg" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlist_id), String(user_id))} title="Wishlist collaborators" style="margin: 0.25em;">
                                 <img class="icon-img  clickable" id="groups-wishlist" src="/assets/users.svg" ${onClick('showGroupsInWishlist', String(wishlist_id), String(user_id))} title="Wishlist groups" style="margin: 0.25em; display: none;">
                                 <img class="icon-img  clickable" id="edit-wishlist" src="/assets/edit.svg" ${onClick('editWishlist', String(user_id), String(wishlist_id))} title="Edit wishlist" style="margin: 0.25em; display: none;">
+                                <button type="button" class="icon-button" id="transfer-wishlist" ${onClick('transferWishlist', String(wishlist_id), String(user_id))} aria-label="Transfer wishlist" title="Transfer wishlist" style="display: none;"><img class="icon-img" src="/assets/arrow-right.svg" alt=""></button>
                                 <img class="icon-img  clickable" id="delete-wishlist" src="/assets/trash-2.svg" ${onClick('deleteWishlist', String(wishlist_id), String(user_id))} title="Delete wishlist" style="margin: 0.25em; display: none;">
                             </div>
 
@@ -269,6 +270,11 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
 
                 if(result.owner_id == user_id || collaborator) {
                     show_owner_inputs();
+                }
+
+                // Only the owner can hand the wishlist to someone else.
+                if(result.owner_id == user_id) {
+                    document.getElementById("transfer-wishlist").style.display = "flex";
                 }
 
             }

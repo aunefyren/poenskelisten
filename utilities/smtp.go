@@ -143,6 +143,27 @@ func SendSMTPJoinedClaim(user models.User, wish models.WishObject, wishlist mode
 	return d.DialAndSend(m)
 }
 
+// SendSMTPWishlistTransferred tells user that fromName handed them the
+// wishlist, which is now theirs.
+func SendSMTPWishlistTransferred(user models.User, wishlist models.Wishlist, fromName string) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", "A wishlist on "+config.ConfigFile.PoenskelistenName+" is now yours")
+	m.SetBody("text/html", "Hello <b>"+html.EscapeString(user.FirstName)+"</b>!<br><br><b>"+html.EscapeString(fromName)+"</b> has handed you the wishlist '"+html.EscapeString(wishlist.Name)+"'. You are now its owner, and they stay on as a collaborator.<br><br>To see the wishlist, visit "+htmlAppName()+" using <a href='"+html.EscapeString(link)+"' target='_blank'>this link</a>.")
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
 // htmlAppName is the configured app name, escaped for an HTML mail body. The
 // name is set by the admin and isn't run through ValidateTextCharacters.
 func htmlAppName() string {

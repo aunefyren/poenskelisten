@@ -435,3 +435,21 @@ func TestSMTPSendersUseConfiguredAppName(t *testing.T) {
 		}
 	}
 }
+
+func TestSendSMTPWishlistTransferred(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	user := testUserForSMTP()
+	wishlist := models.Wishlist{Name: "Birthday list"}
+	wishlist.ID = uuid.New()
+
+	if err := SendSMTPWishlistTransferred(user, wishlist, "Kari Nordmann"); err != nil {
+		t.Fatalf("SendSMTPWishlistTransferred returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"<b>Kari Nordmann</b> has handed you the wishlist 'Birthday list'", "they stay on as a collaborator", "/wishlists/" + wishlist.ID.String()} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+}

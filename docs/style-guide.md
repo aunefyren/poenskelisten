@@ -209,6 +209,9 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 - **Labels** (`.form-label`) sit above their field, left-aligned. Mark
   optional fields with `<span class="form-label-optional">(optional)</span>`
   rather than marking required ones.
+- **Hints** that explain a field go right under it, in a `<p class="form-hint">`
+  (0.85rem, `--mediumblue`, left-aligned). Keep them to a sentence or two;
+  don't use them for errors, which go in the `.form-error`.
 - **One screen.** Put every field of a form on one screen. Don't split it into
   Next / Back steps.
 - **Errors** appear inside the form, in a `.form-error.alert.alert-danger`

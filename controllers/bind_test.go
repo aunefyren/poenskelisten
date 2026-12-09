@@ -47,6 +47,7 @@ var boundRequestTypes = map[string]reflect.Type{
 	"models.WishUpdateRequest":                   reflect.TypeOf(models.WishUpdateRequest{}),
 	"models.WishlistCollaboratorCreationRequest": reflect.TypeOf(models.WishlistCollaboratorCreationRequest{}),
 	"models.WishlistCollaboratorDeletionRequest": reflect.TypeOf(models.WishlistCollaboratorDeletionRequest{}),
+	"models.WishlistTransferRequest":             reflect.TypeOf(models.WishlistTransferRequest{}),
 	"models.WishlistCreationRequest":             reflect.TypeOf(models.WishlistCreationRequest{}),
 	"models.WishlistMembershipCreationRequest":   reflect.TypeOf(models.WishlistMembershipCreationRequest{}),
 	"models.WishlistMembershipDeletionRequest":   reflect.TypeOf(models.WishlistMembershipDeletionRequest{}),
