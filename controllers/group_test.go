@@ -293,8 +293,8 @@ func TestRegisterGroupWishlistNotOwned(t *testing.T) {
 	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
 	RegisterGroup(ctx)
 
-	if w.Code != 401 {
-		t.Fatalf("status = %d, want 401 when the wishlist isn't owned by the caller", w.Code)
+	if w.Code != 403 {
+		t.Fatalf("status = %d, want 403 when the wishlist isn't owned by the caller", w.Code)
 	}
 	assertNoGroupNamed(t, owner.ID, "Team Group")
 }
@@ -1277,8 +1277,8 @@ func TestAPIAddWishlistsToGroupNotWishlistOwner(t *testing.T) {
 	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
 	APIAddWishlistsToGroup(ctx)
 
-	if w.Code != 401 {
-		t.Fatalf("status = %d, want 401 when the wishlist isn't owned by the caller", w.Code)
+	if w.Code != 403 {
+		t.Fatalf("status = %d, want 403 when the wishlist isn't owned by the caller", w.Code)
 	}
 }
 

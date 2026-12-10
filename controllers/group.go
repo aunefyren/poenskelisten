@@ -102,7 +102,7 @@ func RegisterGroup(context *gin.Context) {
 		}
 
 		if wishlist.OwnerID != userID {
-			context.JSON(http.StatusUnauthorized, gin.H{"error": "Failed to add wishlist. You must own the wishlist."})
+			context.JSON(http.StatusForbidden, gin.H{"error": "Failed to add wishlist. You must own the wishlist."})
 			context.Abort()
 			return
 		}
@@ -1021,7 +1021,7 @@ func APIAddWishlistsToGroup(context *gin.Context) {
 			context.Abort()
 			return
 		} else if wishlist.OwnerID != userID {
-			context.JSON(http.StatusUnauthorized, gin.H{"error": "You can only add wishlists you own."})
+			context.JSON(http.StatusForbidden, gin.H{"error": "You can only add wishlists you own."})
 			context.Abort()
 			return
 		}
