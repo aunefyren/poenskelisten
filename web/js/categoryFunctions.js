@@ -147,18 +147,18 @@ function sortControlsHTML(effectiveLayout, showLayoutToggle) {
     // The layout toggle is only offered when the list has categories to group by.
     var layout = '';
     if(showLayoutToggle) {
-        layout += '<select class="wish-sort-select" id="wish-layout-select" data-on-change="onWishLayoutChangeFromSelect" title="Layout">';
-        layout += opt("grouped", "Grouped by category", effectiveLayout);
-        layout += opt("flat", "Flat list", effectiveLayout);
+        layout += '<select class="wish-sort-select" id="wish-layout-select" data-on-change="onWishLayoutChangeFromSelect" title="' + t("Layout") + '">';
+        layout += opt("grouped", t("Grouped by category"), effectiveLayout);
+        layout += opt("flat", t("Flat list"), effectiveLayout);
         layout += '</select>';
     }
 
     var sort = '';
-    sort += '<select class="wish-sort-select" id="wish-sort-select" data-on-change="onWishSortChangeFromSelect" title="Sort by">';
-    sort += opt("date_desc", "Date updated (newest)", currentWishSort);
-    sort += opt("date_asc", "Date updated (oldest)", currentWishSort);
-    sort += opt("price_asc", "Price (low → high)", currentWishSort);
-    sort += opt("price_desc", "Price (high → low)", currentWishSort);
+    sort += '<select class="wish-sort-select" id="wish-sort-select" data-on-change="onWishSortChangeFromSelect" title="' + t("Sort by") + '">';
+    sort += opt("date_desc", t("Date updated (newest)"), currentWishSort);
+    sort += opt("date_asc", t("Date updated (oldest)"), currentWishSort);
+    sort += opt("price_asc", t("Price (low → high)"), currentWishSort);
+    sort += opt("price_desc", t("Price (high → low)"), currentWishSort);
     sort += '</select>';
 
     return '<div class="wish-sort-controls unselectable">' + layout + sort + '</div>';
@@ -273,7 +273,7 @@ function bucketWishesByCategory(wishes_array) {
 function categorySectionHTML(catID, name, innerHTML, count) {
     var html = '';
     html += '<div class="wish-category" id="wish_category_' + catID + '">';
-    html += '<div class="wish-category-header clickable unselectable" ' + onClick('toggle_category', String(catID)) + ' title="Collapse/expand">';
+    html += '<div class="wish-category-header clickable unselectable" ' + onClick('toggle_category', String(catID)) + ' title="' + t("Collapse/expand") + '">';
     html += '<img id="wish_category_' + catID + '_arrow" class="icon-img wish-category-arrow" src="/assets/chevron-down.svg">';
     html += '<span class="wish-category-name">' + name + '</span>';
     html += '<span class="wish-category-count">(' + count + ')</span>';
@@ -310,7 +310,7 @@ function placeWishesGrouped(wishes_array, renderWishList) {
     if(buckets.uncategorized.length > 0) {
         var otherWishes = sortWishes(buckets.uncategorized, currentWishSort);
         if(buckets.categoryOrder.length > 0) {
-            html += categorySectionHTML('none', 'Other', renderWishList(otherWishes), otherWishes.length);
+            html += categorySectionHTML('none', t("Other"), renderWishList(otherWishes), otherWishes.length);
         } else {
             html += renderWishList(otherWishes);
         }
@@ -340,7 +340,7 @@ function toggle_category(catID) {
 // wishlist's existing categories plus a "+ New category" option that reveals a
 // free-text input. `selectedID` preselects the wish's current category on edit.
 function categoryPickerHTML(selectedID) {
-    var options = '<option value="">No category</option>';
+    var options = '<option value="">' + t("No category") + '</option>';
 
     for(var i = 0; i < wishlistCategories.length; i++) {
         var category = wishlistCategories[i];
@@ -348,12 +348,12 @@ function categoryPickerHTML(selectedID) {
         options += '<option value="' + category.id + '"' + selected + '>' + category.name + '</option>';
     }
 
-    options += '<option value="__new__">+ New category…</option>';
+    options += '<option value="__new__">' + t("+ New category…") + '</option>';
 
     var html = '';
-    html += '<label class="form-label" for="wish_category">Category <span class="form-label-optional">(optional)</span></label>';
+    html += '<label class="form-label" for="wish_category">' + t("Category") + ' <span class="form-label-optional">' + t("(optional)") + '</span></label>';
     html += '<select name="wish_category" id="wish_category" data-on-change="toggleNewCategoryInput">' + options + '</select>';
-    html += '<input type="text" name="wish_category_new" id="wish_category_new" placeholder="New category name" autocomplete="off" style="display: none;" />';
+    html += '<input type="text" name="wish_category_new" id="wish_category_new" placeholder="' + t("New category name") + '" autocomplete="off" style="display: none;" />';
     return html;
 }
 

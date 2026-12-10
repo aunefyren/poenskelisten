@@ -37,6 +37,7 @@ Share gift ideas, see which ones are already taken, and avoid the awkward “oh�
 - Sign in with a password, optionally with MFA (authenticator app), or through single sign-on (OpenID Connect)
 - Let an AI assistant read your wishlists and add, change or delete wishes through the built-in MCP server (optional)
 - Installable as a web app (PWA)
+- Translated interface and e-mails: each user picks their language, and a new language is a single file to translate (see [Translations](docs/translations.md))
 
 <br>
 
@@ -95,6 +96,7 @@ You can configure Pønskelisten in **three different ways**:
 | poenskelisten_test_email | testemail | testemail | string | E-mail destination when in `test` |
 | poenskelisten_name | name | name | string | Display name of the app |
 | poenskelisten_description | description | description | string | Description of the app |
+| poenskelisten_language | language | language | string | Language of the interface and e-mails for visitors and users who haven't chosen one: `en` (default) or the tag of another available language. Each user can pick their own on their account page. See [Translations](docs/translations.md) |
 | poenskelisten_log_level | loglevel | loglevel | string | How detailed the logs are. `info`, `debug` or `trace`
 | timezone | timezone | timezone | string | E.g. `Europe/Oslo` |
 | `N/A` | generateinvite | generateinvite | bool | Generate an invite code on startup. Do `generateinvite true` |

@@ -8,7 +8,7 @@ var admin = false;
 var currency = "$";
 var currency_padding = true;
 var currency_left = false;
-info('Loading...');
+info(t("Loading..."));
 showLoggedOutMenu();
 jwt = "";
 get_login(jwt);

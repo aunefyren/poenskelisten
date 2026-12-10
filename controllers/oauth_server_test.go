@@ -4,6 +4,7 @@ import (
 	"aunefyren/poenskelisten/auth"
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/models"
 	"aunefyren/poenskelisten/utilities"
@@ -1582,5 +1583,47 @@ func TestResolveSSOUserAcceptsSessionFromTheRevocationSecond(t *testing.T) {
 	ctx.Request.AddCookie(oauthServerTestSSOCookie(t, user.ID))
 	if _, ok := resolveSSOUser(ctx); !ok {
 		t.Error("a session issued after the marker, in the same second, should be accepted")
+	}
+}
+
+// The pages the authorization server builds itself follow the language
+// cookie like the rest of the interface.
+func TestOAuthAuthorizePagesFollowTheLanguageCookie(t *testing.T) {
+	setupControllersDB(t)
+	oauthServerTestSetup(t)
+	testLanguage := &http.Cookie{Name: LanguageCookie, Value: "en-GB"}
+
+	client := oauthServerTestNewClient(t, false, true, []string{"openid", "profile"}, "https://client.example/cb")
+	user := createTestUser(t)
+	_, challenge := oauthServerTestPKCE()
+	q := url.Values{
+		"client_id": {client.ClientID}, "redirect_uri": {client.RedirectURIs[0]},
+		"response_type": {"code"}, "scope": {"openid profile"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
+	}
+	w := getAuthorize(q, oauthServerTestSSOCookie(t, user.ID), testLanguage)
+	if w.Code != http.StatusOK {
+		t.Fatalf("consent page status = %d; body=%s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{`<html lang="en-GB">`, "WANTS TO ACCESS YOUR ACCOUNT", "<li>VERIFY YOUR IDENTITY</li>", ">ALLOW</button>", ">DENY</button>"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("consent page lacks %s:\n%s", want, w.Body.String())
+		}
+	}
+	if got := w.Header().Get("Vary"); got != "Cookie" {
+		t.Errorf("consent page Vary = %q, want Cookie", got)
+	}
+
+	firstParty := oauthServerTestNewClient(t, true, true, []string{"openid"}, "https://wish.example.com/oauth/callback")
+	w = getAuthorize(url.Values{"client_id": {firstParty.ClientID}, "redirect_uri": {"http://192.168.1.10:8080/oauth/callback"}}, testLanguage)
+	for _, want := range []string{`<html lang="en-GB">`, "CAN&#39;T LOG IN FROM THIS ADDRESS", "<code>http://192.168.1.10:8080</code>", "<code>additionalurls</code>"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("origin page lacks %s:\n%s", want, w.Body.String())
+		}
+	}
+
+	w = getAuthorize(url.Values{"client_id": {"does-not-exist"}, "redirect_uri": {"https://client.example/cb"}}, testLanguage)
+	if w.Body.String() != "UNKNOWN OR DISABLED CLIENT." {
+		t.Errorf("plain-text error = %q, want it in the test language", w.Body.String())
 	}
 }
