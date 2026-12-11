@@ -1161,6 +1161,28 @@ func TestRoutesRefuseNilID(t *testing.T) {
 	}
 }
 
+// The login page shows the ?error= URL parameter, which comes from whoever
+// wrote the link: /login?error=<a href="...">Sign in again</a> would otherwise
+// put attacker markup on our own login page. error() writes its argument to
+// innerHTML, so the parameter has to go through escapeHTML on the way in (#227).
+func TestLoginEscapesErrorURLParameter(t *testing.T) {
+	content, err := os.ReadFile("./web/js/login.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(content)
+
+	if !strings.Contains(src, `url.searchParams.get("error")`) {
+		t.Fatal("web/js/login.js no longer reads the ?error= parameter; update this test")
+	}
+	if strings.Contains(src, "error(errorMessage)") {
+		t.Error("web/js/login.js shows the ?error= parameter with error(errorMessage); wrap it in escapeHTML")
+	}
+	if count := strings.Count(src, "error(escapeHTML(errorMessage))"); count != 2 {
+		t.Errorf("both places that show the ?error= parameter must escape it, found %d of 2", count)
+	}
+}
+
 // The Content-Security-Policy's script-src is 'self' only, so any inline script
 // in the frontend is silently refused by the browser: the button simply does
 // nothing. This keeps the markup in the shape the CSP needs (and that keeps

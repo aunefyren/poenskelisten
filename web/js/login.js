@@ -32,6 +32,8 @@ function load_page(result) {
             reset_mode = true;
         }
 
+        // The error can come from a hand-written link (?error=<b>x</b>), so it
+        // is escaped where it is shown, not trusted as markup.
         var errorMessage = url.searchParams.get("error");
     } catch(e) {
         reset_mode = false;
@@ -68,7 +70,7 @@ function load_page(result) {
         clearResponse();
         action_login();
         if(errorMessage) {
-            error(errorMessage);
+            error(escapeHTML(errorMessage));
         }
     } else if(mfaToken) {
         clearResponse();
@@ -80,7 +82,7 @@ function load_page(result) {
         clearResponse();
         action_login();
         if(errorMessage) {
-            error(errorMessage);
+            error(escapeHTML(errorMessage));
         }
     }
 }
