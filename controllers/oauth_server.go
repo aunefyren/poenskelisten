@@ -4,6 +4,7 @@ import (
 	"aunefyren/poenskelisten/auth"
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -110,12 +111,12 @@ func APIOAuthAuthorize(ctx *gin.Context) {
 	client, found, err := database.GetOAuthClient(clientID)
 	if err != nil {
 		logger.Log.Error("Failed to load OAuth client. Error: " + err.Error())
-		ctx.String(http.StatusInternalServerError, "Authorization error.")
+		ctx.String(http.StatusInternalServerError, i18n.T(RequestLanguage(ctx), "Authorization error."))
 		return
 	}
 	// Before redirect_uri is validated we must not redirect anywhere.
 	if !found || !client.IsEnabled() {
-		ctx.String(http.StatusBadRequest, "Unknown or disabled client.")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Unknown or disabled client."))
 		return
 	}
 	if !client.HasRedirectURI(redirectURI) {
@@ -124,7 +125,7 @@ func APIOAuthAuthorize(ctx *gin.Context) {
 			renderOriginNotAllowedPage(ctx, redirectURI)
 			return
 		}
-		ctx.String(http.StatusBadRequest, "Invalid redirect URI.")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Invalid redirect URI."))
 		return
 	}
 
@@ -137,7 +138,7 @@ func APIOAuthAuthorize(ctx *gin.Context) {
 			redirectAuthError(ctx, redirectURI, state, code)
 			return
 		}
-		ctx.String(http.StatusBadRequest, "Invalid authorization request ("+code+").")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Invalid authorization request ({code}).", "code", code))
 	}
 	if responseType != "code" {
 		authError("unsupported_response_type")
@@ -204,7 +205,7 @@ func APIOAuthConsent(ctx *gin.Context) {
 	// be a way to a code that skips authorize.
 	client, found, err := database.GetOAuthClient(clientID)
 	if err != nil || !found || !client.IsEnabled() || client.IsFirstParty || !client.HasRedirectURI(redirectURI) {
-		ctx.String(http.StatusBadRequest, "Invalid consent request.")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Invalid consent request."))
 		return
 	}
 	if gate := loginGate(user); gate != "" {
@@ -230,7 +231,7 @@ func APIOAuthConsent(ctx *gin.Context) {
 
 	if err := database.UpsertConsent(user.ID, clientID, requested); err != nil {
 		logger.Log.Error("Failed to store consent. Error: " + err.Error())
-		ctx.String(http.StatusInternalServerError, "Failed to store consent.")
+		ctx.String(http.StatusInternalServerError, i18n.T(RequestLanguage(ctx), "Failed to store consent."))
 		return
 	}
 
@@ -265,7 +266,7 @@ func issueAuthorizationCode(ctx *gin.Context, client models.OAuthClient, user mo
 
 	target, err := url.Parse(redirectURI)
 	if err != nil {
-		ctx.String(http.StatusBadRequest, "Invalid redirect URI.")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Invalid redirect URI."))
 		return
 	}
 	rq := target.Query()
@@ -515,30 +516,33 @@ func renderOriginNotAllowedPage(ctx *gin.Context, redirectURI string) {
 		origin = parsed.Scheme + "://" + parsed.Host
 	}
 	issuer := config.OAuthIssuer()
+	lang := RequestLanguage(ctx)
 
-	page := `<!doctype html><html><head><meta charset="utf-8"><title>Can't log in here</title></head><body>` +
-		`<h2>Can't log in from this address</h2>` +
-		`<p>This page was opened on <code>` + htmlEscape(origin) + `</code>, which isn't set up for logging in.</p>` +
-		`<p>Open <a href="` + htmlEscape(issuer) + `/">` + htmlEscape(issuer) + `</a> instead.</p>` +
-		`<p>Administrators: to allow this address, add it to <code>additionalurls</code>` +
-		` (or set <code>externalurl</code> if this is the main address) and restart.</p>` +
+	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Can't log in here") + `</title></head><body>` +
+		`<h2>` + i18n.HTML(lang, "Can't log in from this address") + `</h2>` +
+		`<p>` + i18n.HTML(lang, "This page was opened on {address}, which isn't set up for logging in.", "address", `<code>`+htmlEscape(origin)+`</code>`) + `</p>` +
+		`<p>` + i18n.HTML(lang, "Open {address} instead.", "address", `<a href="`+htmlEscape(issuer)+`/">`+htmlEscape(issuer)+`</a>`) + `</p>` +
+		`<p>` + i18n.HTML(lang, "Administrators: to allow this address, add it to {additionalurls} (or set {externalurl} if this is the main address) and restart.",
+		"additionalurls", `<code>additionalurls</code>`, "externalurl", `<code>externalurl</code>`) + `</p>` +
 		`</body></html>`
 
+	ctx.Header("Vary", "Cookie")
 	ctx.Data(http.StatusBadRequest, "text/html; charset=utf-8", []byte(page))
 }
 
 func renderConsentPage(ctx *gin.Context, client models.OAuthClient, scopes []string, redirectURI string, state string, challenge string, resource string) {
+	lang := RequestLanguage(ctx)
 	var items strings.Builder
 	for _, name := range scopes {
 		desc := name
 		if s, ok := oauth.Lookup(name); ok {
-			desc = s.Description
+			desc = i18n.T(lang, s.Description)
 		}
 		items.WriteString("<li>" + htmlEscape(desc) + "</li>")
 	}
 
-	page := `<!doctype html><html><head><meta charset="utf-8"><title>Authorize</title></head><body>` +
-		`<h2>` + htmlEscape(client.ClientName) + ` wants to access your account</h2>` +
+	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Authorize") + `</title></head><body>` +
+		`<h2>` + i18n.HTML(lang, "{app} wants to access your account", "app", htmlEscape(client.ClientName)) + `</h2>` +
 		`<ul>` + items.String() + `</ul>` +
 		`<form method="post" action="/oauth/consent">` +
 		hiddenField("client_id", client.ClientID) +
@@ -547,17 +551,18 @@ func renderConsentPage(ctx *gin.Context, client models.OAuthClient, scopes []str
 		hiddenField("state", state) +
 		hiddenField("code_challenge", challenge) +
 		hiddenField("resource", resource) +
-		`<button type="submit" name="action" value="allow">Allow</button> ` +
-		`<button type="submit" name="action" value="deny">Deny</button>` +
+		`<button type="submit" name="action" value="allow">` + i18n.HTML(lang, "Allow") + `</button> ` +
+		`<button type="submit" name="action" value="deny">` + i18n.HTML(lang, "Deny") + `</button>` +
 		`</form></body></html>`
 
+	ctx.Header("Vary", "Cookie")
 	ctx.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
 }
 
 func redirectAuthError(ctx *gin.Context, redirectURI string, state string, errCode string) {
 	target, err := url.Parse(redirectURI)
 	if err != nil {
-		ctx.String(http.StatusBadRequest, "Invalid redirect URI.")
+		ctx.String(http.StatusBadRequest, i18n.T(RequestLanguage(ctx), "Invalid redirect URI."))
 		return
 	}
 	rq := target.Query()

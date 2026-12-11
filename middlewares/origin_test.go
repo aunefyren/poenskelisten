@@ -2,6 +2,8 @@ package middlewares
 
 import (
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/i18n"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +69,32 @@ func TestSameOrigin(t *testing.T) {
 			if w.Code != http.StatusForbidden || !strings.HasPrefix(w.Header().Get("Content-Type"), m.contentType) || !strings.Contains(w.Body.String(), crossOriginMessage) {
 				t.Errorf("%s, %s: refusal = %d %q %q, want 403 %s with the message", m.name, c.name, w.Code, w.Header().Get("Content-Type"), w.Body.String(), m.contentType)
 			}
+		}
+	}
+}
+
+// The consent page's refusal is the page the browser shows, so it is in the
+// language the browser's cookie names.
+func TestSameOriginFormAnswersInTheCookieLanguage(t *testing.T) {
+	original := config.ConfigFile
+	t.Cleanup(func() { config.ConfigFile = original })
+	config.ConfigFile.PoenskelistenExternalURL = "https://wishlist.example.com"
+
+	for _, c := range []struct{ cookie, want string }{
+		{"", crossOriginMessage},
+		{"en-GB", strings.ToUpper(crossOriginMessage)},
+		{"xx", crossOriginMessage},
+	} {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/oauth/consent", nil)
+		ctx.Request.Header.Set("Origin", "https://evil.example")
+		if c.cookie != "" {
+			ctx.Request.AddCookie(&http.Cookie{Name: i18n.LanguageCookie, Value: c.cookie})
+		}
+		SameOriginForm()(ctx)
+		if w.Code != http.StatusForbidden || w.Body.String() != c.want {
+			t.Errorf("cookie %q: refusal = %d %q, want 403 %q", c.cookie, w.Code, w.Body.String(), c.want)
 		}
 	}
 }

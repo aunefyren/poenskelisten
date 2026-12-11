@@ -3,13 +3,13 @@ function openURLModal(url) {
 
     html += `
         <form action="" class="" ${onSubmit('openURLModalTwo', url)}>
-            <label for="" style="margin-top: 0.5em;">Are you sure you want to open this link?</label><br>
+            <label for="" style="margin-top: 0.5em;">${t("Are you sure you want to open this link?")}</label><br>
 
             <div class="urlWrapper unselectable">
                 ${escapeHTML(url)}
             </div>
             
-            <button id="go-button" type="submit" href="/">Go</button>
+            <button id="go-button" type="submit" href="/">${t("Go")}</button>
         </form>
     `;
 
@@ -26,13 +26,13 @@ function openURLModalTwo(url) {
 function deleteWish(wishID, wishlistID, groupID, userID, wishlistCount, editableEverywhere) {
     if(wishlistCount > 1) {
         var html = `
-            <label style="margin-top: 0.5em;">This wish is on ${wishlistCount} wishlists.</label><br>
-            <button type="button" ${onClick('removeWishFromWishlist', String(wishID), String(wishlistID), String(userID))}>Remove from this wishlist</button>
+            <label style="margin-top: 0.5em;">${tPlural(wishlistCount, "This wish is on {count} wishlist.", "This wish is on {count} wishlists.")}</label><br>
+            <button type="button" ${onClick('removeWishFromWishlist', String(wishID), String(wishlistID), String(userID))}>${t("Remove from this wishlist")}</button>
         `;
         if(editableEverywhere) {
-            html += `<button type="button" ${onClick('deleteWishEverywhere', String(wishID), String(wishlistID), String(userID), true)}>Delete from all ${wishlistCount} wishlists</button>`;
+            html += `<button type="button" ${onClick('deleteWishEverywhere', String(wishID), String(wishlistID), String(userID), true)}>${tPlural(wishlistCount, "Delete from its {count} wishlist", "Delete from all {count} wishlists")}</button>`;
         } else {
-            html += `<p class="text-body">It is also on wishlists you can't change, so you can only remove it from this one.</p>`;
+            html += `<p class="text-body">${t("It is also on wishlists you can't change, so you can only remove it from this one.")}</p>`;
         }
         toggleModal(html);
         return false;
@@ -43,10 +43,10 @@ function deleteWish(wishID, wishlistID, groupID, userID, wishlistCount, editable
 }
 
 function deleteWishEverywhere(wishID, wishlistID, userID, confirmed) {
-    if(!confirmed && !confirm("Are you sure you want to delete this wish?")) {
+    if(!confirmed && !confirm(t("Are you sure you want to delete this wish?"))) {
         return;
     }
-    if(confirmed && !confirm("Are you sure you want to delete this wish from every wishlist it is on?")) {
+    if(confirmed && !confirm(t("Are you sure you want to delete this wish from every wishlist it is on?"))) {
         return;
     }
 
@@ -57,12 +57,12 @@ function deleteWishEverywhere(wishID, wishlistID, userID, confirmed) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 toggleModal(false);
                 placeWishes(result.wishes, wishlistID, userID);
@@ -79,11 +79,11 @@ function deleteWishEverywhere(wishID, wishlistID, userID, confirmed) {
 }
 
 function removeWishFromWishlist(wishID, wishlistID, userID) {
-    if(!confirm("Are you sure you want to remove this wish from this wishlist? It stays on the others.")) {
+    if(!confirm(t("Are you sure you want to remove this wish from this wishlist? It stays on the others."))) {
         return;
     }
     changeWishWishlist(wishID, wishlistID, wishlistID, userID, false, function(result) {
-        success(result.message);
+        success(translateAPIMessage(result.message));
     });
 }
 
@@ -97,12 +97,12 @@ function manageWishWishlists(wishID, wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 placeWishWishlists(result, wishID, wishlistID, userID);
             }
@@ -124,7 +124,7 @@ function placeWishWishlists(result, wishID, wishlistID, userID) {
         }
     }
 
-    var html = '<label style="margin-top: 0.5em;">Show this wish on:</label><br>';
+    var html = '<label style="margin-top: 0.5em;">' + t("Show this wish on:") + '</label><br>';
     html += '<div class="wish-wishlists-picker">';
     var groups = wishlistsByOwner(result.wishlists, userID);
     for(var g = 0; g < groups.length; g++) {
@@ -134,7 +134,7 @@ function placeWishWishlists(result, wishID, wishlistID, userID) {
             var checkboxID = 'wish-wishlist-' + wishlist.id;
             var checked = wishlist.placed ? ' checked' : '';
             var disabled = wishlist.can_edit ? '' : ' disabled';
-            var title = wishlist.can_edit ? (wishlist.expired ? ' title="This wishlist has expired."' : '') : ' title="You can\'t change this wishlist."';
+            var title = wishlist.can_edit ? (wishlist.expired ? ' title="' + t("This wishlist has expired.") + '"' : '') : ' title="' + t("You can't change this wishlist.") + '"';
             html += `<div class="wish-wishlists-picker-row${wishlist.expired ? ' wish-wishlists-picker-expired' : ''}"${title}>`;
             html += `<input class="clickable" type="checkbox" id="${checkboxID}"${checked}${disabled} ${onChange('toggleWishWishlist', String(wishID), String(wishlist.id), String(wishlistID), String(userID), wishlist.placed, placedCount)}>`;
             html += `<label for="${checkboxID}" class="clickable">${wishlistPickerName(wishlist)}</label>`;
@@ -144,17 +144,17 @@ function placeWishWishlists(result, wishID, wishlistID, userID) {
     html += '</div>';
 
     if(result.hidden_wishlists > 0) {
-        html += `<p class="text-body">It is also on ${result.hidden_wishlists} ${result.hidden_wishlists == 1 ? "wishlist" : "wishlists"} you can't see.</p>`;
+        html += `<p class="text-body">${tPlural(result.hidden_wishlists, "It is also on {count} wishlist you can't see.", "It is also on {count} wishlists you can't see.")}</p>`;
     }
 
-    html += '<p class="text-body">A claim on the wish holds on every wishlist it is on. Its category is set per wishlist.</p>';
+    html += '<p class="text-body">' + t("A claim on the wish holds on every wishlist it is on. Its category is set per wishlist.") + '</p>';
 
     toggleModal(html);
 }
 
 function toggleWishWishlist(wishID, targetWishlistID, currentWishlistID, userID, placed, placedCount) {
     if(placed && placedCount <= 1) {
-        if(!confirm("This is the only wishlist the wish is on, so removing it deletes the wish. Continue?")) {
+        if(!confirm(t("This is the only wishlist the wish is on, so removing it deletes the wish. Continue?"))) {
             manageWishWishlists(wishID, currentWishlistID, userID);
             return;
         }
@@ -166,7 +166,7 @@ function toggleWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
         if(!result.wish_deleted && result.wishlists.length > 0) {
             placeWishWishlists(result, wishID, currentWishlistID, userID);
         } else {
-            success(result.message);
+            success(translateAPIMessage(result.message));
         }
     });
 }
@@ -182,7 +182,7 @@ function wishlistsByOwner(wishlists, userID) {
         if(!byOwner[ownerID]) {
             byOwner[ownerID] = {
                 own: ownerID == userID,
-                title: ownerID == userID ? "Your wishlists" : (wishlist.owner_name || "Someone") + "'s wishlists",
+                title: ownerID == userID ? t("Your wishlists") : (wishlist.owner_name ? t("{name}'s wishlists", {name: wishlist.owner_name}) : t("Someone's wishlists")),
                 wishlists: []
             };
             groups.push(byOwner[ownerID]);
@@ -222,7 +222,7 @@ function liveWishlistsFirst(wishlists) {
 function wishlistPickerName(wishlist) {
     var html = escapeHTML(wishlist.name);
     if(wishlist.expired) {
-        html += ' <span class="wish-wishlists-picker-note">(expired)</span>';
+        html += ' <span class="wish-wishlists-picker-note">' + t("(expired)") + '</span>';
     }
     return html;
 }
@@ -238,12 +238,12 @@ function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 manageWishWishlists(wishID, currentWishlistID, userID);
             } else {
                 onDone(result);
@@ -268,12 +268,12 @@ function editWish(wishID, wishlistID, groupID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showEditWishForm(wishID, wishlistID, userID, result.wish);
             }
@@ -297,19 +297,19 @@ function wishFormFieldsHTML(wishObject, currency, selectedCategoryID, locked) {
     var readonly = locked ? ' readonly' : '';
 
     return `
-        <label class="form-label" for="wish_name">Name</label>
-        <input type="text" name="wish_name" id="wish_name" placeholder="Wish name" autocomplete="off" value="${escapeHTML(wishObject.name)}" required${readonly} ${onInput('updateWishQuantityPreview')} />
+        <label class="form-label" for="wish_name">${t("Name")}</label>
+        <input type="text" name="wish_name" id="wish_name" placeholder="${t("Wish name")}" autocomplete="off" value="${escapeHTML(wishObject.name)}" required${readonly} ${onInput('updateWishQuantityPreview')} />
 
-        <label class="form-label" for="wish_url">Link <span class="form-label-optional">(optional)</span></label>
-        <input type="text" name="wish_url" id="wish_url" placeholder="Wish URL" inputmode="url" autocomplete="off" value="${escapeHTML(wishObject.url)}"${readonly} />
+        <label class="form-label" for="wish_url">${t("Link")} <span class="form-label-optional">${t("(optional)")}</span></label>
+        <input type="text" name="wish_url" id="wish_url" placeholder="${t("Wish URL")}" inputmode="url" autocomplete="off" value="${escapeHTML(wishObject.url)}"${readonly} />
 
-        <label class="form-label" for="wish_price">Price <span class="form-label-optional">(optional)</span></label>
-        <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" inputmode="decimal" placeholder="Wish price in ${escapeHTML(currency)}" value="${price}" autocomplete="off"${readonly} />
+        <label class="form-label" for="wish_price">${t("Price")} <span class="form-label-optional">${t("(optional)")}</span></label>
+        <input type="number" name="wish_price" id="wish_price" step="0.01" min="0" inputmode="decimal" placeholder="${t("Wish price in {currency}", {currency: escapeHTML(currency)})}" value="${price}" autocomplete="off"${readonly} />
 
         ${wishQuantityFieldHTML(wishObject, readonly)}
 
-        <label class="form-label" for="wish_note">Note <span class="form-label-optional">(optional)</span></label>
-        <textarea name="wish_note" id="wish_note" placeholder="Wish note" autocomplete="off" rows="3"${readonly}>${escapeHTML(wishObject.note)}</textarea>
+        <label class="form-label" for="wish_note">${t("Note")} <span class="form-label-optional">${t("(optional)")}</span></label>
+        <textarea name="wish_note" id="wish_note" placeholder="${t("Wish note")}" autocomplete="off" rows="3"${readonly}>${escapeHTML(wishObject.note)}</textarea>
 
         ${categoryPickerHTML(selectedCategoryID)}
     `;
@@ -320,7 +320,7 @@ function wishFormButtonsHTML(submitText) {
         <div class="alert alert-danger form-error" id="wish-form-error" role="alert" style="display: none;"></div>
 
         <button id="wish-form-submit" type="submit">${submitText}</button>
-        <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+        <button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>
     `;
 }
 
@@ -329,7 +329,7 @@ function wishFormButtonsHTML(submitText) {
 function wishQuantityFieldHTML(wishObject, readonly) {
     var quantity = wishObject.quantity ? wishObject.quantity : 1;
     return `
-        <label class="form-label" for="wish_quantity">How many do you want?</label>
+        <label class="form-label" for="wish_quantity">${t("How many do you want?")}</label>
         <input type="number" name="wish_quantity" id="wish_quantity" min="1" max="99" step="1" inputmode="numeric" value="${quantity}" autocomplete="off" required${readonly} ${onInput('updateWishQuantityPreview')} />
         <p class="text-body wish-quantity-preview" id="wish-quantity-preview"></p>
     `;
@@ -343,7 +343,7 @@ function updateWishQuantityPreview() {
     }
     var quantity = readWishQuantity();
     if(quantity > 1) {
-        preview.textContent = "Others can buy up to " + quantity + " × “" + nameInput.value.trim() + "”, so the name should describe one of them.";
+        preview.textContent = t("Others can buy up to {count} × “{name}”, so the name should describe one of them.", {count: quantity, name: nameInput.value.trim()});
     } else {
         preview.textContent = "";
     }
@@ -363,7 +363,7 @@ function sharedFieldsLockedNotice(wishObject) {
     if(!sharedFieldsLocked(wishObject)) {
         return '';
     }
-    return '<p class="text-body">This wish is also on wishlists you can\'t change, so you can only change its category here.</p>';
+    return '<p class="text-body">' + t("This wish is also on wishlists you can't change, so you can only change its category here.") + '</p>';
 }
 
 function createWish(wishlistID, userID, currency) {
@@ -371,16 +371,16 @@ function createWish(wishlistID, userID, currency) {
 
     var html = `
         <form action="" ${onSubmit('submitCreateWish', String(wishlistID), String(userID))}>
-            <div class="title-two wish-form-title">Create wish</div>
+            <div class="title-two wish-form-title">${t("Create wish")}</div>
 
             ${wishFormFieldsHTML(wishObject, currency, "", false)}
 
             <div id="wish-also-on" class="full-width"></div>
 
-            <label class="form-label" for="wish_image">Image <span class="form-label-optional">(optional)</span></label>
+            <label class="form-label" for="wish_image">${t("Image")} <span class="form-label-optional">${t("(optional)")}</span></label>
             <input type="file" name="wish_image" id="wish_image" accept="image/png, image/jpeg" />
 
-            ${wishFormButtonsHTML("Create wish")}
+            ${wishFormButtonsHTML(t("Create wish"))}
         </form>
     `;
 
@@ -422,7 +422,7 @@ function placeAlsoOnPicker(wishlistID, userID, selectedIDs) {
                     var wishlist = groups[g].wishlists[i];
                     var checkboxID = 'wish-also-on-' + wishlist.id;
                     var checked = selectedIDs.indexOf(wishlist.id) >= 0 ? ' checked' : '';
-                    var title = wishlist.expired ? ' title="This wishlist has expired."' : '';
+                    var title = wishlist.expired ? ' title="' + t("This wishlist has expired.") + '"' : '';
                     html += `<div class="wish-wishlists-picker-row${wishlist.expired ? ' wish-wishlists-picker-expired' : ''}"${title}>`;
                     html += `<input class="clickable wish-also-on-checkbox" type="checkbox" id="${checkboxID}" value="${wishlist.id}"${checked}>`;
                     html += `<label for="${checkboxID}" class="clickable">${wishlistPickerName(wishlist)}</label>`;
@@ -431,7 +431,7 @@ function placeAlsoOnPicker(wishlistID, userID, selectedIDs) {
             }
 
             if(html != '') {
-                wrapper.innerHTML = '<div class="form-label">Also show on <span class="form-label-optional">(optional)</span></div><div class="wish-wishlists-picker">' + html + '</div>';
+                wrapper.innerHTML = '<div class="form-label">' + t("Also show on") + ' <span class="form-label-optional">' + t("(optional)") + '</span></div><div class="wish-wishlists-picker">' + html + '</div>';
             }
         }
     };
@@ -467,32 +467,32 @@ function showEditWishForm(wishID, wishlistID, userID, wishObject) {
         imageHTML = '';
     } else if(wishObject.image) {
         imageHTML = `
-            <div class="form-label" id="wish-image-label">Image</div>
+            <div class="form-label" id="wish-image-label">${t("Image")}</div>
             <div class="wish-image-edit">
-                <img id="modal-img" class="wish-image-edit-img" src="/assets/loading.gif" alt="Current image of the wish">
+                <img id="modal-img" class="wish-image-edit-img" src="/assets/loading.gif" alt="${t("Current image of the wish")}">
             </div>
 
             <div class="button-grouping" id="image-button-grouping" role="group" aria-labelledby="wish-image-label">
-                <button type="button" id="button-grouping-part-leave" class="button-grouping-part button-grouping-part-border button-grouping-part-selected" aria-pressed="true" data-on-click="toggleEditWishImage" data-click-args="[&quot;leave&quot;]">Keep</button>
-                <button type="button" id="button-grouping-part-replace" class="button-grouping-part button-grouping-part-border" aria-pressed="false" data-on-click="toggleEditWishImage" data-click-args="[&quot;replace&quot;]">Replace</button>
-                <button type="button" id="button-grouping-part-delete" class="button-grouping-part" aria-pressed="false" data-on-click="toggleEditWishImage" data-click-args="[&quot;delete&quot;]">Remove</button>
+                <button type="button" id="button-grouping-part-leave" class="button-grouping-part button-grouping-part-border button-grouping-part-selected" aria-pressed="true" data-on-click="toggleEditWishImage" data-click-args="[&quot;leave&quot;]">${t("Keep")}</button>
+                <button type="button" id="button-grouping-part-replace" class="button-grouping-part button-grouping-part-border" aria-pressed="false" data-on-click="toggleEditWishImage" data-click-args="[&quot;replace&quot;]">${t("Replace")}</button>
+                <button type="button" id="button-grouping-part-delete" class="button-grouping-part" aria-pressed="false" data-on-click="toggleEditWishImage" data-click-args="[&quot;delete&quot;]">${t("Remove")}</button>
             </div>
 
             <div class="full-width" id="edit-wish-replace-image" style="display: none;">
-                <label class="form-label" for="wish_image">New image</label>
+                <label class="form-label" for="wish_image">${t("New image")}</label>
                 <input type="file" name="wish_image" id="wish_image" accept="image/png, image/jpeg" />
             </div>
         `;
     } else {
         imageHTML = `
-            <label class="form-label" for="wish_image">Image <span class="form-label-optional">(optional)</span></label>
+            <label class="form-label" for="wish_image">${t("Image")} <span class="form-label-optional">${t("(optional)")}</span></label>
             <input type="file" name="wish_image" id="wish_image" accept="image/png, image/jpeg" />
         `;
     }
 
     var html = `
         <form action="" ${onSubmit('submitEditWish', String(wishID), String(wishlistID), String(userID))}>
-            <div class="title-two wish-form-title">Edit wish</div>
+            <div class="title-two wish-form-title">${t("Edit wish")}</div>
 
             ${sharedFieldsLockedNotice(wishObject)}
 
@@ -502,7 +502,7 @@ function showEditWishForm(wishID, wishlistID, userID, wishObject) {
 
             <input type="hidden" id="image_delete" value="false">
 
-            ${wishFormButtonsHTML("Save wish")}
+            ${wishFormButtonsHTML(t("Save wish"))}
         </form>
     `;
 
@@ -579,7 +579,7 @@ function readWishForm() {
     readCategorySelection(wishObject);
 
     if(wishObject.name.trim().length < 5) {
-        showWishFormError("The name of the wish must be five or more letters.");
+        showWishFormError(t("The name of the wish must be five or more letters."));
         document.getElementById("wish_name").focus();
         return null;
     }
@@ -599,13 +599,13 @@ function readWishImage(callback) {
     }
 
     if(wishImage.size > 10000000) {
-        showWishFormError("Image exceeds 10MB size limit.");
+        showWishFormError(t("Image exceeds 10MB size limit."));
         setWishFormBusy(false);
         return;
     }
 
     get_base64(wishImage).then(callback, function() {
-        showWishFormError("Could not read the image.");
+        showWishFormError(t("Could not read the image."));
         setWishFormBusy(false);
     });
 }
@@ -642,7 +642,7 @@ function submitEditWish(wishID, wishlistID, userID) {
     }
 
     var imageDelete = document.getElementById('image_delete').value == 'true';
-    if(imageDelete && !confirm("Remove the image from this wish?")) {
+    if(imageDelete && !confirm(t("Remove the image from this wish?"))) {
         return;
     }
 
@@ -672,13 +672,13 @@ function sendWishForm(url, form_data, wishlistID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                showWishFormError("Could not reach API.");
+                showWishFormError(t("Could not reach API."));
                 setWishFormBusy(false);
                 return;
             }
 
             if(result.error) {
-                showWishFormError(result.error);
+                showWishFormError(translateAPIMessage(result.error));
                 setWishFormBusy(false);
             } else {
                 // Re-render the full list so the wish lands under its (possibly
@@ -705,7 +705,7 @@ function GetWishImage(wishID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
 
                 // Disable modal
                 document.getElementById("myModal").style.display = "none";
@@ -714,7 +714,7 @@ function GetWishImage(wishID) {
             }
 
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 document.getElementById("myModal").style.display = "none";
             } else {
                 PlaceWishImageInModal(result.image)
