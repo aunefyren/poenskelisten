@@ -82,15 +82,29 @@ DECLARATIVE_EVENTS.forEach(function(eventType) {
     document.addEventListener(eventType, dispatchDeclarativeEvent);
 });
 
-// Navigate to a path on this site. Only same-origin, absolute paths are
-// accepted so a value from the API can't turn a button into an open redirect.
+// Resolve value against this origin and return its path, query and hash, or
+// null if it points anywhere else. new URL() parses it the way the browser
+// will navigate (stripping tabs and newlines, reading "\" as "/", treating
+// "//host" as another site), so tricks that fool a prefix check don't get
+// through.
+function localPath(value) {
+    try {
+        var u = new URL(String(value), window.location.origin);
+        return u.origin === window.location.origin ? u.pathname + u.search + u.hash : null;
+    } catch(e) {
+        return null;
+    }
+}
+
+// Navigate to a path on this site. Only same-origin paths are accepted so a
+// value from the API can't turn a button into an open redirect.
 function navigateTo(path) {
-    path = String(path);
-    if(path.charAt(0) !== "/" || path.charAt(1) === "/" || path.charAt(1) === "\\") {
+    var local = localPath(path);
+    if(local === null) {
         console.error("Refusing to navigate to non-local path.");
         return;
     }
-    window.location.href = path;
+    window.location.href = local;
 }
 
 function showAlert(message) {
