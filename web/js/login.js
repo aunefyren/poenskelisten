@@ -270,7 +270,7 @@ function action_resetpassword(reset_code) {
             <label id="form-input-icon" for="password_repeat"></label>
             <input type="password" name="password_repeat" id="password_repeat" placeholder="Repeat the password" />
 
-            <input type="hidden" name="reset_code" id="reset_code" value="` + reset_code + `" />
+            <input type="hidden" name="reset_code" id="reset_code" value="` + escapeHTML(reset_code) + `" />
 
             <button id="reset-button" type="submit" href="/">Change password</button>
 
@@ -360,7 +360,8 @@ function goToMfaStep(mfaToken) {
     var target = new URL(window.location.origin + "/login/mfa");
     try {
         var next = new URL(window.location.href).searchParams.get("next");
-        if(next) {
+        // Only a same-origin next survives to the MFA step; see redirectAfterLogin.
+        if(next && localPath(next) !== null) {
             target.searchParams.set("next", next);
         }
     } catch(e) {
@@ -481,10 +482,10 @@ function redirectAfterLogin() {
     var next = "/";
     try {
         var url = new URL(window.location.href);
-        var n = url.searchParams.get("next");
-        if(n) {
-            next = n;
-        }
+        // /oauth/authorize sets next to its own URL, but anyone can write a
+        // /login?next=https://evil.example link, and following it would send a
+        // freshly signed-in user straight to a look-alike page. Stay on this site.
+        next = localPath(url.searchParams.get("next") || "/") || "/";
     } catch(e) {
         console.log(e);
     }
@@ -640,7 +641,9 @@ function checkResetCode(resetCode){
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "open/users/reset/" + resetCode);
+    // Encoded so a crafted code like "../../oidc/config" can't point this
+    // request at another endpoint whose answer happens to look like success.
+    xhttp.open("get", api_url + "open/users/reset/" + encodeURIComponent(resetCode));
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.send();
     return false;

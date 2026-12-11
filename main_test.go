@@ -1161,25 +1161,56 @@ func TestRoutesRefuseNilID(t *testing.T) {
 	}
 }
 
-// The login page shows the ?error= URL parameter, which comes from whoever
-// wrote the link: /login?error=<a href="...">Sign in again</a> would otherwise
-// put attacker markup on our own login page. error() writes its argument to
-// innerHTML, so the parameter has to go through escapeHTML on the way in (#227).
-func TestLoginEscapesErrorURLParameter(t *testing.T) {
+// The login page reads ?error=, ?reset_code= and ?next= from the URL, and
+// anyone can write that URL. Without these guards, /login?error=<a ...> or
+// /login?reset_code=../../oidc/config?"><a ...> put attacker markup on our own
+// login page (#227), and /login?next=https://evil.example sent a freshly
+// signed-in user to a look-alike site. The frontend has no JS test runner, so
+// like TestFrontendHasNoInlineScript this checks the source.
+func TestLoginGuardsURLParameters(t *testing.T) {
 	content, err := os.ReadFile("./web/js/login.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(content)
 
+	// Every error(...) showing ?error= must escape it, however the message is
+	// wrapped otherwise (e.g. in translateAPIMessage once that lands).
 	if !strings.Contains(src, `url.searchParams.get("error")`) {
 		t.Fatal("web/js/login.js no longer reads the ?error= parameter; update this test")
 	}
-	if strings.Contains(src, "error(errorMessage)") {
-		t.Error("web/js/login.js shows the ?error= parameter with error(errorMessage); wrap it in escapeHTML")
+	errorCalls := regexp.MustCompile(`\berror\(([^;\n]*\berrorMessage\b[^;\n]*)\)`).FindAllStringSubmatch(src, -1)
+	if len(errorCalls) == 0 {
+		t.Error("found no error(...) call showing the ?error= parameter; update this test")
 	}
-	if count := strings.Count(src, "error(escapeHTML(errorMessage))"); count != 2 {
-		t.Errorf("both places that show the ?error= parameter must escape it, found %d of 2", count)
+	for _, call := range errorCalls {
+		if !strings.Contains(call[1], "escapeHTML(") {
+			t.Errorf("web/js/login.js shows the ?error= parameter unescaped: error(%s); wrap it in escapeHTML", call[1])
+		}
+	}
+
+	// ?reset_code= goes into the reset request's path and the reset form.
+	if regexp.MustCompile(`"open/users/reset/"\s*\+\s*resetCode\b`).MatchString(src) {
+		t.Error("checkResetCode puts the reset code into the request path raw; wrap it in encodeURIComponent")
+	}
+	if regexp.MustCompile("value=\"`\\s*\\+\\s*reset_code\\b").MatchString(src) {
+		t.Error("the reset form puts reset_code into its value attribute raw; wrap it in escapeHTML")
+	}
+
+	// ?next= must stay on this site, both after login and on the way to MFA.
+	for _, fn := range []string{"redirectAfterLogin", "goToMfaStep"} {
+		start := strings.Index(src, "function "+fn+"(")
+		if start < 0 {
+			t.Errorf("web/js/login.js no longer defines %s; update this test", fn)
+			continue
+		}
+		body := src[start:]
+		if end := strings.Index(body[1:], "\nfunction "); end >= 0 {
+			body = body[:end+1]
+		}
+		if !strings.Contains(body, "localPath(") {
+			t.Errorf("%s follows the ?next= parameter without checking it with localPath", fn)
+		}
 	}
 }
 
