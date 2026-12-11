@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -1344,12 +1345,12 @@ func APIUnCollaborateWishlist(context *gin.Context) {
 	// The collaborator is gone whatever happens next: a wish that can't be
 	// taken over now stays theirs, and the owner can take it over later
 	// from the wishlist, so the answer is still a success.
-	message := "Wishlist collaborator removed."
+	message := i18n.N("Wishlist collaborator removed.")
 	tookOverAll := true
 	if wishlistCollaboratorRequest.TakeOverWishes {
 		if err := takeOverWishesOf(UserID, wishlistCollaboratorRequest.User, wishlist_id_int); err != nil {
 			logger.Log.Error("Failed to take over the wishes of a removed collaborator. Error: " + err.Error())
-			message = "The collaborator was removed, but some of their wishes couldn't be taken over. You can take them over from the wishlist."
+			message = i18n.N("The collaborator was removed, but some of their wishes couldn't be taken over. You can take them over from the wishlist.")
 			tookOverAll = false
 		}
 	}
@@ -1495,7 +1496,7 @@ func APITransferWishlist(context *gin.Context) {
 		for _, group := range groups {
 			names = append(names, group.Name)
 		}
-		context.JSON(http.StatusBadRequest, gin.H{"error": "They aren't in every one of your groups the wishlist is shared with: " + strings.Join(names, ", ") + ". Add them to those groups, or take the wishlist out of them, first."})
+		context.JSON(http.StatusBadRequest, gin.H{"error": i18n.T(RequestLanguage(context), "They aren't in every one of your groups the wishlist is shared with: {groups}. Add them to those groups, or take the wishlist out of them, first.", "groups", strings.Join(names, ", "))})
 		context.Abort()
 		return
 	}

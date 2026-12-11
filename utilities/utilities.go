@@ -1,6 +1,7 @@
 package utilities
 
 import (
+	"aunefyren/poenskelisten/i18n"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -30,7 +31,7 @@ var (
 )
 
 func ValidatePasswordFormat(password string) (bool, string) {
-	requirements := "Password must have a minimum of eight characters, at least one uppercase letter, one lowercase letter and one number."
+	requirements := i18n.N("Password must have a minimum of eight characters, at least one uppercase letter, one lowercase letter and one number.")
 
 	valid := len(password) >= 8 &&
 		passwordUpperPattern.MatchString(password) &&
@@ -41,7 +42,7 @@ func ValidatePasswordFormat(password string) (bool, string) {
 }
 
 func ValidateTextCharacters(text string) (bool, string) {
-	requirements := `Text must not contain <, >, or ".`
+	requirements := i18n.N(`Text must not contain <, >, or ".`)
 
 	return text == "" || textCharactersPattern.MatchString(text), requirements
 }

@@ -5,18 +5,18 @@ function createNewsPost(adminStatus) {
 
     html += `
         <form action="" class="" ${onSubmit('createNewsPostTwo', adminStatus)}>
-            <label for="news_title">Create post:</label><br>
-            <input type="text" name="news_title" id="news_title" placeholder="Post title" autocomplete="off" required />
+            <label for="news_title">${t("Create post:")}</label><br>
+            <input type="text" name="news_title" id="news_title" placeholder="${t("Post title")}" autocomplete="off" required />
             
-            <textarea rows="3" name="news_body" id="news_body" placeholder="Post body" autocomplete="off" required /></textarea>
+            <textarea rows="3" name="news_body" id="news_body" placeholder="${t("Post body")}" autocomplete="off" required /></textarea>
 
-            <label for="news_date">Release date</label><br>
-            <input type="date" name="news_date" id="news_date" placeholder="Post date" autocomplete="off" required value="${nowDate}" />
+            <label for="news_date">${t("Release date")}</label><br>
+            <input type="date" name="news_date" id="news_date" placeholder="${t("Post date")}" autocomplete="off" required value="${nowDate}" />
 
-            <label for="news_date_two">Optional expiry date</label><br>
-            <input type="date" name="news_date_two" id="news_date_two" placeholder="Post date" autocomplete="off" />
+            <label for="news_date_two">${t("Optional expiry date")}</label><br>
+            <input type="date" name="news_date_two" id="news_date_two" placeholder="${t("Post date")}" autocomplete="off" />
             
-            <button id="register-button" type="submit" href="/">Create post</button>
+            <button id="register-button" type="submit" href="/">${t("Create post")}</button>
         </form>
     `;
 
@@ -32,7 +32,7 @@ function createNewsPostTwo(adminStatus) {
         var news_date_object = new Date(Date.parse(news_date));
         var news_date_str = news_date_object.toISOString();
     } catch(e) {
-        error("Failed to parse date request.")
+        error(t("Failed to parse date request."))
         console.log("Error: " + e)
         return;
     }
@@ -61,14 +61,14 @@ function createNewsPostTwo(adminStatus) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 news = result.news;
                 placeNewsPosts(news, adminStatus);
             }
@@ -83,7 +83,7 @@ function createNewsPostTwo(adminStatus) {
 }
 
 function deleteNewsPost(newsPostID) {
-    if(!confirm("Are you sure you want to delete this news post?")) {
+    if(!confirm(t("Are you sure you want to delete this news post?"))) {
         return;
     }
 
@@ -94,12 +94,12 @@ function deleteNewsPost(newsPostID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 removeNewsPost(newsPostID);
             }
@@ -121,12 +121,12 @@ function editNewsPost(newsPostID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 editNewsPostTwo(result.news, newsPostID);
             }
@@ -160,18 +160,18 @@ function editNewsPostTwo(newsObject, newsPostID) {
 
     html += `
         <form action="" class="" ${onSubmit('editNewsPostThree', String(newsPostID))}>
-            <label for="news_title">Create post:</label><br>
-            <input type="text" name="news_title" id="news_title" placeholder="Post title" autocomplete="off" value="${newsObject.title}" required />
+            <label for="news_title">${t("Create post:")}</label><br>
+            <input type="text" name="news_title" id="news_title" placeholder="${t("Post title")}" autocomplete="off" value="${newsObject.title}" required />
             
-            <textarea rows="3" name="news_body" id="news_body" placeholder="Post body" autocomplete="off" required />${newsObject.body}</textarea>
+            <textarea rows="3" name="news_body" id="news_body" placeholder="${t("Post body")}" autocomplete="off" required />${newsObject.body}</textarea>
 
-            <label for="news_date">Release date</label><br>
-            <input type="date" name="news_date" id="news_date" placeholder="Post date" autocomplete="off" required value="${newsPostDate}" />
+            <label for="news_date">${t("Release date")}</label><br>
+            <input type="date" name="news_date" id="news_date" placeholder="${t("Post date")}" autocomplete="off" required value="${newsPostDate}" />
 
-            <label for="news_date_two">Optional expiry date</label><br>
-            <input type="date" name="news_date_two" id="news_date_two" placeholder="Post date" autocomplete="off" value="${newsPostExpiryDate}" />
+            <label for="news_date_two">${t("Optional expiry date")}</label><br>
+            <input type="date" name="news_date_two" id="news_date_two" placeholder="${t("Post date")}" autocomplete="off" value="${newsPostExpiryDate}" />
             
-            <button id="register-button" type="submit" href="/">Save news post</button>
+            <button id="register-button" type="submit" href="/">${t("Save news post")}</button>
         </form>
     `;
 
@@ -187,7 +187,7 @@ function editNewsPostThree(newsPostID) {
         var news_date_object = new Date(Date.parse(news_date));
         var news_date_str = news_date_object.toISOString();
     } catch(e) {
-        error("Failed to parse date request.")
+        error(t("Failed to parse date request."))
         console.log("Error: " + e)
         return;
     }
@@ -216,14 +216,14 @@ function editNewsPostThree(newsPostID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 news = result.news;
                 placeNewsPost(news, true);
             }
