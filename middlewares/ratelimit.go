@@ -1,7 +1,9 @@
 package middlewares
 
 import (
+	"aunefyren/poenskelisten/logger"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -10,20 +12,35 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// maxTrackedClients caps how many clients one limiter remembers, so requests
+// from many addresses can't grow it without bound. Once it's full, new clients
+// are refused until expired ones are swept: these limits guard secret checks,
+// where failing closed is the safer side.
+const maxTrackedClients = 100000
+
 // rateLimiter is a simple in-memory, per-key sliding-window limiter. State lives
 // in the process, which is fine for a single-binary app.
 type rateLimiter struct {
 	mu        sync.Mutex
-	hits      map[string][]time.Time
+	clients   map[string]*rateLimitClient
 	max       int
 	window    time.Duration
 	lastSweep time.Time
-	now       func() time.Time
+	// fullWarned is when the limiter last logged that it was full.
+	fullWarned time.Time
+	now        func() time.Time
+}
+
+type rateLimitClient struct {
+	hits []time.Time
+	// warned is when a refusal was last logged, so a client hammering a limit
+	// is logged once per window rather than once per request.
+	warned time.Time
 }
 
 func newRateLimiter(max int, window time.Duration) *rateLimiter {
 	return &rateLimiter{
-		hits:      make(map[string][]time.Time),
+		clients:   make(map[string]*rateLimitClient),
 		max:       max,
 		window:    window,
 		lastSweep: time.Now(),
@@ -32,45 +49,81 @@ func newRateLimiter(max int, window time.Duration) *rateLimiter {
 }
 
 // allow records a hit for key and reports whether it is within the limit. When
-// it is not, retryAfter is how long until the oldest hit leaves the window.
-func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration) {
+// it is not, retryAfter is how long until the oldest hit leaves the window,
+// and firstRefusal whether this is key's first refusal in a window.
+func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration, firstRefusal bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	now := r.now()
 	cutoff := now.Add(-r.window)
-	r.sweep(now, cutoff)
+	if now.Sub(r.lastSweep) >= r.window {
+		r.sweep(now, cutoff)
+	}
 
-	kept := make([]time.Time, 0, len(r.hits[key])+1)
-	for _, t := range r.hits[key] {
+	client, ok := r.clients[key]
+	if !ok {
+		// Sweeping a full limiter scans every client, so do it at most once
+		// a second rather than on every request from a new address.
+		if len(r.clients) >= maxTrackedClients && now.Sub(r.lastSweep) >= time.Second {
+			r.sweep(now, cutoff)
+		}
+		if len(r.clients) >= maxTrackedClients {
+			if now.Sub(r.fullWarned) >= r.window {
+				r.fullWarned = now
+				logger.Log.Warn("rate limiter is tracking " + strconv.Itoa(maxTrackedClients) + " clients, refusing new ones until some expire.")
+			}
+			return false, r.window, false
+		}
+		client = &rateLimitClient{}
+		r.clients[key] = client
+	}
+
+	kept := client.hits[:0]
+	for _, t := range client.hits {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
+	client.hits = kept
 
 	if len(kept) >= r.max {
-		r.hits[key] = kept
-		return false, kept[0].Add(r.window).Sub(now)
+		firstRefusal = now.Sub(client.warned) >= r.window
+		if firstRefusal {
+			client.warned = now
+		}
+		return false, kept[0].Add(r.window).Sub(now), firstRefusal
 	}
 
-	kept = append(kept, now)
-	r.hits[key] = kept
-	return true, 0
+	client.hits = append(kept, now)
+	return true, 0, false
 }
 
 // sweep drops keys with no hit inside the window. Without it every client IP
-// ever seen would stay in the map for the life of the process. Running at most
+// ever seen would stay in the map for the life of the process. Running about
 // once per window keeps the full scan amortized. Callers hold r.mu.
 func (r *rateLimiter) sweep(now, cutoff time.Time) {
-	if now.Sub(r.lastSweep) < r.window {
-		return
-	}
 	r.lastSweep = now
-	for key, times := range r.hits {
-		if len(times) == 0 || !times[len(times)-1].After(cutoff) {
-			delete(r.hits, key)
+	for key, client := range r.clients {
+		if len(client.hits) == 0 || !client.hits[len(client.hits)-1].After(cutoff) {
+			delete(r.clients, key)
 		}
 	}
+}
+
+// clientKey is what a request is counted under: the client IP, or for IPv6 its
+// /64, since a single home or server is usually handed a whole /64 and could
+// otherwise use a fresh address per request.
+func clientKey(ctx *gin.Context) string {
+	address := ctx.ClientIP()
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return address
+	}
+	if ip.To4() != nil {
+		return ip.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 // RateLimit limits requests per client IP to max within a sliding window,
@@ -96,8 +149,12 @@ func RateLimitAPI(max int, window time.Duration) gin.HandlerFunc {
 func rateLimit(max int, window time.Duration, body gin.H) gin.HandlerFunc {
 	limiter := newRateLimiter(max, window)
 	return func(ctx *gin.Context) {
-		allowed, retryAfter := limiter.allow(ctx.ClientIP())
+		key := clientKey(ctx)
+		allowed, retryAfter, firstRefusal := limiter.allow(key)
 		if !allowed {
+			if firstRefusal {
+				logger.Log.Warn("rate limit reached for " + key + " on " + ctx.Request.Method + " " + ctx.FullPath() + ", refusing its requests for up to " + window.String() + ".")
+			}
 			seconds := int(math.Ceil(retryAfter.Seconds()))
 			if seconds < 1 {
 				seconds = 1

@@ -337,6 +337,12 @@ Without it, `X-Forwarded-For` is ignored and all visitors share one rate limit,
 and the log warns about this once after startup. Only list proxies you run:
 any address in the list can claim to be any visitor.
 
+IPv6 visitors are counted by their `/64` network, since one home or server is
+usually given a whole `/64`. A visitor's first refused request in each window is
+logged as a warning, with its address and the route. Each limit tracks up to
+100,000 visitors at once; past that, new visitors are refused until older ones
+expire.
+
 Pønskelisten's access log, on its standard output, leaves out query strings and
 the codes some URLs carry: password reset and e-mail verification codes, and
 public wishlist links. Your proxy's access log, if you keep one, may record
