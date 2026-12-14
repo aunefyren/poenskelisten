@@ -121,6 +121,12 @@ You can configure Pønskelisten in **three different ways**:
 | access_token_minutes | accesstokenminutes | accesstokenminutes | int | Minutes an access token is valid, `1`–`60` (default: `15`). Signing out (or "sign out everywhere") takes effect once the current access token expires, so a longer lifetime delays it |
 | refresh_token_days | refreshtokendays | refreshtokendays | int | Days a login lasts before users must sign in again, `1`–`365` (default: `7`). Also applies to connected apps (MCP clients) |
 | max_image_pixels | maximagepixels | maximagepixels | int | Most pixels (width × height) an uploaded image may have, `1000000`–`50000000` (default: `24000000`, enough for a 12-megapixel phone photo). Checked before the image is decoded; progressive JPEGs and interlaced PNGs are held to fewer pixels. See [Images and memory](#images-and-memory) |
+| rate_limit_login | ratelimitlogin | ratelimitlogin | string | Requests per visitor IP to login, registration, e-mail verification, the reset code checks and the account page, written `<requests>/<duration>` or `off` (default: `20/15m`). See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| rate_limit_mfa | ratelimitmfa | ratelimitmfa | string | Requests per visitor IP to the MFA code checks (default: `10/15m`) |
+| rate_limit_reset | ratelimitreset | ratelimitreset | string | Password reset requests and verification e-mails per visitor IP (default: `5/15m`) |
+| rate_limit_authorize | ratelimitauthorize | ratelimitauthorize | string | Requests per visitor IP to `/oauth/authorize` and `/oauth/consent` (default: `60/1m`) |
+| rate_limit_token | ratelimittoken | ratelimittoken | string | Requests per visitor IP to `/oauth/token` and `/oauth/revoke` (default: `120/1m`). The web app calls `/oauth/token` on every page load |
+| rate_limit_register | ratelimitregister | ratelimitregister | string | App registrations (`/oauth/register`) per visitor IP (default: `10/1h`) |
 | oidc_enabled | oidcenabled | oidcenabled | bool | Enable OpenID Connect single sign-on |
 | oidc_provider_name | oidcprovidername | oidcprovidername | string | Display name on the SSO login button (e.g. "Authelia") |
 | oidc_issuer_url | oidcissuerurl | oidcissuerurl | string | OIDC issuer URL used for discovery (e.g. https://auth.example.com) |
@@ -349,6 +355,11 @@ route. Each limit tracks up to 100,000 visitors at once. Past that, the limits o
 password and code checks refuse new visitors until older ones expire, while the
 OAuth limits, which every page load goes through, let new visitors through
 without counting them.
+
+Each limit can be changed with its `rate_limit_*` setting, written as
+`<requests>/<duration>` (durations like `30s`, `15m` or `1h`), or `off`. Leave
+it unset for the default. Pønskelisten won't start with a value it can't read.
+The counters live in memory and start over on a restart.
 
 Pønskelisten's access log, on its standard output, leaves out query strings and
 the codes some URLs carry: password reset and e-mail verification codes, and

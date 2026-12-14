@@ -203,6 +203,12 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		"-accesstokenminutes", "30",
 		"-refreshtokendays", "14",
 		"-maximagepixels", "12000000",
+		"-ratelimitlogin", "30/15m",
+		"-ratelimitmfa", "5/10m",
+		"-ratelimitreset", "3/1h",
+		"-ratelimitauthorize", "off",
+		"-ratelimittoken", "200/1m",
+		"-ratelimitregister", "5/1h",
 		"-oidcenabled", "true",
 		"-oidcprovidername", "Authentik",
 		"-oidcissuerurl", "https://idp.example.com",
@@ -259,6 +265,12 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		AccessTokenMinutes:          30,
 		RefreshTokenDays:            14,
 		MaxImagePixels:              12000000,
+		RateLimitLogin:              "30/15m",
+		RateLimitMFA:                "5/10m",
+		RateLimitReset:              "3/1h",
+		RateLimitAuthorize:          "off",
+		RateLimitToken:              "200/1m",
+		RateLimitRegister:           "5/1h",
 		OIDCEnabled:                 true,
 		OIDCProviderName:            "Authentik",
 		OIDCIssuerURL:               "https://idp.example.com",
@@ -347,6 +359,29 @@ func TestParseFlagsZeroTokenLifetimeResetsToDefault(t *testing.T) {
 	}
 	if out.AccessTokenMinutes != 0 || out.RefreshTokenDays != 0 {
 		t.Errorf("lifetimes = %d min / %d days, want 0 / 0 (the defaults)", out.AccessTokenMinutes, out.RefreshTokenDays)
+	}
+}
+
+func TestParseFlagsInvalidRateLimitFails(t *testing.T) {
+	for _, value := range []string{"20", "0/15m", "20/15", "lots"} {
+		withArgs(t, "-ratelimitmfa", value)
+
+		_, _, _, err := parseFlags(models.ConfigStruct{})
+		if err == nil || !strings.Contains(err.Error(), "ratelimitmfa") {
+			t.Errorf("parseFlags with -ratelimitmfa %s error = %v, want an invalid -ratelimitmfa error", value, err)
+		}
+	}
+}
+
+func TestParseFlagsEmptyRateLimitResetsToDefault(t *testing.T) {
+	withArgs(t, "-ratelimitlogin", "")
+
+	out, _, _, err := parseFlags(models.ConfigStruct{RateLimitLogin: "30/15m"})
+	if err != nil {
+		t.Fatalf("parseFlags returned error: %v", err)
+	}
+	if out.RateLimitLogin != "" {
+		t.Errorf("RateLimitLogin = %q, want empty (the default)", out.RateLimitLogin)
 	}
 }
 
@@ -1884,6 +1919,36 @@ func TestInitRouterTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 	}
 }
 
+// Configured limits replace the defaults, and "off" removes a limit.
+func TestInitRouterUsesConfiguredRateLimits(t *testing.T) {
+	setupRouterTest(t)
+	cfg := config.ConfigFile
+	cfg.RateLimitLogin = "2/1m"
+	cfg.RateLimitToken = "off"
+	router := initRouter(cfg)
+
+	// A 500 counts too: a limiter set to off must stay out of the way.
+	firstRefused := func(path string, requests int) int {
+		for i := 1; i <= requests; i++ {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}")))
+			if w.Code == http.StatusTooManyRequests || w.Code >= http.StatusInternalServerError {
+				return i
+			}
+		}
+		return 0
+	}
+	if got := firstRefused("/api/open/tokens/register", 5); got != 3 {
+		t.Errorf("first refusal on login at request %d, want 3", got)
+	}
+	if got := firstRefused("/oauth/token", 130); got != 0 {
+		t.Errorf("first refusal on /oauth/token at request %d, want none", got)
+	}
+	if got := firstRefused("/oauth/register", 11); got != 11 {
+		t.Errorf("first refusal on /oauth/register at request %d, want 11 (the default)", got)
+	}
+}
+
 // setupRunDir runs the test in a fresh working directory, so run's files/
 // directory (config, log, SQLite database) lands there, with the repository's
 // web/ linked in for initRouter. It restores every global run replaces.
@@ -2160,6 +2225,18 @@ func TestRunStartupFailures(t *testing.T) {
 			name: "invalid flag",
 			args: []string{"-additionalurls", "not a url"},
 			want: "failed to parse input flags",
+		},
+		{
+			name: "invalid rate limit in config.json",
+			prepare: func(t *testing.T) {
+				if err := os.Mkdir("files", 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join("files", "config.json"), []byte(`{"rate_limit_login": "lots"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "rate_limit_login",
 		},
 		{
 			name: "unknown database type",
