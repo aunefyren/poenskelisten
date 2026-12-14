@@ -220,11 +220,14 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	// Per-IP limits on the endpoints that check a secret. A household behind one
 	// NAT shares a budget, so they're sized for typos, not for a single user.
 	// The MFA routes share one limiter: they all check a TOTP or recovery code,
-	// and separate budgets would multiply the guesses an attacker gets.
+	// and separate budgets would multiply the guesses an attacker gets. The
+	// password limiter also covers the other secrets a visitor types or
+	// follows a link with: invite, verification and reset codes.
 	passwordLoginLimit := middlewares.RateLimitAPI(20, 15*time.Minute)
 	mfaCodeLimit := middlewares.RateLimitAPI(10, 15*time.Minute)
 	// A reset request checks no secret, but each one sends an e-mail after the
 	// answer, so without a limit one client could flood an inbox or the relay.
+	// Resending a verification code shares it.
 	passwordResetLimit := middlewares.RateLimitAPI(5, 15*time.Minute)
 	// What turns a password, a code or the sign-in cookie into a session or
 	// a consent only takes requests from Pønskelisten's own pages. It runs
@@ -241,12 +244,12 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			localLogin := middlewares.RequireLocalLogin()
 			open.POST("/tokens/register", sameOrigin, passwordLoginLimit, localLogin, controllers.GenerateToken)
 
-			open.POST("/users", localLogin, controllers.RegisterUser)
+			open.POST("/users", passwordLoginLimit, localLogin, controllers.RegisterUser)
 			open.POST("/users/reset", passwordResetLimit, localLogin, controllers.APIResetPassword)
-			open.GET("/users/reset/:resetCode", localLogin, controllers.APIVerifyResetCode)
-			open.POST("/users/password", localLogin, controllers.APIChangePassword)
-			open.POST("/users/verify/:code", sameOrigin, controllers.VerifyUser)
-			open.POST("/users/verification", controllers.SendUserVerificationCode)
+			open.GET("/users/reset/:resetCode", passwordLoginLimit, localLogin, controllers.APIVerifyResetCode)
+			open.POST("/users/password", passwordLoginLimit, localLogin, controllers.APIChangePassword)
+			open.POST("/users/verify/:code", sameOrigin, passwordLoginLimit, controllers.VerifyUser)
+			open.POST("/users/verification", passwordResetLimit, controllers.SendUserVerificationCode)
 
 			// MFA enrollment is reachable during the login gate (SSO-authed), so it
 			// lives under /open: a user forced to enroll has no access token yet.
@@ -324,7 +327,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.GET("/users/:user_id", controllers.GetUser)
 			auth.GET("/users/:user_id/image", controllers.APIGetUserProfileImage)
 			auth.GET("/users", controllers.GetUsers)
-			auth.POST("/users/update", controllers.UpdateUser)
+			auth.POST("/users/update", passwordLoginLimit, controllers.UpdateUser)
 			auth.POST("/users/language", controllers.APIUpdateUserLanguage)
 
 			auth.POST("/users/mfa/disable", mfaCodeLimit, controllers.APIDisableMFA)
@@ -445,10 +448,14 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	// OAuth 2.1 authorization server endpoints (also outside /api). The web
 	// client hits /oauth/token on every page load to roll its access token, so
 	// its limit is generous; it is there to cap abuse, not to slow guessing.
-	router.GET("/oauth/authorize", middlewares.RateLimit(60, time.Minute), controllers.APIOAuthAuthorize)
-	router.POST("/oauth/consent", middlewares.SameOriginForm(), controllers.APIOAuthConsent)
-	router.POST("/oauth/token", middlewares.RateLimit(120, time.Minute), controllers.APIOAuthToken)
-	router.POST("/oauth/revoke", controllers.APIOAuthRevoke)
+	// Consent follows an authorize request and revocation is the token
+	// endpoint's counterpart, so each shares that endpoint's budget.
+	authorizeLimit := middlewares.RateLimit(60, time.Minute)
+	tokenLimit := middlewares.RateLimit(120, time.Minute)
+	router.GET("/oauth/authorize", authorizeLimit, controllers.APIOAuthAuthorize)
+	router.POST("/oauth/consent", middlewares.SameOriginForm(), authorizeLimit, controllers.APIOAuthConsent)
+	router.POST("/oauth/token", tokenLimit, controllers.APIOAuthToken)
+	router.POST("/oauth/revoke", tokenLimit, controllers.APIOAuthRevoke)
 	// Open dynamic client registration (RFC 7591), rate-limited per IP.
 	router.POST("/oauth/register", middlewares.RateLimit(10, time.Hour), controllers.APIOAuthRegister)
 
