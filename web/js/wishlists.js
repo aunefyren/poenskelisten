@@ -32,7 +32,7 @@ function load_page(result) {
     var html = `
                 <!-- The Modal -->
                 <div id="myModal" class="modal closed">
-                    <span class="close clickable" style="padding: 0 0.25em;" data-on-click="toggleModal">&times;</span>
+                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
                     <div class="modalContent" id="modalContent">
                     </div>
                     <div id="caption"></div>
@@ -179,7 +179,7 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
         html += '<div class="profile-icon">'
         html += '<img class="icon-img" src="/assets/list.svg">'
         html += `</div><b id="wishlistName-${wishlists_array[i].id}">`
-        html += wishlists_array[i].name
+        html += escapeHTML(wishlists_array[i].name)
         html += '</b></div>'
 
         html += '<div class="profile" title="' + t("Wishlist owner") + '">'
@@ -187,7 +187,7 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
         html += '<div class="profile-wrapper">'
 
         html += '<div class="profile-name">'
-        html += wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name
+        html += escapeHTML(wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name)
         html += '</div>'
         
 
@@ -410,7 +410,7 @@ function PlaceProfileImage(imageBase64, divID) {
 }
 
 function placeWishlist(wishlistOject, publicURL) {
-    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = wishlistOject.name
+    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = escapeHTML(wishlistOject.name)
     var wishUpdatedAt = new Date(Date.parse(wishlistOject.wish_updated_at));
     var wishUpdatedAtString = GetDateString(wishUpdatedAt)
     document.getElementById(`wishlistUpdatedAt-${wishlistOject.id}`).innerHTML = wishUpdatedAtString

@@ -1675,6 +1675,75 @@ func TestFrontendHasNoInlineScript(t *testing.T) {
 	}
 }
 
+// User-supplied text (names, e-mail addresses, and group, wishlist, wish and
+// news fields) reaches other users' pages through innerHTML, so it must pass
+// through escapeHTML on the way in; the server's "text" rule doesn't cover
+// e-mail addresses, or names stored before it applied. This flags a template
+// interpolation, or an html/innerHTML assignment, that mentions such a field
+// without escapeHTML. Action arguments (onClick(...) and friends) travel as
+// escaped data already and are exempt, as are the helpers that escape what
+// they are given (escapingHelpers).
+func TestFrontendEscapesUserText(t *testing.T) {
+	files, err := filepath.Glob("./web/js/*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	userField := regexp.MustCompile(`\b(first_name|last_name|email|description|note|displayName|owner_name)\b|\.(name|title|body)\b`)
+	interpolation := regexp.MustCompile(`\$\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}`)
+	actionHelper := regexp.MustCompile(`^\s*on(?:Click|Submit|Change|Input)\(`)
+	markupAssignment := regexp.MustCompile(`\b(html\w*|\w*HTML|innerHTML)\s*\+?=[^=]`)
+	// Quoted text is markup or a translation, never a field read.
+	stringLiteral := regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
+	escapingHelpers := []string{"escapeHTML(", "pickerDatalistsHTML(", "categorySectionHTML("}
+	escaped := func(code string) bool {
+		for _, helper := range escapingHelpers {
+			if strings.Contains(code, helper) {
+				return true
+			}
+		}
+		return false
+	}
+
+	checked := 0
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(content), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//") {
+				continue
+			}
+			for _, m := range interpolation.FindAllStringSubmatch(line, -1) {
+				expr := m[1]
+				if !userField.MatchString(stringLiteral.ReplaceAllString(expr, `""`)) || actionHelper.MatchString(expr) {
+					continue
+				}
+				checked++
+				if !escaped(expr) {
+					t.Errorf("%s:%d: ${%s} puts user text into markup without escapeHTML", file, i+1, expr)
+				}
+			}
+			if !markupAssignment.MatchString(line) || strings.Contains(line, "${") {
+				continue
+			}
+			rhs := line[markupAssignment.FindStringIndex(line)[1]-1:]
+			if !userField.MatchString(stringLiteral.ReplaceAllString(rhs, `""`)) {
+				continue
+			}
+			checked++
+			if !escaped(rhs) {
+				t.Errorf("%s:%d: %q puts user text into markup without escapeHTML", file, i+1, trimmed)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no user text in markup; the scan patterns no longer match the frontend")
+	}
+}
+
 // The endpoints that check a secret, or send an e-mail, are each
 // rate-limited per client IP, and every MFA code check draws on one shared
 // budget. httptest gives every

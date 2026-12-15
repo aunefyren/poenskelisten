@@ -161,9 +161,9 @@ function editNewsPostTwo(newsObject, newsPostID) {
     html += `
         <form action="" class="" ${onSubmit('editNewsPostThree', String(newsPostID))}>
             <label for="news_title">${t("Create post:")}</label><br>
-            <input type="text" name="news_title" id="news_title" placeholder="${t("Post title")}" autocomplete="off" value="${newsObject.title}" required />
+            <input type="text" name="news_title" id="news_title" placeholder="${t("Post title")}" autocomplete="off" value="${escapeHTML(newsObject.title)}" required />
             
-            <textarea rows="3" name="news_body" id="news_body" placeholder="${t("Post body")}" autocomplete="off" required />${newsObject.body}</textarea>
+            <textarea rows="3" name="news_body" id="news_body" placeholder="${t("Post body")}" autocomplete="off" required />${escapeHTML(newsObject.body)}</textarea>
 
             <label for="news_date">${t("Release date")}</label><br>
             <input type="date" name="news_date" id="news_date" placeholder="${t("Post date")}" autocomplete="off" required value="${newsPostDate}" />

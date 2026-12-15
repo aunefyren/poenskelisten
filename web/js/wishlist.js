@@ -41,7 +41,7 @@ function load_page(result) {
     var html = `
                 <!-- The Modal -->
                 <div id="myModal" class="modal closed">
-                    <span class="close clickable" data-on-click="toggleModal">&times;</span>
+                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
                     <div class="modalContent" id="modalContent">
                     </div>
                     <div id="caption"></div>
@@ -174,9 +174,9 @@ function placeWishlist(wishlist_object, public_url) {
 
     newWishButton = document.getElementById("register-button")
 
-    document.getElementById("wishlist-title").innerHTML = wishlist_object.name
-    document.getElementById("wishlist-description").innerHTML = wishlist_object.description
-    document.getElementById("wishlist-info").innerHTML = "<br>" + t("By: {name}.", {name: wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name})
+    document.getElementById("wishlist-title").innerHTML = escapeHTML(wishlist_object.name)
+    document.getElementById("wishlist-description").innerHTML = escapeHTML(wishlist_object.description)
+    document.getElementById("wishlist-info").innerHTML = "<br>" + t("By: {name}.", {name: escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name)})
 
     try {
         
@@ -253,10 +253,11 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
                 currency = result.currency;
                 currency_padding = result.currency_padding;
                 currency_left = result.currency_left;
-                try {
-                    document.getElementById("wish_price").placeholder = t("Wish price in {currency}", {currency: currency})
-                } catch(e) {
-                    console.log("Failed to update currency help text. Error: " + e)
+                // The wish form is only there while its modal is open; it is
+                // built with the currency otherwise.
+                var priceField = document.getElementById("wish_price");
+                if(priceField) {
+                    priceField.placeholder = t("Wish price in {currency}", {currency: currency});
                 }
 
                 placeWishes(wishes, wishlist_id, user_id);
@@ -395,7 +396,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     html += '<img class="icon-img " src="/assets/gift.svg">'
     html += '</div>'
 
-    html += '<span class="wish-title-text">' + wish_object.name + '</span>'
+    html += '<span class="wish-title-text">' + escapeHTML(wish_object.name) + '</span>'
 
     var price = formatPrice(wish_object.price);
     if(price) {
@@ -494,7 +495,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     }
 
     html += '<div class="wish-note-text">'
-    html += wish_object.note
+    html += escapeHTML(wish_object.note)
     html += '</div>'
 
     html += '</div>'

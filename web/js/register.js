@@ -164,8 +164,12 @@ function send_registration() {
 }
 
 function clear_data() {
-    document.getElementById("password").value = "";
-    document.getElementById("password_repeat").value = ""
+    ["password", "password_repeat"].forEach(function(id) {
+        var field = document.getElementById(id);
+        if(field) {
+            field.value = "";
+        }
+    });
 }
 
 function disable_register_button() {

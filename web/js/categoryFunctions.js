@@ -275,7 +275,7 @@ function categorySectionHTML(catID, name, innerHTML, count) {
     html += '<div class="wish-category" id="wish_category_' + catID + '">';
     html += '<div class="wish-category-header clickable unselectable" ' + onClick('toggle_category', String(catID)) + ' title="' + t("Collapse/expand") + '">';
     html += '<img id="wish_category_' + catID + '_arrow" class="icon-img wish-category-arrow" src="/assets/chevron-down.svg">';
-    html += '<span class="wish-category-name">' + name + '</span>';
+    html += '<span class="wish-category-name">' + escapeHTML(name) + '</span>';
     html += '<span class="wish-category-count">(' + count + ')</span>';
     html += '</div>';
     html += '<div class="wish-category-wishes expanded" id="wish_category_' + catID + '_wishes">';
@@ -345,7 +345,7 @@ function categoryPickerHTML(selectedID) {
     for(var i = 0; i < wishlistCategories.length; i++) {
         var category = wishlistCategories[i];
         var selected = (selectedID && selectedID == category.id) ? ' selected' : '';
-        options += '<option value="' + category.id + '"' + selected + '>' + category.name + '</option>';
+        options += '<option value="' + category.id + '"' + selected + '>' + escapeHTML(category.name) + '</option>';
     }
 
     options += '<option value="__new__">' + t("+ New category…") + '</option>';

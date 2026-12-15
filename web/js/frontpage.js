@@ -35,7 +35,7 @@ function load_page(result) {
     var html = `
                 <!-- The Modal -->
                 <div id="myModal" class="modal closed">
-                    <span class="close clickable" data-on-click="toggleModal">&times;</span>
+                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
                     <div class="modalContent" id="modalContent">
                     </div>
                     <div id="caption"></div>
@@ -257,11 +257,11 @@ function buildNewsPostHTML(newsPostObject, adminStatus) {
     }
     
     html += '<div id="news-title" class="title">';
-    html += newsPostObject.title
+    html += escapeHTML(newsPostObject.title)
     html += '</div>';
 
     html += '<div id="news-body" class="text-body">';
-    html += newsPostObject.body
+    html += escapeHTML(newsPostObject.body)
     html += '</div>';
 
     html += '<div id="news-body" class="text-date">';
@@ -350,7 +350,7 @@ function createWishlistHTML(wishlistObject) {
         <div class="wishlist-minimal clickable" title="${t("Go to wishlist")}" ${onClick('navigateTo', `/wishlists/${wishlistObject.id}`)}>
             <img class="icon-img" src="/assets/list.svg" style="margin-right: 0.25em;">
             <p id="wishlistName-${wishlistObject.id}">
-            ${wishlistObject.name}
+            ${escapeHTML(wishlistObject.name)}
             </p>
         </div>
     `;
