@@ -343,7 +343,7 @@ function updateWishQuantityPreview() {
     }
     var quantity = readWishQuantity();
     if(quantity > 1) {
-        preview.textContent = t("Others can buy up to {count} × “{name}”, so the name should describe one of them.", {count: quantity, name: nameInput.value.trim()});
+        preview.textContent = tPlural(quantity, "Others can buy up to {count} × “{name}”, so the name should describe one of them.", "Others can buy up to {count} × “{name}”, so the name should describe one of them.", {name: nameInput.value.trim()});
     } else {
         preview.textContent = "";
     }

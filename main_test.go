@@ -3,6 +3,7 @@ package main
 import (
 	"aunefyren/poenskelisten/auth"
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/controllers"
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/i18n"
 	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
@@ -538,8 +539,8 @@ func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
 					t.Errorf("GET %s lacks %s", c.path, want)
 				}
 			}
-			if got := w.Header().Get("Vary"); got != "Cookie" {
-				t.Errorf("Vary = %q, want Cookie", got)
+			if got := w.Header().Get("Vary"); got != controllers.LanguageVary {
+				t.Errorf("Vary = %q, want %q", got, controllers.LanguageVary)
 			}
 		})
 	}
@@ -611,6 +612,7 @@ check("plural, one", tPlural(1, "{count} wish", "{count} wishes"), "1 present");
 check("plural, other", tPlural(3, "{count} wish", "{count} wishes"), "3 presents");
 check("plural, other parameters", tPlural(2, "{count} wish for {name}", "{count} wishes for {name}", {name: "Bob"}), "2 presents for Bob");
 check("plural, zero", tPlural(0, "{count} wish", "{count} wishes"), "0 presents");
+check("plural, the count wins over a parameter", tPlural(2, "{count} wish", "{count} wishes", {count: 9}), "2 presents");
 check("plural not translated", tPlural(1, "{count} gift", "{count} gifts"), "1 gift");
 check("context", t("Open", {context: "verb"}), "Unlock");
 check("context not translated", t("Open", {context: "adjective"}), "Open");
@@ -630,6 +632,17 @@ check("Polish, a message it lacks", t("Log in"), "Log in");
 I18N.changeLanguage("fr");
 check("count given as text picks the French plural", tPlural("2", "{count} wish", "{count} wishes"), "2 souhaits");
 check("count given as text, one", tPlural("1", "{count} wish", "{count} wishes"), "1 souhait");
+I18N_LANGUAGE = "fr";
+check("French numbers", formatNumber(1234.5), "1\u202f234,5");
+check("French count written as French numbers", tPlural(2000, "{count} wish", "{count} wishes"), "2\u202f000 souhaits");
+I18N_LANGUAGE = "en";
+I18N.changeLanguage("en");
+check("English numbers as before translation", formatNumber(1234.5), "1234.5");
+check("English count as before translation", tPlural(2000, "{count} wish", "{count} wishes"), "2000 wishes");
+check("prices to two decimals", formatNumber(0.1 + 0.2), "0.3");
+check("not a number", formatNumber(null), "null");
+I18N_LANGUAGE = "en-GB";
+check("British numbers grouped", formatNumber(1234.5), "1,234.5");
 I18N.changeLanguage("en-GB");
 check("language name", languageName("en-US"), "English (US)");
 check("dates in the page's language", dateLocale(), "en-GB");

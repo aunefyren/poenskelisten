@@ -57,6 +57,7 @@ func issueSSOSession(ctx *gin.Context, user models.User) error {
 		return err
 	}
 	setSSOCookie(ctx, token)
+	syncLanguageCookie(ctx, user)
 	return nil
 }
 

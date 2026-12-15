@@ -854,6 +854,10 @@ func TestAPIUnCollaborateWishlistDoesNotExist(t *testing.T) {
 
 func TestGetPublicWishlistSuccess(t *testing.T) {
 	setupControllersDB(t)
+	restoreConfig(t)
+	config.ConfigFile.PoenskelistenCurrency = "kr"
+	config.ConfigFile.PoenskelistenCurrencyPad = true
+	config.ConfigFile.PoenskelistenCurrencyLeft = true
 	owner := createTestUser(t)
 
 	createBody := `{"name":"Public List","expires":false,"public":true,"claimable":false}`
@@ -871,6 +875,13 @@ func TestGetPublicWishlistSuccess(t *testing.T) {
 		gin.Params{{Key: "wishlist_hash", Value: hash}})
 	if code != 200 {
 		t.Fatalf("status = %d, want 200; body=%v", code, resp)
+	}
+	// The public page places the currency as the signed-in page does, so it
+	// gets every currency setting.
+	for key, want := range map[string]interface{}{"currency": "kr", "padding": true, "currency_padding": true, "currency_left": true} {
+		if resp[key] != want {
+			t.Errorf("%s = %v, want %v", key, resp[key], want)
+		}
 	}
 }
 

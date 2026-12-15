@@ -75,3 +75,28 @@ func TestLanguageFor(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestLanguage(t *testing.T) {
+	original := ConfigFile.PoenskelistenLanguage
+	t.Cleanup(func() { ConfigFile.PoenskelistenLanguage = original })
+
+	cases := []struct {
+		name, configured, cookie, accept, want string
+	}{
+		{"nothing", "", "", "", "en"},
+		{"default", "en-GB", "", "", "en-GB"},
+		{"cookie", "", "en-GB", "", "en-GB"},
+		{"cookie over Accept-Language", "", "en", "en-GB", "en"},
+		{"Accept-Language over the default", "en-GB", "", "en", "en"},
+		{"cookie without a catalog", "", "de", "en-GB", "en-GB"},
+		{"Accept-Language without a catalog", "en-GB", "", "de", "en-GB"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ConfigFile.PoenskelistenLanguage = c.configured
+			if got := RequestLanguage(c.cookie, c.accept); got != c.want {
+				t.Errorf("RequestLanguage(%q, %q) = %q, want %q", c.cookie, c.accept, got, c.want)
+			}
+		})
+	}
+}

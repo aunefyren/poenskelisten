@@ -476,7 +476,8 @@ func withAppText(templateData gin.H, escape func(string) string) gin.H {
 }
 
 // renderPage renders an HTML page in the request's language, which comes
-// from a cookie: a shared cache must keep one copy per cookie, hence Vary.
+// from a cookie or the Accept-Language header: a shared cache must keep one
+// copy per cookie and header, hence Vary.
 // templateData itself is shared by every request and never modified.
 func renderPage(c *gin.Context, name string, templateData gin.H) {
 	data := gin.H{}
@@ -484,7 +485,7 @@ func renderPage(c *gin.Context, name string, templateData gin.H) {
 		data[key] = value
 	}
 	data["lang"] = controllers.RequestLanguage(c)
-	c.Header("Vary", "Cookie")
+	c.Header("Vary", controllers.LanguageVary)
 	c.HTML(http.StatusOK, name, data)
 }
 

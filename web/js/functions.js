@@ -544,6 +544,22 @@ function escapeHTML(value) {
         .replace(/'/g, "&#39;");
 }
 
+// A wish's price as HTML, with the admin's currency on the side and with the
+// spacing they chose (the page's currency, currency_padding and
+// currency_left, from the API), or "" for a wish without a price: none, or 0.
+function formatPrice(price) {
+    if(typeof price !== "number" || isNaN(price) || price === 0) {
+        return "";
+    }
+    var symbol = escapeHTML(typeof currency === "string" ? currency : "");
+    var space = (typeof currency_padding === "undefined" || currency_padding) ? " " : "";
+    var amount = escapeHTML(formatNumber(price));
+    if(typeof currency_left !== "undefined" && currency_left) {
+        return symbol + space + amount;
+    }
+    return amount + space + symbol;
+}
+
 // Open a user-supplied link in a new tab, but only if it is an absolute http(s)
 // URL. Wish links are attacker-controlled, so a javascript:/data: URL (e.g. one
 // stored before the API restricted schemes) must never reach window.open.

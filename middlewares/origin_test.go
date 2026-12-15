@@ -74,16 +74,18 @@ func TestSameOrigin(t *testing.T) {
 }
 
 // The consent page's refusal is the page the browser shows, so it is in the
-// language the browser's cookie names.
+// language the browser's cookie names, or else the one it asks for.
 func TestSameOriginFormAnswersInTheCookieLanguage(t *testing.T) {
 	original := config.ConfigFile
 	t.Cleanup(func() { config.ConfigFile = original })
 	config.ConfigFile.PoenskelistenExternalURL = "https://wishlist.example.com"
 
-	for _, c := range []struct{ cookie, want string }{
-		{"", crossOriginMessage},
-		{"en-GB", strings.ToUpper(crossOriginMessage)},
-		{"xx", crossOriginMessage},
+	for _, c := range []struct{ cookie, accept, want string }{
+		{"", "", crossOriginMessage},
+		{"en-GB", "", strings.ToUpper(crossOriginMessage)},
+		{"xx", "", crossOriginMessage},
+		{"", "en-GB", strings.ToUpper(crossOriginMessage)},
+		{"en", "en-GB", crossOriginMessage},
 	} {
 		w := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(w)
@@ -92,9 +94,12 @@ func TestSameOriginFormAnswersInTheCookieLanguage(t *testing.T) {
 		if c.cookie != "" {
 			ctx.Request.AddCookie(&http.Cookie{Name: i18n.LanguageCookie, Value: c.cookie})
 		}
+		if c.accept != "" {
+			ctx.Request.Header.Set("Accept-Language", c.accept)
+		}
 		SameOriginForm()(ctx)
 		if w.Code != http.StatusForbidden || w.Body.String() != c.want {
-			t.Errorf("cookie %q: refusal = %d %q, want 403 %q", c.cookie, w.Code, w.Body.String(), c.want)
+			t.Errorf("cookie %q, Accept-Language %q: refusal = %d %q, want 403 %q", c.cookie, c.accept, w.Code, w.Body.String(), c.want)
 		}
 	}
 }

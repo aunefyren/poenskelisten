@@ -1610,8 +1610,8 @@ func TestOAuthAuthorizePagesFollowTheLanguageCookie(t *testing.T) {
 			t.Errorf("consent page lacks %s:\n%s", want, w.Body.String())
 		}
 	}
-	if got := w.Header().Get("Vary"); got != "Cookie" {
-		t.Errorf("consent page Vary = %q, want Cookie", got)
+	if got := w.Header().Get("Vary"); got != LanguageVary {
+		t.Errorf("consent page Vary = %q, want %q", got, LanguageVary)
 	}
 
 	firstParty := oauthServerTestNewClient(t, true, true, []string{"openid"}, "https://wish.example.com/oauth/callback")

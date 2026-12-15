@@ -45,15 +45,11 @@ func SameOriginForm() gin.HandlerFunc {
 // alike, so it names no single one of them.
 var crossOriginMessage = i18n.N("Open Pønskelisten on the address it is set up on and try again.")
 
-// requestLanguage is the language to answer a browser in: the one its
-// language cookie names, or the server's default. It is
-// controllers.RequestLanguage, which middlewares can't import.
+// requestLanguage is the language to answer a browser in, as
+// controllers.RequestLanguage finds it (middlewares can't import it).
 func requestLanguage(ctx *gin.Context) string {
-	value, err := ctx.Cookie(i18n.LanguageCookie)
-	if err != nil {
-		return config.DefaultLanguage()
-	}
-	return config.LanguageFor(value)
+	cookie, _ := ctx.Cookie(i18n.LanguageCookie)
+	return config.RequestLanguage(cookie, ctx.GetHeader("Accept-Language"))
 }
 
 // fromOwnPage reports whether a request came from one of Pønskelisten's own

@@ -526,7 +526,7 @@ func renderOriginNotAllowedPage(ctx *gin.Context, redirectURI string) {
 		"additionalurls", `<code>additionalurls</code>`, "externalurl", `<code>externalurl</code>`) + `</p>` +
 		`</body></html>`
 
-	ctx.Header("Vary", "Cookie")
+	ctx.Header("Vary", LanguageVary)
 	ctx.Data(http.StatusBadRequest, "text/html; charset=utf-8", []byte(page))
 }
 
@@ -555,7 +555,7 @@ func renderConsentPage(ctx *gin.Context, client models.OAuthClient, scopes []str
 		`<button type="submit" name="action" value="deny">` + i18n.HTML(lang, "Deny") + `</button>` +
 		`</form></body></html>`
 
-	ctx.Header("Vary", "Cookie")
+	ctx.Header("Vary", LanguageVary)
 	ctx.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
 }
 
