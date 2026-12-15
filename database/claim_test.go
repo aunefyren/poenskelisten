@@ -1,0 +1,202 @@
+package database
+
+import (
+	"errors"
+	"testing"
+
+	"aunefyren/poenskelisten/models"
+
+	"github.com/google/uuid"
+)
+
+func stringPtr(s string) *string { return &s }
+
+func floatPtr(f float64) *float64 { return &f }
+
+// liveClaimOf returns the ID of the user's live claim of a wish.
+func liveClaimOf(t *testing.T, wishID, userID uuid.UUID) uuid.UUID {
+	t.Helper()
+	claim, err := claimOfUser(Instance, wishID, userID)
+	if err != nil || claim == nil {
+		t.Fatalf("claimOfUser = (%v, %v), want a claim", claim, err)
+	}
+	return claim.ID
+}
+
+// sharedClaimSetup is a wish claimed by organizer, with partner on the claim
+// too.
+func sharedClaimSetup(t *testing.T) (wish models.Wish, organizer, partner models.User, claimID uuid.UUID) {
+	t.Helper()
+	owner := createTestUser(t)
+	organizer = createTestUser(t)
+	partner = createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish = createWishForOwner(t, wishlist.ID, owner.ID, "Lego set")
+	if err := claimWish(wish.ID, organizer.ID, 1); err != nil {
+		t.Fatalf("failed to claim: %v", err)
+	}
+	claimID = liveClaimOf(t, wish.ID, organizer.ID)
+	open := true
+	if err := UpdateWishClaim(wish.ID, organizer.ID, nil, &open); err != nil {
+		t.Fatalf("failed to open the claim: %v", err)
+	}
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID); err != nil {
+		t.Fatalf("failed to join the claim: %v", err)
+	}
+	return
+}
+
+func TestWishClaimPlanStartsPlanned(t *testing.T) {
+	setupTestDB(t)
+	_, organizer, partner, claimID := sharedClaimSetup(t)
+
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Progress != models.WishClaimPlanned || plan.Note != "" {
+		t.Errorf("plan = %+v, want planned with no note", plan)
+	}
+	if len(plan.Contributions) != 2 || plan.Contributions[organizer.ID] != nil || plan.Contributions[partner.ID] != nil {
+		t.Errorf("contributions = %v, want both people with nothing set", plan.Contributions)
+	}
+}
+
+func TestGetWishClaimPlanUnknownClaim(t *testing.T) {
+	setupTestDB(t)
+	if _, err := GetWishClaimPlan(uuid.New()); !errors.Is(err, ErrJoinedClaimNotFound) {
+		t.Errorf("err = %v, want ErrJoinedClaimNotFound", err)
+	}
+}
+
+func TestUpdateWishClaimPlan(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+
+	// Anyone on the claim changes its progress and note, and their own amount.
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{
+		Progress:     stringPtr(models.WishClaimBought),
+		Note:         stringPtr("Ordered online"),
+		Contribution: floatPtr(250),
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Contribution: floatPtr(300)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Progress != models.WishClaimBought || plan.Note != "Ordered online" {
+		t.Errorf("plan = %+v, want bought with the note", plan)
+	}
+	if got := plan.Contributions[partner.ID]; got == nil || *got != 250 {
+		t.Errorf("partner's amount = %v, want 250", got)
+	}
+	if got := plan.Contributions[organizer.ID]; got == nil || *got != 300 {
+		t.Errorf("organizer's amount = %v, want 300", got)
+	}
+
+	// Leaving out a field keeps it; clearing an amount removes only that one.
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{ClearContribution: true}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	plan, err = GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Progress != models.WishClaimBought || plan.Note != "Ordered online" {
+		t.Errorf("plan = %+v, want it unchanged", plan)
+	}
+	if plan.Contributions[partner.ID] != nil {
+		t.Errorf("partner's amount = %v, want it cleared", *plan.Contributions[partner.ID])
+	}
+	if got := plan.Contributions[organizer.ID]; got == nil || *got != 300 {
+		t.Errorf("organizer's amount = %v, want it kept", got)
+	}
+}
+
+func TestUpdateWishClaimPlanRefusesSomeoneNotOnTheClaim(t *testing.T) {
+	setupTestDB(t)
+	wish, _, _, _ := sharedClaimSetup(t)
+	stranger := createTestUser(t)
+
+	err := UpdateWishClaimPlan(wish.ID, stranger.ID, WishClaimPlanChange{Progress: stringPtr(models.WishClaimGiven)})
+	if !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("err = %v, want ErrWishClaimNotFound", err)
+	}
+	if err := UpdateWishClaimPlan(uuid.New(), stranger.ID, WishClaimPlanChange{Progress: stringPtr(models.WishClaimGiven)}); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("unknown wish: err = %v, want ErrWishClaimNotFound", err)
+	}
+}
+
+// The plan belongs to the claim: it stays when the organizer leaves and
+// someone else takes over, and stays as history once the claim is released.
+// Leaving takes the person's amount with them.
+func TestWishClaimPlanOutlivesItsPeople(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Note: stringPtr("Split it"), Contribution: floatPtr(100)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if err := LeaveWishClaim(wish.ID, organizer.ID); err != nil {
+		t.Fatalf("failed to leave: %v", err)
+	}
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Note != "Split it" {
+		t.Errorf("note = %q after the organizer left, want it kept", plan.Note)
+	}
+	if _, onIt := plan.Contributions[organizer.ID]; onIt || len(plan.Contributions) != 1 {
+		t.Errorf("contributions = %v, want only the partner's", plan.Contributions)
+	}
+
+	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
+		t.Fatalf("failed to leave: %v", err)
+	}
+	if plan, err := GetWishClaimPlan(claimID); err != nil || plan.Note != "Split it" {
+		t.Errorf("released claim's plan = (%+v, %v), want the note kept", plan, err)
+	}
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{Note: stringPtr("x")}); !errors.Is(err, ErrWishClaimNotFound) {
+		t.Errorf("err = %v, want ErrWishClaimNotFound on a released claim", err)
+	}
+}
+
+func TestGetLiveClaimWishIDsOfUser(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, _ := sharedClaimSetup(t)
+
+	owner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	other := createWishForOwner(t, wishlist.ID, owner.ID, "Scarf")
+	if err := claimWish(other.ID, organizer.ID, 1); err != nil {
+		t.Fatalf("failed to claim: %v", err)
+	}
+
+	got, err := GetLiveClaimWishIDsOfUser(organizer.ID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 || got[0] != wish.ID || got[1] != other.ID {
+		t.Errorf("organizer's wishes = %v, want [%v %v]", got, wish.ID, other.ID)
+	}
+	if got, err := GetLiveClaimWishIDsOfUser(partner.ID); err != nil || len(got) != 1 || got[0] != wish.ID {
+		t.Errorf("partner's wishes = (%v, %v), want the shared one", got, err)
+	}
+
+	// A released claim, and a claim of a deleted wish, aren't listed.
+	if err := LeaveWishClaim(other.ID, organizer.ID); err != nil {
+		t.Fatalf("failed to leave: %v", err)
+	}
+	if err := Instance.Delete(&models.Wish{}, "wishes.id = ?", wish.ID).Error; err != nil {
+		t.Fatalf("failed to delete the wish: %v", err)
+	}
+	if got, err := GetLiveClaimWishIDsOfUser(organizer.ID); err != nil || len(got) != 0 {
+		t.Errorf("organizer's wishes = (%v, %v), want none", got, err)
+	}
+}

@@ -587,7 +587,7 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
         var organizer = mine.user.id === user_id;
         var claimed = {claim: claimSentence(mine, quantity, user_id)};
         var title = organizer ? t("{claim} Click to change or unclaim.", claimed) : t("{claim} Click to leave.", claimed);
-        html += `<div class="profile-icon clickable" title="${escapeHTML(title)}" ${onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), mine.quantity, mine.quantity + Math.max(left, 0), quantity, organizer, !!mine.open_to_join, claimPartnerNames(mine, user_id), String(wish_object.name))}>`;
+        html += `<div class="profile-icon clickable" title="${escapeHTML(title)}" ${onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), mine.quantity, mine.quantity + Math.max(left, 0), quantity, organizer, !!mine.open_to_join, claimPartnerNames(mine, user_id), String(wish_object.name), String(mine.id))}>`;
         html += '<img class="icon-img " src="/assets/unlock.svg">'
         html += '</div>'
         return html;
@@ -610,78 +610,6 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
         html += '</div>'
     }
     return html;
-}
-
-// Whether a user is on a claim, as its organizer or as one who joined it.
-function claimHasUser(claim, user_id) {
-    if(claim.user.id === user_id) {
-        return true;
-    }
-    var participants = claim.participants ? claim.participants : [];
-    for(var k = 0; k < participants.length; k++) {
-        if(participants[k].id === user_id) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The people on a claim other than the viewer, as names: the names shown,
-// and those hidden from the viewer counted as "someone" or "N others".
-// you says whether the viewer is on it; plural whether the names stand for
-// more than one person.
-function claimPeople(claim, viewer_id) {
-    var participants = claim.participants && claim.participants.length > 0 ? claim.participants : [claim.user];
-    var names = [];
-    var hidden = 0;
-    var you = false;
-    for(var k = 0; k < participants.length; k++) {
-        var person = participants[k];
-        if(viewer_id && person.id === viewer_id) {
-            you = true;
-        } else if(person.first_name === "Hidden" && person.last_name === "User") {
-            hidden++;
-        } else {
-            names.push(person.first_name + " " + person.last_name);
-        }
-    }
-    var withOthers = names.length > 0 || you;
-    if(hidden == 1) {
-        names.push(withOthers ? t("someone else") : t("Someone"));
-    } else if(hidden > 1) {
-        names.push(withOthers ? tPlural(hidden, "{count} other", "{count} others") : tPlural(hidden, "{count} person", "{count} people"));
-    }
-    return {names: names, you: you, plural: names.length > 1 || hidden > 1};
-}
-
-// Joins names the way the page's language lists them: "A", "A and B" or
-// "A, B and C" in English, which keeps the list it had before translation,
-// without a comma before "and".
-function joinNames(names) {
-    if(I18N_LANGUAGE === "en") {
-        return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
-    }
-    try {
-        return new Intl.ListFormat(I18N_LANGUAGE, {style: "long", type: "conjunction"}).format(names);
-    } catch(e) {
-        return names.join(", ");
-    }
-}
-
-// "X and Y are buying this." for a claim, with the units it covers when the
-// wish wants more than one. Each case is a whole sentence, so a language can
-// agree the verb with whoever is buying.
-function claimSentence(claim, quantity, viewer_id) {
-    var people = claimPeople(claim, viewer_id);
-    var params = {names: joinNames(people.names), quantity: quantity};
-    if(people.you && people.names.length == 0) {
-        return quantity > 1 ? tPlural(claim.quantity, "You are buying {count} of {quantity}.", "You are buying {count} of {quantity}.", params) : t("You are buying this.");
-    } else if(people.you) {
-        return quantity > 1 ? tPlural(claim.quantity, "You and {names} are buying {count} of {quantity}.", "You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
-    } else if(people.plural) {
-        return quantity > 1 ? tPlural(claim.quantity, "{names} are buying {count} of {quantity}.", "{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
-    }
-    return quantity > 1 ? tPlural(claim.quantity, "{names} is buying {count} of {quantity}.", "{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
 }
 
 // The others on the viewer's claim, joined for the claim dialog, or "".
@@ -722,7 +650,7 @@ function claim_wish_units(wish_id, wishlist_id, group_id, user_id) {
 // The viewer's claim: its organizer may change how many it covers (when the
 // wish wants more than one) and whether others can chip in, or unclaim;
 // anyone else on it may leave.
-function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quantity, organizer, open_to_join, partners, wish_name) {
+function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quantity, organizer, open_to_join, partners, wish_name, claim_id) {
     var html = '';
     var withWhom = partners ? " " + t("You're buying it with {names}.", {names: partners}) : "";
     if(organizer) {
@@ -741,6 +669,9 @@ function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quan
         html += `<p class="text-body">${escapeHTML(t("You're chipping in on “{name}”.", {name: wish_name}) + withWhom)}</p>`;
         html += `<button id="register-button" type="button" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>${t("Leave this claim")}</button>`;
     }
+    // Planning the gift (progress, a shared note, who pays what) lives on the
+    // "My claims" page, which opens this claim's plan from the link's hash.
+    html += `<p class="text-body claim-plan-link"><a href="/claims#claim-${encodeURIComponent(claim_id)}">${t("Plan this gift")}</a></p>`;
     toggleModal(html);
     return false;
 }

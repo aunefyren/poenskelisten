@@ -122,6 +122,14 @@ func GetWishesFromWishlist(context *gin.Context) {
 }
 
 func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models.WishObject, error) {
+	return convertWishToWishObject(wish, requestUserID, false)
+}
+
+// convertWishToWishObject is ConvertWishToWishObject, and with withPlan also
+// fills in the plan on the viewer's own claim. The plan's people are masked
+// here with everyone else on the claims, so whoever the claim shows as
+// "Hidden User" keeps what they pay but not their ID.
+func convertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID, withPlan bool) (models.WishObject, error) {
 
 	wishObject := models.WishObject{}
 
@@ -262,6 +270,14 @@ func ConvertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID) (models
 			return models.WishObject{}, err
 		}
 		wishClaimObject[i].User = organizer
+		if withPlan && requestUserID != nil && claimHasParticipant(wishClaimObject[i], *requestUserID) {
+			plan, err := maskedClaimPlan(wishClaimObject[i], mask)
+			if err != nil {
+				logger.Log.Error("Failed to get the plan of a claim of wish '" + wish.ID.String() + "'. Returning. Error: " + err.Error())
+				return models.WishObject{}, err
+			}
+			wishClaimObject[i].Plan = &plan
+		}
 		participants := make([]models.UserMinimal, 0, len(wishClaimObject[i].Participants))
 		for _, participant := range wishClaimObject[i].Participants {
 			masked, err := mask(participant)

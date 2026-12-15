@@ -168,6 +168,13 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
 - **Segmented control** (`.button-grouping` of `button.button-grouping-part`):
   for picking one of a few options, e.g. Keep / Replace / Remove an image. Real
   `<button>`s with `aria-pressed`; the selected part fills `--mediumblue`.
+- **Progress track** (`.button-grouping.claim-progress-track`): a segmented
+  control for steps that come in order, such as a claim's planned → bought →
+  given. Steps not yet reached are `--white` with `--darkblue` text, the steps
+  passed fill `--mediumblue` with `--white` text, and the current one fills
+  `--darkblue` with `--eggshell` text at 600, so it reads as how far something
+  has got. Use it only where the options really are a sequence; for a plain
+  choice, use the segmented control above.
 
 Interactive elements are `<button>`, `<a>`, `<input>` or `<select>`, never a
 clickable `<div>`, so they can be reached and used from the keyboard.
@@ -184,6 +191,9 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   values (`.server-info-value`).
 - `--mediumblue`: quantities (`.wish-quantity`), "off" chips.
 - `--green`: "on" chips (`.is-on`).
+- A claim's progress (`.claim-progress`): planned `--mediumblue`, bought
+  `--darkblue` with `--eggshell` text, given `--green`. The pill always says
+  the step in words; the fill only repeats it.
 - No fill: absent values (`.is-muted`, italic `--mediumblue`) and warnings
   (`.is-warn`, `--red` text).
 
@@ -194,6 +204,17 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   expand inside the card, below its row.
 - **Info box** (`.wishlist-info`, `.group-info`, `.server-info`): the same
   surface, used for a page's own details above its list.
+- **Claim card** (`.wish-wrapper.claim-card`, on "My claims"): a wish card
+  with the claim's progress pill in the date's place, and under its row who
+  is buying it (0.85rem `--mediumblue`) and the shared note. Claims are grouped
+  in sections, one per wishlist, under a plain centered heading (the
+  wishlist's name as a 1.25rem section title, then who it's for and its date),
+  not under another outlined box, which would read as one more card. Past
+  occasions fold away in a `<details>` below the coming ones.
+- **Minimal chip** (`.wishlist-minimal`, on the front page): a quick link to
+  one item, as an `<a>` with an icon, its name, and at most one line of
+  0.85rem `--mediumblue` secondary text and one pill. "Gifts to buy" lists up
+  to five claims still to buy this way, each opening its plan.
 - **List row** (`.invitation-object`, in an `.invite-list` that scrolls inside
   its module): one item of an admin list. A row that opens the item's details
   is a single `button.invitation-object` with a `title`, laid out as avatar,
@@ -283,6 +304,9 @@ Keep state transitions at 0.3s or less, and disable new animations under
   the name should describe one of them."
 - Name things the way users see them: wishlists, wishes, claims, groups, not
   placements, records or objects.
+- A claim's progress is **planned**, **bought** or **given**; what one person
+  pays toward a shared claim is their **share**. The page that lists your
+  claims is **My claims**.
 
 ## Checking UI work
 

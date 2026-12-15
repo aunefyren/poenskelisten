@@ -1132,6 +1132,191 @@ button.button-danger {
   font-size: 0.85rem;
 }
 
+/* The "My claims" page. An occasion is a section: the wishlist's name and
+   who it's for as a plain heading, not another outlined box, so it reads as
+   the title of the claims under it. A claim is a wish card with its progress
+   pill where a wish shows its date, and who is buying it under its row. */
+/* Sections take the module's width, as a wishlist's cards do. */
+.claim-occasion, .claims-past {
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.claim-occasion {
+  margin: 0 0 2em 0;
+}
+
+.claim-occasion-header {
+  margin: 0 0 1em 0;
+  text-align: center;
+}
+
+/* An <h2> for the page's outline, set as a section title. */
+h2.claim-occasion-title {
+  margin: 0 0 0.25em 0;
+  font-weight: 300;
+  font-size: 1.25rem;
+}
+
+.claim-occasion-title a {
+  color: var(--darkblue);
+}
+
+.claim-occasion-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.25em 0.5em;
+}
+
+.claim-occasion-meta .text-body {
+  width: auto;
+}
+
+.claim-occasion-meta .wish-price {
+  margin: 0;
+}
+
+/* A claim's progress, in words; the fill only repeats it. */
+.claim-progress {
+  display: inline-block;
+  padding: 0.25em 0.5em;
+  border-radius: 1em;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  color: var(--white);
+  background-color: var(--mediumblue);
+}
+
+.claim-progress-bought {
+  color: var(--eggshell);
+  background-color: var(--darkblue);
+}
+
+.claim-progress-given {
+  background-color: var(--green);
+}
+
+.claim-summary {
+  flex-basis: 100%;
+  padding: 0 1em 0.75em 1em;
+  text-align: center;
+}
+
+.claim-summary p {
+  margin: 0;
+}
+
+.claim-summary-line {
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+}
+
+.claim-summary-note {
+  margin-top: 0.25em !important;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.claims-empty {
+  margin: 2em 0;
+}
+
+.claims-past > summary {
+  margin: 0 0 1em 0;
+  cursor: pointer;
+}
+
+.claims-past > summary:focus-visible,
+.claim-plan-link a:focus-visible,
+.claim-occasion-title a:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+.claim-plan-link {
+  margin-top: 1em;
+}
+
+.claim-plan-link a {
+  color: var(--darkblue);
+}
+
+.claim-plan-intro {
+  margin: 0 0.5em 0.5em 0.5em;
+  width: auto;
+}
+
+/* Progress as a track of three ordered steps: the steps reached fill
+   --mediumblue and the current one --darkblue, so it reads as how far the
+   gift has got rather than as three equal choices. The steps not yet reached
+   stay white, as --lightblue can't carry text. */
+.claim-progress-track {
+  align-self: stretch;
+  margin: 0.5em;
+}
+
+.claim-progress-track button.button-grouping-part {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.5em 0.25em;
+  color: var(--darkblue);
+  background-color: var(--white);
+}
+
+.claim-progress-track button.claim-progress-reached {
+  color: var(--white);
+  background-color: var(--mediumblue);
+}
+
+.claim-progress-track button.claim-progress-current {
+  color: var(--eggshell);
+  background-color: var(--darkblue);
+  font-weight: 600;
+}
+
+.claim-progress-track button.button-grouping-part:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: -0.3em;
+}
+
+@media (hover: hover) {
+  .claim-progress-track button.button-grouping-part:not(.claim-progress-reached):not(.claim-progress-current):hover {
+    background-color: color-mix(in srgb, var(--mediumblue) 15%, var(--white));
+  }
+}
+
+/* Who pays what: each person on the claim and their amount. */
+.claim-shares {
+  align-self: stretch;
+  margin: 0.5em;
+  padding: 0;
+  list-style: none;
+}
+
+.claim-shares-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.25em 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--darkblue) 25%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.claim-shares-row .wish-price {
+  margin: 0;
+}
+
+.claim-shares-unset {
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
 .user-active-profile-photo-img, .wish-image-thumbnail-img {
   object-fit: cover;
   overflow: hidden;
@@ -1671,6 +1856,59 @@ textarea {
   border: 0.15em solid var(--darkblue);
   border-radius: 1em;
   box-sizing: inherit;
+}
+
+/* The front page's quick links and gifts to buy are real links, set like
+   the chips they were. */
+a.blue-label, a.wishlist-minimal {
+  color: var(--white);
+  text-decoration: none;
+}
+
+a.wishlist-minimal {
+  color: var(--black);
+}
+
+a.blue-label:focus-visible, a.wishlist-minimal:focus-visible, .claims-minimal-more a:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+/* A gift to buy on the front page: the wish, who it's for under it, and how
+   far it has got. */
+.claim-minimal {
+  gap: 0.5em;
+}
+
+.claim-minimal-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.claim-minimal-for {
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+}
+
+.claim-minimal .claim-progress {
+  flex-shrink: 0;
+}
+
+#claims-front-page {
+  margin-top: 1em;
+}
+
+.claims-minimal-more {
+  margin: 0.5em 0 0 0;
+  font-size: 0.85rem;
+}
+
+.claims-minimal-more a {
+  color: var(--darkblue);
 }
 
 .wishlists-minimal {

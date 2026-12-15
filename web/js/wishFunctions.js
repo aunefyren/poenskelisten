@@ -733,6 +733,81 @@ function PlaceWishImageInModal(imageBase64) {
     document.getElementById("modal-img").src = imageBase64
 }
 
+// Who is on a claim, and how to say so. Shared by the wishlist page and the
+// "My claims" page.
+
+// Whether a user is on a claim, as its organizer or as one who joined it.
+function claimHasUser(claim, user_id) {
+    if(claim.user.id === user_id) {
+        return true;
+    }
+    var participants = claim.participants ? claim.participants : [];
+    for(var k = 0; k < participants.length; k++) {
+        if(participants[k].id === user_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The people on a claim other than the viewer, as names: the names shown,
+// and those hidden from the viewer counted as "someone" or "N others".
+// you says whether the viewer is on it; plural whether the names stand for
+// more than one person.
+function claimPeople(claim, viewer_id) {
+    var participants = claim.participants && claim.participants.length > 0 ? claim.participants : [claim.user];
+    var names = [];
+    var hidden = 0;
+    var you = false;
+    for(var k = 0; k < participants.length; k++) {
+        var person = participants[k];
+        if(viewer_id && person.id === viewer_id) {
+            you = true;
+        } else if(person.first_name === "Hidden" && person.last_name === "User") {
+            hidden++;
+        } else {
+            names.push(person.first_name + " " + person.last_name);
+        }
+    }
+    var withOthers = names.length > 0 || you;
+    if(hidden == 1) {
+        names.push(withOthers ? t("someone else") : t("Someone"));
+    } else if(hidden > 1) {
+        names.push(withOthers ? tPlural(hidden, "{count} other", "{count} others") : tPlural(hidden, "{count} person", "{count} people"));
+    }
+    return {names: names, you: you, plural: names.length > 1 || hidden > 1};
+}
+
+// Joins names the way the page's language lists them: "A", "A and B" or
+// "A, B and C" in English, which keeps the list it had before translation,
+// without a comma before "and".
+function joinNames(names) {
+    if(I18N_LANGUAGE === "en") {
+        return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
+    }
+    try {
+        return new Intl.ListFormat(I18N_LANGUAGE, {style: "long", type: "conjunction"}).format(names);
+    } catch(e) {
+        return names.join(", ");
+    }
+}
+
+// "X and Y are buying this." for a claim, with the units it covers when the
+// wish wants more than one. Each case is a whole sentence, so a language can
+// agree the verb with whoever is buying.
+function claimSentence(claim, quantity, viewer_id) {
+    var people = claimPeople(claim, viewer_id);
+    var params = {names: joinNames(people.names), quantity: quantity};
+    if(people.you && people.names.length == 0) {
+        return quantity > 1 ? tPlural(claim.quantity, "You are buying {count} of {quantity}.", "You are buying {count} of {quantity}.", params) : t("You are buying this.");
+    } else if(people.you) {
+        return quantity > 1 ? tPlural(claim.quantity, "You and {names} are buying {count} of {quantity}.", "You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
+    } else if(people.plural) {
+        return quantity > 1 ? tPlural(claim.quantity, "{names} are buying {count} of {quantity}.", "{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
+    }
+    return quantity > 1 ? tPlural(claim.quantity, "{names} is buying {count} of {quantity}.", "{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
+}
+
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
     openURLModal,
