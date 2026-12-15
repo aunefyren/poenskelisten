@@ -338,10 +338,12 @@ and the log warns about this once after startup. Only list proxies you run:
 any address in the list can claim to be any visitor.
 
 IPv6 visitors are counted by their `/64` network, since one home or server is
-usually given a whole `/64`. A visitor's first refused request in each window is
-logged as a warning, with its address and the route. Each limit tracks up to
-100,000 visitors at once; past that, new visitors are refused until older ones
-expire.
+usually given a whole `/64` (loopback keeps its own address). A visitor's first
+refused request in each window is logged as a warning, with its address and the
+route. Each limit tracks up to 100,000 visitors at once. Past that, the limits on
+password and code checks refuse new visitors until older ones expire, while the
+OAuth limits, which every page load goes through, let new visitors through
+without counting them.
 
 Pønskelisten's access log, on its standard output, leaves out query strings and
 the codes some URLs carry: password reset and e-mail verification codes, and

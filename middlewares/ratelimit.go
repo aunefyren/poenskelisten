@@ -13,19 +13,23 @@ import (
 )
 
 // maxTrackedClients caps how many clients one limiter remembers, so requests
-// from many addresses can't grow it without bound. Once it's full, new clients
-// are refused until expired ones are swept: these limits guard secret checks,
-// where failing closed is the safer side.
+// from many addresses can't grow it without bound. What happens to new clients
+// once it's full depends on the limiter: see rateLimiter.letThroughWhenFull.
 const maxTrackedClients = 100000
 
 // rateLimiter is a simple in-memory, per-key sliding-window limiter. State lives
 // in the process, which is fine for a single-binary app.
 type rateLimiter struct {
-	mu        sync.Mutex
-	clients   map[string]*rateLimitClient
-	max       int
-	window    time.Duration
-	lastSweep time.Time
+	mu      sync.Mutex
+	clients map[string]*rateLimitClient
+	max     int
+	window  time.Duration
+	// letThroughWhenFull lets new clients through untracked once the limiter
+	// is full, instead of refusing them. The limiters that guard secret checks
+	// fail closed; the OAuth ones, which only cap abuse and sit in front of
+	// every page load, would otherwise lock new visitors out of the site.
+	letThroughWhenFull bool
+	lastSweep          time.Time
 	// fullWarned is when the limiter last logged that it was full.
 	fullWarned time.Time
 	now        func() time.Time
@@ -71,7 +75,14 @@ func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration,
 		if len(r.clients) >= maxTrackedClients {
 			if now.Sub(r.fullWarned) >= r.window {
 				r.fullWarned = now
-				logger.Log.Warn("rate limiter is tracking " + strconv.Itoa(maxTrackedClients) + " clients, refusing new ones until some expire.")
+				if r.letThroughWhenFull {
+					logger.Log.Warn("rate limiter is tracking " + strconv.Itoa(maxTrackedClients) + " clients, letting new ones through untracked until some expire.")
+				} else {
+					logger.Log.Warn("rate limiter is tracking " + strconv.Itoa(maxTrackedClients) + " clients, refusing new ones until some expire.")
+				}
+			}
+			if r.letThroughWhenFull {
+				return true, 0, false
 			}
 			return false, r.window, false
 		}
@@ -120,7 +131,7 @@ func clientKey(ctx *gin.Context) string {
 	if ip == nil {
 		return address
 	}
-	if ip.To4() != nil {
+	if ip.To4() != nil || ip.IsLoopback() {
 		return ip.String()
 	}
 	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
@@ -130,7 +141,9 @@ func clientKey(ctx *gin.Context) string {
 // returning 429 with an OAuth-style error body. Use it on the /oauth/*
 // endpoints, whose clients expect RFC 6749-shaped errors.
 func RateLimit(max int, window time.Duration) gin.HandlerFunc {
-	return rateLimit(max, window, gin.H{
+	limiter := newRateLimiter(max, window)
+	limiter.letThroughWhenFull = true
+	return rateLimit(limiter, gin.H{
 		"error":             "rate_limited",
 		"error_description": "Too many requests. Please try again later.",
 	})
@@ -139,15 +152,15 @@ func RateLimit(max int, window time.Duration) gin.HandlerFunc {
 // RateLimitAPI is RateLimit for /api routes: the 429 body carries a readable
 // message under "error", since the frontend shows that field to the user as is.
 func RateLimitAPI(max int, window time.Duration) gin.HandlerFunc {
-	return rateLimit(max, window, gin.H{
+	return rateLimit(newRateLimiter(max, window), gin.H{
 		"error": "Too many attempts. Please wait a while and try again.",
 	})
 }
 
 // Every route sharing one returned handler shares its budget, so register a
 // single instance on related routes to give them a common limit.
-func rateLimit(max int, window time.Duration, body gin.H) gin.HandlerFunc {
-	limiter := newRateLimiter(max, window)
+func rateLimit(limiter *rateLimiter, body gin.H) gin.HandlerFunc {
+	window := limiter.window
 	return func(ctx *gin.Context) {
 		key := clientKey(ctx)
 		allowed, retryAfter, firstRefusal := limiter.allow(key)

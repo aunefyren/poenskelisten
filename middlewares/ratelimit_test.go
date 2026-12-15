@@ -238,6 +238,8 @@ func TestClientKey(t *testing.T) {
 		{"[2001:db8:1:2:aaaa::1]:1234", "2001:db8:1:2::/64"},
 		{"[2001:db8:1:2:bbbb:cccc:dddd:eeee]:1234", "2001:db8:1:2::/64"},
 		{"[2001:db8:1:3::1]:1234", "2001:db8:1:3::/64"},
+		{"[::1]:1234", "::1"},
+		{"127.0.0.1:1234", "127.0.0.1"},
 	}
 	for _, c := range cases {
 		ctx, _ := rateLimitTestRecorder()
@@ -293,6 +295,27 @@ func TestRateLimiterRefusesNewClientsWhenFull(t *testing.T) {
 	*now = now.Add(time.Minute)
 	if !allowed(limiter, "new") {
 		t.Error("a new client should be allowed once expired clients are swept")
+	}
+}
+
+func TestRateLimiterLetsNewClientsThroughWhenFull(t *testing.T) {
+	ensureLogger()
+	limiter := newRateLimiter(1, time.Minute)
+	limiter.letThroughWhenFull = true
+	now := fakeClock(limiter)
+	for i := 0; i < maxTrackedClients; i++ {
+		limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
+	}
+
+	*now = now.Add(2 * time.Second)
+	if !allowed(limiter, "new") || !allowed(limiter, "new") {
+		t.Error("a new client should be let through, untracked, while the limiter is full")
+	}
+	if allowed(limiter, "0") {
+		t.Error("a tracked client should keep its limit while the limiter is full")
+	}
+	if len(limiter.clients) != maxTrackedClients {
+		t.Errorf("tracking %d clients, want %d", len(limiter.clients), maxTrackedClients)
 	}
 }
 
