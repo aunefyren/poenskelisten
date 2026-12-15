@@ -409,6 +409,9 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 		"appName":        configFile.PoenskelistenName,
 		"currency":       configFile.PoenskelistenCurrency,
 		"appDescription": configFile.PoenskelistenDescription,
+		// The default description is translated: renderPage does it for the
+		// pages, and the scripts, built once for every language, call t().
+		"appDescriptionIsDefault": config.IsDefaultAppDescription(configFile.PoenskelistenDescription),
 		// Rendered into the JS so the login/register pages never flash a
 		// password form on an OIDC-only instance.
 		"localLoginEnabled":    config.LocalLoginEnabled(),
@@ -508,7 +511,11 @@ func renderPage(c *gin.Context, name string, templateData gin.H) {
 	for key, value := range templateData {
 		data[key] = value
 	}
-	data["lang"] = controllers.RequestLanguage(c)
+	lang := controllers.RequestLanguage(c)
+	data["lang"] = lang
+	if description, ok := data["appDescription"].(string); ok {
+		data["appDescription"] = config.AppDescription(lang, description)
+	}
 	c.Header("Vary", controllers.LanguageVary)
 	c.HTML(http.StatusOK, name, data)
 }

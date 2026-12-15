@@ -1,6 +1,7 @@
 package config
 
 import (
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/models"
 	"crypto/rand"
 	"encoding/base64"
@@ -172,10 +173,11 @@ func LoadConfig() (err error) {
 	return nil
 }
 
-const (
-	defaultAppName        = "Pønskelisten"
-	defaultAppDescription = "Share wishlists in a meaningful way."
-)
+const defaultAppName = "Pønskelisten"
+
+// defaultAppDescription is shown in the reader's language for as long as the
+// operator keeps it; see AppDescription.
+var defaultAppDescription = i18n.N("Share wishlists in a meaningful way.")
 
 // CleanAppText trims the app name and description and falls back to the
 // defaults when nothing but whitespace is left. It runs on load and again after
