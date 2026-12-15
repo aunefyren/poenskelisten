@@ -1899,6 +1899,10 @@ func TestInitRouterRefusesSignInFromOtherSites(t *testing.T) {
 		"/api/open/users/mfa/enroll",
 		"/api/open/users/mfa/activate",
 		"/api/open/users/verify/123456",
+		"/api/open/users",
+		"/api/open/users/password",
+		"/api/open/users/reset",
+		"/api/open/users/verification",
 		"/oauth/consent",
 	} {
 		w := post(path, "https://evil.example", "cross-site")
@@ -1915,9 +1919,25 @@ func TestInitRouterRefusesSignInFromOtherSites(t *testing.T) {
 			t.Errorf("POST %s from another site answered %q, want %s", path, contentType, want)
 		}
 	}
-	// Refused requests don't spend the visitor's sign-in budget.
+	// Refused requests don't spend the visitor's sign-in budget, including a
+	// plain GET of the reset-code check, which an <img> on any page can send.
 	for i := 0; i < 20; i++ {
 		post("/api/open/tokens/register", "https://evil.example", "cross-site")
+		post("/api/open/users", "https://evil.example", "cross-site")
+		req := httptest.NewRequest(http.MethodGet, "/api/open/users/reset/bogus", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("GET /api/open/users/reset/bogus from another site = %d, want 403", w.Code)
+		}
+	}
+	// Nor the e-mail budget shared by reset requests and verification e-mails.
+	for i := 0; i < 5; i++ {
+		post("/api/open/users/verification", "https://evil.example", "cross-site")
+	}
+	if w := post("/api/open/users/reset", "https://wishlist.example.com", "same-origin"); w.Code == http.StatusTooManyRequests {
+		t.Error("reset request from the app was rate-limited after cross-site requests")
 	}
 
 	w := post("/api/open/tokens/register", "https://wishlist.example.com", "same-origin")

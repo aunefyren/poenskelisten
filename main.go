@@ -244,12 +244,12 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			localLogin := middlewares.RequireLocalLogin()
 			open.POST("/tokens/register", sameOrigin, passwordLoginLimit, localLogin, controllers.GenerateToken)
 
-			open.POST("/users", passwordLoginLimit, localLogin, controllers.RegisterUser)
-			open.POST("/users/reset", passwordResetLimit, localLogin, controllers.APIResetPassword)
-			open.GET("/users/reset/:resetCode", passwordLoginLimit, localLogin, controllers.APIVerifyResetCode)
-			open.POST("/users/password", passwordLoginLimit, localLogin, controllers.APIChangePassword)
+			open.POST("/users", sameOrigin, passwordLoginLimit, localLogin, controllers.RegisterUser)
+			open.POST("/users/reset", sameOrigin, passwordResetLimit, localLogin, controllers.APIResetPassword)
+			open.GET("/users/reset/:resetCode", sameOrigin, passwordLoginLimit, localLogin, controllers.APIVerifyResetCode)
+			open.POST("/users/password", sameOrigin, passwordLoginLimit, localLogin, controllers.APIChangePassword)
 			open.POST("/users/verify/:code", sameOrigin, passwordLoginLimit, controllers.VerifyUser)
-			open.POST("/users/verification", passwordResetLimit, controllers.SendUserVerificationCode)
+			open.POST("/users/verification", sameOrigin, passwordResetLimit, controllers.SendUserVerificationCode)
 
 			// MFA enrollment is reachable during the login gate (SSO-authed), so it
 			// lives under /open: a user forced to enroll has no access token yet.
