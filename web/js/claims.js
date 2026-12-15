@@ -285,9 +285,7 @@ function claimCardHTML(entry) {
     html += `</div>`;
 
     html += `<div class="profile">`;
-    html += `<button type="button" class="profile-icon clickable icon-button" title="${planTitle}" aria-label="${planTitle}" ${onClick('openClaimPlan', String(claim.id))}>`;
-    html += `<img class="icon-img" src="/assets/clipboard.svg" alt="">`;
-    html += `</button>`;
+    html += `<button type="button" class="claim-plan-button" ${onClick('openClaimPlan', String(claim.id))}>${planTitle}</button>`;
     html += `<a class="profile-icon clickable icon-button" href="/wishlists/${encodeURIComponent(entry.wishlist.id)}" title="${t("Open wishlist")}" aria-label="${t("Open wishlist")}">`;
     html += `<img class="icon-img" src="/assets/arrow-right.svg" alt="">`;
     html += `</a>`;
@@ -507,7 +505,7 @@ function saveClaimPlan(wishID, claimID) {
                 placeClaims();
                 success(translateAPIMessage(result.message));
                 var card = document.getElementById("claim-" + claimID);
-                var planButton = card ? card.querySelector("button.icon-button") : null;
+                var planButton = card ? card.querySelector("button.claim-plan-button") : null;
                 if(planButton) {
                     planButton.focus();
                 }

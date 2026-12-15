@@ -162,6 +162,11 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   one comes last.
 - **Icon button** (`.profile-icon` holding an `.icon-img`): a 2em circle with a
   24px icon. Always give it a `title` (the tooltip) and an accessible name.
+- **Card button** (`button.claim-plan-button`): a compact primary button,
+  sized to its text, for the one action a card exists for, such as "Plan this
+  gift" on a claim. It sits in the card's action column, before its icons.
+  Use it when the action is the point of the page; anything else on a card
+  stays an icon.
 - **Card action** (`button.icon-button` holding an `.icon-img` with `alt=""`):
   a bare 24px icon with no button chrome, for the actions at a card's or info
   box's bottom right. Give the button a `title` and an `aria-label`.
@@ -205,7 +210,8 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 - **Info box** (`.wishlist-info`, `.group-info`, `.server-info`): the same
   surface, used for a page's own details above its list.
 - **Claim card** (`.wish-wrapper.claim-card`, on "My claims"): a wish card
-  with the claim's progress pill in the date's place, and under its row who
+  with the claim's progress pill in the date's place, a "Plan this gift" card
+  button among its actions, and under its row who
   is buying it (0.85rem `--mediumblue`) and the shared note. Claims are grouped
   in sections, one per wishlist, under a plain centered heading (the
   wishlist's name as a 1.25rem section title, then who it's for and its date),

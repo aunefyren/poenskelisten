@@ -1199,6 +1199,30 @@ h2.claim-occasion-title {
   background-color: var(--green);
 }
 
+/* The claim card's main action, in words: planning is what the page is for,
+   so it is a real button rather than one more icon. A compact primary
+   button: white, the outline, 600, sized to its text. */
+button.claim-plan-button {
+  width: auto;
+  max-width: none;
+  margin: 0 0.25em;
+  padding: 0.35em 0.9em;
+  border-radius: 0.5em;
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+button.claim-plan-button:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+@media (pointer: coarse) {
+  button.claim-plan-button {
+    min-height: 2.5em;
+  }
+}
+
 .claim-summary {
   flex-basis: 100%;
   padding: 0 1em 0.75em 1em;
