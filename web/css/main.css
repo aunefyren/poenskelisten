@@ -1531,12 +1531,30 @@ textarea {
   margin: auto;
 }
 
+/* The image sizes from its own aspect ratio, never from a percentage height:
+   WebKit (every iOS browser) resolves height: 100% here while max-width clamps
+   the width separately, which stretched the image. The max-height keeps it
+   inside .modalContent: the modal's top padding, then the box's own 2em and
+   0.5em padding. */
 #modal-img {
   border-radius: 0.5em;
-  max-width: 100%;
-  height: 100%;
   width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 100px - 3em);
+  max-height: calc(100dvh - 100px - 3em);
+  object-fit: contain;
+  flex-shrink: 0;
   box-sizing: inherit;
+}
+
+/* Matches the small-screen modal above: its 4em and 0.5em padding, then the
+   box's 0.5em padding. */
+@media screen and (max-width: 36em), screen and (max-height: 36em) {
+  #modal-img {
+    max-height: calc(100vh - 5.5em);
+    max-height: calc(100dvh - 5.5em);
+  }
 }
 
 .wish-updatedat-date {
@@ -1663,6 +1681,8 @@ textarea {
 
 .wish-image-edit-img {
   height: 100% !important;
+  max-width: 100%;
+  object-fit: contain;
   border: 0.15em solid var(--darkblue);
 }
 
