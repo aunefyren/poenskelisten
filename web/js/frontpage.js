@@ -55,16 +55,16 @@ function load_page(result) {
                             <br>
                             <br>
 
-                            Welcome to the front page. Use to navigation bar and head to Wishlists to manage your wishlists. Head to Groups to manage and view wishlists in groups.
+                            ${t("Welcome to the front page. Use the navigation bar and head to Wishlists to manage your wishlists. Head to Groups to manage and view wishlists in groups.")}
 
                             <div class="labels">
-                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/wishlists&quot;]">My Wishlists</div>
-                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/groups&quot;]">Groups</div>
+                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/wishlists&quot;]">${t("My Wishlists")}</div>
+                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/groups&quot;]">${t("Groups")}</div>
                             </div>
 
                             <div id="wishlists-front-page">
                                 <div id="wishlists-title" class="title-two">
-                                    Recently updated wishlists:
+                                    ${t("Recently updated wishlists:")}
                                 </div>
 
                                 <div id="wishlists-box" class="wishlists-minimal">
@@ -77,7 +77,7 @@ function load_page(result) {
                         </div>
 
                         <div id="log-in-button" style="margin-top: 2em; display: none; width: 10em;">
-                            <button id="update-button" type="submit" href="#" data-on-click="navigateTo" data-click-args="[&quot;/login&quot;]">Log in</button>
+                            <button id="update-button" type="submit" href="#" data-on-click="navigateTo" data-click-args="[&quot;/login&quot;]">${t("Log in")}</button>
                         </div>
 
                     </div>
@@ -87,7 +87,7 @@ function load_page(result) {
                     <div class="module">
 
                         <div id="news-title" class="title" style="display: none;">
-                            News:
+                            ${t("News:")}
                         </div>
 
                         <div class="loading-icon-wrapper" id="loading-icon-wrapper-news">
@@ -100,14 +100,14 @@ function load_page(result) {
                     </div>
 
                     <div class="module" id="new-news" style="display: none;">
-                        <button id="register-button" ${onClick('createNewsPost', admin)} type="" href="/">Create news post</button>
+                        <button id="register-button" ${onClick('createNewsPost', admin)} type="" href="/">${t("Create news post")}</button>
                     </div>
 
                 </div>
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Welcome to the frontpage!';
+    document.getElementById('card-header').innerHTML = t("Welcome to the frontpage!");
     clearResponse();
 
     if(result !== false) {
@@ -122,7 +122,7 @@ function load_page(result) {
 
     } else {
         showLoggedOutMenu();
-        document.getElementById('main-text').innerHTML = "You need to login.";
+        document.getElementById('main-text').innerHTML = t("You need to login.");
         document.getElementById('log-in-button').style.display = 'inline-block';
 
         try {
@@ -148,13 +148,13 @@ function get_news(admin){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -169,7 +169,7 @@ function get_news(admin){
             }
 
         } else {
-            info("Loading news...");
+            info(t("Loading news..."));
         }
     };
     xhttp.withCredentials = true;
@@ -235,12 +235,12 @@ function buildNewsPostHTML(newsPostObject, adminStatus) {
     try {
         var now = new Date();
         var date = new Date(Date.parse(newsPostObject.date));
-        var date_string = date.toLocaleDateString();
+        var date_string = date.toLocaleDateString(dateLocale());
         if(date.getTime() > now.getTime()) {
             transparentHTML = "transparent"
         }
     } catch {
-        var date_string = "Error"
+        var date_string = t("Error")
     }
 
     html += `<div class="news-post ${transparentHTML}" id="newsPost-${newsPostObject.id}">`
@@ -250,8 +250,8 @@ function buildNewsPostHTML(newsPostObject, adminStatus) {
     if(adminStatus) {
         html += `
             <div class="profile-icon top-right-button" style="padding-top: 0;">
-                <img class="icon-img clickable" src="/assets/edit.svg" title="Edit news post" ${onClick('editNewsPost', String(newsPostObject.id))}>
-                <img class="icon-img clickable" src="/assets/trash-2.svg" title="Delete news post" ${onClick('deleteNewsPost', String(newsPostObject.id))}>
+                <img class="icon-img clickable" src="/assets/edit.svg" title="${t("Edit news post")}" ${onClick('editNewsPost', String(newsPostObject.id))}>
+                <img class="icon-img clickable" src="/assets/trash-2.svg" title="${t("Delete news post")}" ${onClick('deleteNewsPost', String(newsPostObject.id))}>
             </div>
         `
     }
@@ -308,12 +308,12 @@ function getWishlists(){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 clearResponse();
                 wishlists = result.wishlists;
@@ -347,7 +347,7 @@ function placeWishlists(wishlistArray) {
 
 function createWishlistHTML(wishlistObject) {
     return `
-        <div class="wishlist-minimal clickable" title="Go to wishlist" ${onClick('navigateTo', `/wishlists/${wishlistObject.id}`)}>
+        <div class="wishlist-minimal clickable" title="${t("Go to wishlist")}" ${onClick('navigateTo', `/wishlists/${wishlistObject.id}`)}>
             <img class="icon-img" src="/assets/list.svg" style="margin-right: 0.25em;">
             <p id="wishlistName-${wishlistObject.id}">
             ${wishlistObject.name}

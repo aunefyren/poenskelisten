@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/utilities"
@@ -353,7 +354,7 @@ func ImageBytesToBase64(image []byte) string {
 func Base64ToImageBytes(base64String string) ([]byte, string, error) {
 	b64DataArray := strings.Split(base64String, "base64,")
 	if len(b64DataArray) != 2 {
-		return nil, "", errors.New("Base64 string does not contain mime type.")
+		return nil, "", errors.New(i18n.N("Base64 string does not contain mime type."))
 	}
 
 	mimeType := strings.Replace(b64DataArray[0], "data:", "", -1)
@@ -362,7 +363,7 @@ func Base64ToImageBytes(base64String string) ([]byte, string, error) {
 	imageBytes, err := base64.StdEncoding.DecodeString(b64DataArray[1])
 	if err != nil {
 		logger.Log.Error("Failed to convert Base64 string to byte array. Returning. Error: " + err.Error())
-		return nil, "", errors.New("Invalid Base64 string.")
+		return nil, "", errors.New(i18n.N("Invalid Base64 string."))
 	}
 
 	return imageBytes, mimeType, nil
@@ -428,17 +429,16 @@ func decodeUploadedImage(ctx stdcontext.Context, imageBytes []byte, mimeType str
 		decode = func(b []byte) (image.Image, error) { return png.Decode(bytes.NewReader(b)) }
 	default:
 		logger.Log.Error("Invalid mime type for image. Type: " + strconv.Quote(mimeType))
-		return nil, errors.New("Invalid image type.")
+		return nil, errors.New(i18n.N("Invalid image type."))
 	}
 
 	header, err := decodeConfig(imageBytes)
 	if err != nil {
 		logger.Log.Error("Failed to read image header. Returning. Error: " + err.Error())
-		return nil, errors.New("Failed to create image from byte array.")
+		return nil, errors.New(i18n.N("Failed to create image from byte array."))
 	}
 	if !imagePixelsAllowed(header) {
-		megapixels := strconv.FormatFloat(float64(config.MaxImagePixels())/1_000_000, 'f', -1, 64)
-		return nil, errors.New("Image dimensions are too large: at most " + megapixels + " megapixels.")
+		return nil, imageTooLargeError{megapixels: strconv.FormatFloat(float64(config.MaxImagePixels())/1_000_000, 'f', -1, 64)}
 	}
 
 	cost := decodeCost(imageBytes, format, header)
@@ -455,7 +455,7 @@ func decodeUploadedImage(ctx stdcontext.Context, imageBytes []byte, mimeType str
 	imageObject, err := decode(imageBytes)
 	if err != nil {
 		logger.Log.Error("Failed to create image from byte array. Returning. Error: " + err.Error())
-		return nil, errors.New("Failed to create image from byte array.")
+		return nil, errors.New(i18n.N("Failed to create image from byte array."))
 	}
 
 	// Scaled down to the stored size first, so the steps below work on a
@@ -467,6 +467,21 @@ func decodeUploadedImage(ctx stdcontext.Context, imageBytes []byte, mimeType str
 	}
 
 	return flattenOnWhite(imageObject), nil
+}
+
+// imageTooLargeMessage refuses an image with more pixels than the server
+// will decode; {megapixels} is the limit.
+var imageTooLargeMessage = i18n.N("Image dimensions are too large: at most {megapixels} megapixels.")
+
+// imageTooLargeError is the refusal of an image with too many pixels. It
+// carries the limit, so respondImageUploadError can say it in the request's
+// language.
+type imageTooLargeError struct {
+	megapixels string
+}
+
+func (e imageTooLargeError) Error() string {
+	return i18n.Fill(imageTooLargeMessage, "megapixels", e.megapixels)
 }
 
 // decodeImageUpload checks and decodes a base64 data-URI upload by userID,
@@ -481,11 +496,11 @@ func decodeImageUpload(ctx stdcontext.Context, userID uuid.UUID, base64String st
 	imageBytes, mimeType, err := Base64ToImageBytes(base64String)
 	if err != nil {
 		logger.Log.Error("Failed to convert Base64 String to bytes. Error: " + err.Error())
-		return nil, errors.New("Invalid Base64 string.")
+		return nil, errors.New(i18n.N("Invalid Base64 string."))
 	}
 
 	if len(imageBytes) > maxUploadBytes {
-		return nil, errors.New("Image is too large.")
+		return nil, errors.New(i18n.N("Image is too large."))
 	}
 
 	return decodeUploadedImage(ctx, imageBytes, mimeType)
@@ -503,7 +518,14 @@ func respondImageUploadError(context *gin.Context, err error) {
 	case errors.Is(err, errImageUploadInProgress):
 		context.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
 	default:
-		context.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		message := err.Error()
+		var tooLarge imageTooLargeError
+		if errors.As(err, &tooLarge) {
+			// The limit is filled in, so the frontend can't look the
+			// message up: it is translated here.
+			message = i18n.T(RequestLanguage(context), imageTooLargeMessage, "megapixels", tooLarge.megapixels)
+		}
+		context.JSON(http.StatusBadRequest, gin.H{"error": message})
 	}
 	context.Abort()
 }

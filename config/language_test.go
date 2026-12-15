@@ -1,0 +1,77 @@
+package config
+
+import (
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
+	"strings"
+	"testing"
+)
+
+func TestParseLanguage(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"", "", false},
+		{"  ", "", false},
+		{"en", "en", false},
+		{"EN-GB", "en-GB", false},
+		{" en-GB ", "en-GB", false},
+		{"en-US", "", true},
+		{"klingon", "", true},
+	}
+	for _, c := range cases {
+		got, err := ParseLanguage(c.in)
+		if got != c.want || (err != nil) != c.wantErr {
+			t.Errorf("ParseLanguage(%q) = %q, %v; want %q, error %v", c.in, got, err, c.want, c.wantErr)
+		}
+	}
+
+	_, err := ParseLanguage("klingon")
+	if err == nil || !strings.Contains(err.Error(), "available: en, en-GB") {
+		t.Errorf("error %v should list the available languages", err)
+	}
+}
+
+func TestDefaultLanguage(t *testing.T) {
+	original := ConfigFile.PoenskelistenLanguage
+	t.Cleanup(func() { ConfigFile.PoenskelistenLanguage = original })
+
+	cases := []struct {
+		configured string
+		want       string
+	}{
+		{"", "en"},
+		{"en-GB", "en-GB"},
+		{"EN-GB", "en-GB"},
+		{"klingon", "en"},
+	}
+	for _, c := range cases {
+		ConfigFile.PoenskelistenLanguage = c.configured
+		if got := DefaultLanguage(); got != c.want {
+			t.Errorf("DefaultLanguage() with %q configured = %q, want %q", c.configured, got, c.want)
+		}
+	}
+}
+
+func TestLanguageFor(t *testing.T) {
+	original := ConfigFile.PoenskelistenLanguage
+	t.Cleanup(func() { ConfigFile.PoenskelistenLanguage = original })
+
+	cases := []struct {
+		configured string
+		preference string
+		want       string
+	}{
+		{"en-GB", "", "en-GB"},
+		{"en-GB", "EN", "en"},
+		{"", "EN-GB", "en-GB"},
+		{"en-GB", "removed-language", "en-GB"},
+	}
+	for _, c := range cases {
+		ConfigFile.PoenskelistenLanguage = c.configured
+		if got := LanguageFor(c.preference); got != c.want {
+			t.Errorf("LanguageFor(%q) with %q configured = %q, want %q", c.preference, c.configured, got, c.want)
+		}
+	}
+}

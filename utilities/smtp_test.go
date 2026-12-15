@@ -2,6 +2,7 @@ package utilities
 
 import (
 	"aunefyren/poenskelisten/config"
+	_ "aunefyren/poenskelisten/i18n/i18ntest" // adds the test language en-GB
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/models"
 	"bufio"
@@ -185,7 +186,7 @@ func TestSendSMTPVerificationEmail(t *testing.T) {
 	if srv.messageCount() != 1 {
 		t.Fatalf("messageCount = %d, want 1", srv.messageCount())
 	}
-	if !strings.Contains(srv.lastMessage(), "ABC123") {
+	if _, body := decodeSentMail(t, srv.lastMessage()); !strings.Contains(body, "<b>ABC123</b>") {
 		t.Error("expected the verification code in the e-mail body")
 	}
 }
@@ -216,7 +217,7 @@ func TestSendSMTPResetEmail(t *testing.T) {
 	if err := SendSMTPResetEmail(user); err != nil {
 		t.Fatalf("SendSMTPResetEmail returned error: %v", err)
 	}
-	if !strings.Contains(srv.lastMessage(), "RESET123") {
+	if _, body := decodeSentMail(t, srv.lastMessage()); !strings.Contains(body, "reset_code=RESET123") {
 		t.Error("expected the reset link/code in the e-mail body")
 	}
 }
@@ -232,7 +233,8 @@ func TestSendSMTPDeletedClaimedWish(t *testing.T) {
 	if err := SendSMTPDeletedClaimedWish(user, wish, wishlist, false); err != nil {
 		t.Fatalf("SendSMTPDeletedClaimedWish returned error: %v", err)
 	}
-	if !strings.Contains(srv.lastMessage(), "Birthday list") {
+	// Decoded: quoted-printable may wrap the raw body inside the name.
+	if _, body := decodeSentMail(t, srv.lastMessage()); !strings.Contains(body, "Birthday list") {
 		t.Error("expected the wishlist name in the e-mail body")
 	}
 	if strings.Contains(srv.lastMessage(), "released") {
@@ -447,9 +449,134 @@ func TestSendSMTPWishlistTransferred(t *testing.T) {
 		t.Fatalf("SendSMTPWishlistTransferred returned error: %v", err)
 	}
 	_, body := decodeSentMail(t, srv.lastMessage())
-	for _, want := range []string{"<b>Kari Nordmann</b> has handed you the wishlist 'Birthday list'", "they stay on as a collaborator", "/wishlists/" + wishlist.ID.String()} {
+	for _, want := range []string{"<b>Kari Nordmann</b> has handed you the wishlist &#39;Birthday list&#39;", "they stay on as a collaborator", "/wishlists/" + wishlist.ID.String()} {
 		if !strings.Contains(body, want) {
 			t.Errorf("e-mail body lacks %q:\n%s", want, body)
 		}
+	}
+}
+
+// Each e-mail is written in its recipient's language: the one saved in their
+// account, or the server's default when they have none (or one that is no
+// longer available).
+func TestSMTPSendersUseTheRecipientsLanguage(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	wishlist := models.WishlistUser{Name: "Birthday list"}
+	wishlist.ID = uuid.New()
+
+	cases := []struct {
+		name        string
+		configured  string
+		language    string
+		send        func(models.User) error
+		subject     string
+		bodyContent []string
+	}{
+		{
+			name:        "verification in the account's language",
+			configured:  "",
+			language:    "en-GB",
+			send:        SendSMTPVerificationEmail,
+			subject:     "PLEASE VERIFY YOUR Test App ACCOUNT",
+			bodyContent: []string{"HELLO <b>Ada</b>!", "USING THIS CODE: <b>ABC123</b>"},
+		},
+		{
+			name:        "verification in the default language",
+			configured:  "en-GB",
+			language:    "",
+			send:        SendSMTPVerificationEmail,
+			subject:     "PLEASE VERIFY YOUR Test App ACCOUNT",
+			bodyContent: []string{"HELLO <b>Ada</b>!", "USING THIS CODE: <b>ABC123</b>"},
+		},
+		{
+			name:        "language no longer available",
+			configured:  "en-GB",
+			language:    "klingon",
+			send:        SendSMTPResetEmail,
+			subject:     "Test App PASSWORD RESET REQUEST",
+			bodyContent: []string{">THIS LINK</a>", "reset_code=RESET123"},
+		},
+		{
+			name:       "deleted claim in the account's language",
+			configured: "en-GB",
+			language:   "en",
+			send: func(user models.User) error {
+				return SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "A nice gift"}, wishlist, false)
+			},
+			subject:     "The wish you claimed on Test App has been deleted",
+			bodyContent: []string{"Hello <b>Ada</b>!", "&#39;Birthday list&#39;", "&#39;A nice gift&#39;", ">this link</a>"},
+		},
+		{
+			name:       "released claim",
+			configured: "",
+			language:   "en-GB",
+			send: func(user models.User) error {
+				return SendSMTPDeletedClaimedWish(user, models.WishObject{Name: "A nice gift"}, wishlist, true)
+			},
+			subject:     "THE WISH YOU CLAIMED ON Test App HAS BEEN DELETED",
+			bodyContent: []string{"IT IS NO LONGER VISIBLE ON THE WISHLIST. YOUR CLAIM ON IT HAS BEEN RELEASED"},
+		},
+		{
+			name:       "overclaimed wish",
+			configured: "",
+			language:   "en-GB",
+			send: func(user models.User) error {
+				return SendSMTPOverclaimedWish(user, models.WishObject{Name: "Socks", Quantity: 2, ClaimedQuantity: 3}, wishlist)
+			},
+			subject:     "A WISH YOU CLAIMED ON Test App NOW ASKS FOR FEWER",
+			bodyContent: []string{"HELLO <b>Ada</b>!", "&#39;Socks&#39;", "NOW ASKS FOR 2, BUT 3 HAVE BEEN CLAIMED", ">THIS LINK</a>"},
+		},
+		{
+			name:       "joined claim, joiner named",
+			configured: "",
+			language:   "en-GB",
+			send: func(user models.User) error {
+				return SendSMTPJoinedClaim(user, models.WishObject{Name: "Bicycle"}, wishlist, "Bob & Co")
+			},
+			subject:     "SOMEONE IS CHIPPING IN ON A WISH YOU CLAIMED ON Test App",
+			bodyContent: []string{"<b>Bob &amp; Co</b> HAS JOINED YOUR CLAIM", "&#39;Bicycle&#39;"},
+		},
+		{
+			name:       "joined claim, joiner hidden",
+			configured: "",
+			language:   "en-GB",
+			send: func(user models.User) error {
+				return SendSMTPJoinedClaim(user, models.WishObject{Name: "Bicycle"}, wishlist, "")
+			},
+			subject:     "SOMEONE IS CHIPPING IN ON A WISH YOU CLAIMED ON Test App",
+			bodyContent: []string{"SOMEONE HAS JOINED YOUR CLAIM"},
+		},
+		{
+			name:       "transferred wishlist",
+			configured: "",
+			language:   "en-GB",
+			send: func(user models.User) error {
+				transferred := models.Wishlist{Name: "Birthday list"}
+				transferred.ID = wishlist.ID
+				return SendSMTPWishlistTransferred(user, transferred, "Kari & Co")
+			},
+			subject:     "A WISHLIST ON Test App IS NOW YOURS",
+			bodyContent: []string{"HELLO <b>Ada</b>!", "<b>Kari &amp; Co</b> HAS HANDED YOU THE WISHLIST &#39;Birthday list&#39;", "THEY STAY ON AS A COLLABORATOR", ">THIS LINK</a>"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			config.ConfigFile.PoenskelistenLanguage = c.configured
+			user := testUserForSMTP()
+			user.Language = c.language
+			if err := c.send(user); err != nil {
+				t.Fatalf("send returned error: %v", err)
+			}
+			subject, body := decodeSentMail(t, srv.lastMessage())
+			if subject != c.subject {
+				t.Errorf("subject = %q, want %q", subject, c.subject)
+			}
+			for _, want := range c.bodyContent {
+				if !strings.Contains(body, want) {
+					t.Errorf("body lacks %q:\n%s", want, body)
+				}
+			}
+		})
 	}
 }

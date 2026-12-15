@@ -2,6 +2,7 @@ package middlewares
 
 import (
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/i18n"
 	"net/http"
 	"net/url"
 
@@ -28,11 +29,11 @@ func SameOrigin() gin.HandlerFunc {
 
 // SameOriginForm is SameOrigin for an endpoint a plain HTML form posts to,
 // such as the consent page: the browser shows the refusal as the page, so it
-// is plain text rather than JSON.
+// is plain text rather than JSON, in the language the browser's cookie names.
 func SameOriginForm() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		if !fromOwnPage(ctx) {
-			ctx.String(http.StatusForbidden, crossOriginMessage)
+			ctx.String(http.StatusForbidden, i18n.T(requestLanguage(ctx), crossOriginMessage))
 			ctx.Abort()
 			return
 		}
@@ -42,7 +43,18 @@ func SameOriginForm() gin.HandlerFunc {
 
 // crossOriginMessage covers sign-in, MFA, e-mail verification and consent
 // alike, so it names no single one of them.
-const crossOriginMessage = "Open Pønskelisten on the address it is set up on and try again."
+var crossOriginMessage = i18n.N("Open Pønskelisten on the address it is set up on and try again.")
+
+// requestLanguage is the language to answer a browser in: the one its
+// language cookie names, or the server's default. It is
+// controllers.RequestLanguage, which middlewares can't import.
+func requestLanguage(ctx *gin.Context) string {
+	value, err := ctx.Cookie(i18n.LanguageCookie)
+	if err != nil {
+		return config.DefaultLanguage()
+	}
+	return config.LanguageFor(value)
+}
 
 // fromOwnPage reports whether a request came from one of Pønskelisten's own
 // pages, or from a client that isn't a browser.

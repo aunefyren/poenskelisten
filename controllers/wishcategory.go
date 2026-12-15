@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -29,7 +30,7 @@ func ResolveWishCategoryForWish(wishlistID uuid.UUID, ownerID uuid.UUID, categor
 	// Inline creation / re-use by name takes precedence over a passed ID.
 	if categoryName != "" {
 		if len(categoryName) < 2 {
-			return nil, "The name of the category must be two or more letters.", nil
+			return nil, i18n.N("The name of the category must be two or more letters."), nil
 		}
 
 		stringMatch, requirements := utilities.ValidateTextCharacters(categoryName)
@@ -75,7 +76,7 @@ func ResolveWishCategoryForWish(wishlistID uuid.UUID, ownerID uuid.UUID, categor
 			return nil, "", err
 		}
 		if category == nil || category.WishlistID != wishlistID {
-			return nil, "The selected category does not belong to this wishlist.", nil
+			return nil, i18n.N("The selected category does not belong to this wishlist."), nil
 		}
 		return &category.ID, "", nil
 	}

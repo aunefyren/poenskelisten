@@ -46,11 +46,11 @@ function load_page(result) {
                     <div class="module">
                     
                         <div class="title">
-                            Groups
+                            ${t("Groups")}
                         </div>
 
                         <div class="text-body" style="text-align: center;">
-                            These are groups you either own or are member of. Groups allow people to share wishlists between eachother. You can create a new group at the bottom of this page.
+                            ${t("These are groups you either own or are member of. Groups allow people to share wishlists between each other. You can create a new group at the bottom of this page.")}
                         </div>
 
                     </div>
@@ -58,7 +58,7 @@ function load_page(result) {
                     <div class="module">
 
                         <div id="groups-title" class="title-two">
-                            My Groups:
+                            ${t("My Groups:")}
                         </div>
 
                         <div id="groups-box" class="groups">
@@ -68,14 +68,14 @@ function load_page(result) {
                         </div>
 
                         <div id="group-input" class="group-input">
-                            <button id="register-button" ${onClick('createGroup', String(user_id))} type="" href="/">Create group</button>
+                            <button id="register-button" ${onClick('createGroup', String(user_id))} type="" href="/">${t("Create group")}</button>
                         </div>
                     </div>
                 </div>
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Come together.';
+    document.getElementById('card-header').innerHTML = t("Come together.");
     clearResponse();
 
     if(result !== false) {
@@ -100,13 +100,13 @@ function get_groups(user_id){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -121,7 +121,7 @@ function get_groups(user_id){
             }
 
         } else {
-            info("Loading groups...");
+            info(t("Loading groups..."));
         }
     };
     xhttp.withCredentials = true;
@@ -146,7 +146,7 @@ function placeGroups(group_array, user_id) {
 
         html += '<div class="group">'
         
-        html += `<div class="group-title clickable underline" style="" ${onClick('navigateTo', `/groups/${group_array[i].id}`)} title="Go to group">`;
+        html += `<div class="group-title clickable underline" style="" ${onClick('navigateTo', `/groups/${group_array[i].id}`)} title="${t("Go to group")}">`;
         html += '<div class="profile-icon">'
         html += '<img class="icon-img " src="/assets/users.svg">'
         html += `</div>`
@@ -168,20 +168,20 @@ function placeGroups(group_array, user_id) {
         }
         members_string += ']'
 
-        html += `<div class="profile-icon clickable" ${onClick('groupMembers', String(group_array[i].id), String(user_id))} title="Configure members">`;
+        html += `<div class="profile-icon clickable" ${onClick('groupMembers', String(group_array[i].id), String(user_id))} title="${t("Configure members")}">`;
         html += '<img class="icon-img " src="/assets/user.svg">'
         html += '</div>'
 
-        html += `<div class="profile-icon clickable" ${onClick('showWishlistsInGroup', String(group_array[i].id), String(user_id))} title="Configure wishlists">`;
+        html += `<div class="profile-icon clickable" ${onClick('showWishlistsInGroup', String(group_array[i].id), String(user_id))} title="${t("Configure wishlists")}">`;
         html += '<img class="icon-img " src="/assets/list.svg">'
         html += '</div>'
 
         if(owner_id == user_id) {
-            html += `<div class="profile-icon clickable" ${onClick('editGroup', String(user_id), String(group_array[i].id))} title="Edit group">`;
+            html += `<div class="profile-icon clickable" ${onClick('editGroup', String(user_id), String(group_array[i].id))} title="${t("Edit group")}">`;
             html += '<img class="icon-img " src="/assets/edit.svg">'
             html += '</div>'
 
-            html += `<div class="profile-icon clickable" ${onClick('deleteGroup', String(group_array[i].id), String(user_id))} title="Delete group">`;
+            html += `<div class="profile-icon clickable" ${onClick('deleteGroup', String(group_array[i].id), String(user_id))} title="${t("Delete group")}">`;
             html += '<img class="icon-img " src="/assets/trash-2.svg">'
             html += '</div>'
         }
@@ -198,7 +198,7 @@ function placeGroups(group_array, user_id) {
     }
 
     if(group_array.length == 0) {
-        info("Looks like this list is empty... Maybe the group owner needs to add you to a group?");
+        info(t("Looks like this list is empty... Maybe the group owner needs to add you to a group?"));
 
         try {
             document.getElementById("loading-icon-wrapper").style.display = "none"
@@ -259,13 +259,13 @@ function get_users_group(group_id, owner_id, user_id, member_array){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 

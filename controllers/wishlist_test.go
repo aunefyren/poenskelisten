@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -3212,5 +3213,32 @@ func TestNotifyNewWishlistOwnerSendFailure(t *testing.T) {
 	notifyNewWishlistOwner(wishlist.ID, owner.ID, newOwner.ID)
 	if calls != 1 {
 		t.Errorf("send called %d times, want 1", calls)
+	}
+}
+
+// The refusal that names the groups is put together on the server, so it is
+// translated there, in the request's language.
+func TestAPITransferWishlistGroupsRefusalFollowsTheRequestLanguage(t *testing.T) {
+	setupControllersDB(t)
+	owner, newOwner, wishlist, _ := claimSetup(t)
+	shareAGroup(t, owner.ID, newOwner.ID)
+	familyGroup(t, owner, wishlist)
+
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+	ctx.Request = httptest.NewRequest("POST", "/api/auth/wishlists/"+wishlist.ID.String()+"/transfer", strings.NewReader(transferBody(newOwner.ID)))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Request.Header.Set("Authorization", authHeader(t, owner.ID, false))
+	ctx.Request.AddCookie(&http.Cookie{Name: LanguageCookie, Value: "en-GB"})
+	ctx.Params = wishlistTestParams(wishlist.ID)
+	APITransferWishlist(ctx)
+
+	var body map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := "THEY AREN'T IN EVERY ONE OF YOUR GROUPS THE WISHLIST IS SHARED WITH: Family. ADD THEM TO THOSE GROUPS, OR TAKE THE WISHLIST OUT OF THEM, FIRST."
+	if w.Code != 400 || body["error"] != want {
+		t.Errorf("status = %d, error = %v; want 400 and %q", w.Code, body["error"], want)
 	}
 }

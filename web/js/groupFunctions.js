@@ -6,12 +6,12 @@ function editGroup(user_id, group_id){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 editGroupTwo(user_id, group_id, result.group)
             }
@@ -31,18 +31,18 @@ function editGroupTwo(user_id, group_id, groupObject) {
     html += `
         <form action="" class="" ${onSubmit('updateGroup', String(group_id), String(user_id), String(groupObject.name))}>
                                 
-            <div class="title-two">Edit group</div>
+            <div class="title-two">${t("Edit group")}</div>
 
-            <label class="form-label" for="group_name">Name</label>
-            <input type="text" name="group_name" id="group_name" placeholder="Group name" value="${groupObject.name}" autocomplete="off" required />
+            <label class="form-label" for="group_name">${t("Name")}</label>
+            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" value="${groupObject.name}" autocomplete="off" required />
             
-            <label class="form-label" for="group_description">Description <span class="form-label-optional">(optional)</span></label>
-            <textarea name="group_description" id="group_description" placeholder="Group description" autocomplete="off">${groupObject.description}</textarea>
+            <label class="form-label" for="group_description">${t("Description")} <span class="form-label-optional">${t("(optional)")}</span></label>
+            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${groupObject.description}</textarea>
 
             <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
 
-            <button id="register-button" type="submit">Save group</button>
-            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+            <button id="register-button" type="submit">${t("Save group")}</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>
 
         </form>
     `;
@@ -63,7 +63,7 @@ function updateGroup(group_id, user_id, savedName) {
     var group_description = document.getElementById("group_description").value;
 
     if(group_title.trim() !== savedName && nameTooShort(group_title)) {
-        showFormError("group-form-error", "The name of the group must be five or more letters.");
+        showFormError("group-form-error", t("The name of the group must be five or more letters."));
         document.getElementById("group_name").focus();
         return false;
     }
@@ -83,15 +83,15 @@ function updateGroup(group_id, user_id, savedName) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                showFormError("group-form-error", "Could not reach API.");
+                showFormError("group-form-error", t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                showFormError("group-form-error", result.error);
+                showFormError("group-form-error", translateAPIMessage(result.error));
             } else {
                 toggleModal();
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 placeGroup(result.group, true);
             }
         }
@@ -113,12 +113,12 @@ function groupMembers(groupID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 groupMembersTwo(result.group, userID)
             }
@@ -134,11 +134,11 @@ function groupMembers(groupID, userID){
 
 function groupMembersTwo(groupObject, userID) {
     var html = '<div class="group-members" id="group_' + groupObject.id + '_members" style="">'
-    html += '<div class="text-body">Members in this group:</div>'
+    html += '<div class="text-body">' + t("Members in this group:") + '</div>'
     var ownerID = groupObject.owner.id;
 
     for(var j = 0; j < groupObject.members.length; j++) {
-        html += '<div class="group-member hoverable-opacity" title="Group member">'
+        html += '<div class="group-member hoverable-opacity" title="' + t("Group member") + '">'
 
         html += '<div class="group-title">';
 
@@ -155,15 +155,15 @@ function groupMembersTwo(groupObject, userID) {
         html += '</div>'
 
         if(ownerID == userID && groupObject.members[j].id !== userID) {
-            html += `<div class="profile-icon clickable" ${onClick('removeGroupMember', String(groupObject.id), String(groupObject.members[j].id), String(userID))} title="Remove member">`
+            html += `<div class="profile-icon clickable" ${onClick('removeGroupMember', String(groupObject.id), String(groupObject.members[j].id), String(userID))} title="${t("Remove member")}">`
             html += '<img class="icon-img " src="/assets/x.svg">'
             html += '</div>'
         } else if(groupObject.members[j].id == userID && ownerID !== userID){
-            html += `<div class="profile-icon clickable" ${onClick('leaveGroup', String(groupObject.id), String(userID))} title="Leave group">`;
+            html += `<div class="profile-icon clickable" ${onClick('leaveGroup', String(groupObject.id), String(userID))} title="${t("Leave group")}">`;
             html += '<img class="icon-img " src="/assets/log-out.svg">'
             html += '</div>'
         } else if(groupObject.members[j].id == ownerID) {
-            html += '<div class="profile-icon" title="Group owner">'
+            html += '<div class="profile-icon" title="' + t("Group owner") + '">'
             html += '<img class="icon-img " src="/assets/star.svg">'
             html += '</div>'
         }
@@ -174,7 +174,7 @@ function groupMembersTwo(groupObject, userID) {
 
     if(ownerID == userID) {
         html += '<div id="wishlist-input" class="wishlist-input">';
-        html += `<button id="register-button" ${onClick('getUsersForGroupMembers', String(groupObject.id), String(userID))} type="" href="/">Add members</button>`;
+        html += `<button id="register-button" ${onClick('getUsersForGroupMembers', String(groupObject.id), String(userID))} type="" href="/">${t("Add members")}</button>`;
         html += '</div>';
     }
 
@@ -193,12 +193,12 @@ function getUsersForGroupMembers(groupID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 getUsersForGroupMembersTwo(result.users, groupID, userID)
             }
@@ -232,14 +232,14 @@ function getUsersForGroupMembersTwo(usersArray, groupID, userID) {
     userListIDHTML += '</datalist>'
 
     var html = `
-        <div class="profile-icon clickable top-left-button" ${onClick('groupMembers', String(groupID), String(userID))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('groupMembers', String(groupID), String(userID))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberMail" style="">Add members:</label><br>
+        <label for="newMemberMail" style="">${t("Add members:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="Ola Nordmann" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
-            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="${t("Ola Nordmann")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
+            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -251,7 +251,7 @@ function getUsersForGroupMembersTwo(usersArray, groupID, userID) {
         </div>
 
         <form action="" class="" ${onSubmit('addGroupMembers', String(groupID), String(userID))}>   
-            <button id="register-button" type="submit" href="/">Save</button>
+            <button id="register-button" type="submit" href="/">${t("Save")}</button>
         </form>
     `;
 
@@ -263,7 +263,7 @@ function addGroupMembers(groupID, userID) {
     var newMembersDivChildren = document.getElementById("newMembers").children
 
     if(newMembersDivChildren.length == 0) {
-        alert("No members added :(");
+        alert(t("No members added :("));
         return;
     }
 
@@ -284,12 +284,12 @@ function addGroupMembers(groupID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 groupMembers(groupID, userID);
             }
@@ -304,7 +304,7 @@ function addGroupMembers(groupID, userID) {
 }
 
 function removeGroupMember(group_id, member_id, user_id) {
-    if(!confirm("Are you sure you want to remove this member?")) {
+    if(!confirm(t("Are you sure you want to remove this member?"))) {
         return;
     }
 
@@ -322,12 +322,12 @@ function removeGroupMember(group_id, member_id, user_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 groupMembers(group_id, user_id);
             }
@@ -343,7 +343,7 @@ function removeGroupMember(group_id, member_id, user_id) {
 }
 
 function leaveGroup(group_id, user_id) {
-    if(!confirm("Are you sure you want to leave this group?")) {
+    if(!confirm(t("Are you sure you want to leave this group?"))) {
         return;
     }
 
@@ -354,12 +354,12 @@ function leaveGroup(group_id, user_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 window.location.href = "/groups";
             }
@@ -374,7 +374,7 @@ function leaveGroup(group_id, user_id) {
 }
 
 function deleteGroup(group_id, user_id) {
-    if(!confirm("Are you sure you want to delete this group?")) {
+    if(!confirm(t("Are you sure you want to delete this group?"))) {
         return;
     }
 
@@ -385,17 +385,17 @@ function deleteGroup(group_id, user_id) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 removeGroup(group_id, user_id);
             }
         } else {
-            info("Deleting group...");
+            info(t("Deleting group..."));
         }
     };
     xhttp.withCredentials = true;
@@ -423,21 +423,21 @@ function createGroup(userID, groupObjectBase64) {
 
     html += `
         <form action="" class="" ${onSubmit('createGroupTwo', String(userID), String(groupObjectBase64))}>  
-            <div class="title-two">Create group</div>
+            <div class="title-two">${t("Create group")}</div>
 
-            <label class="form-label" for="group_name">Name</label>
-            <input type="text" name="group_name" id="group_name" placeholder="Group name" autocomplete="off" value="${groupObject.name}" required />
+            <label class="form-label" for="group_name">${t("Name")}</label>
+            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" autocomplete="off" value="${groupObject.name}" required />
             
-            <label class="form-label" for="group_description">Description <span class="form-label-optional">(optional)</span></label>
-            <textarea name="group_description" id="group_description" placeholder="Group description" autocomplete="off">${groupObject.description}</textarea>
+            <label class="form-label" for="group_description">${t("Description")} <span class="form-label-optional">${t("(optional)")}</span></label>
+            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${groupObject.description}</textarea>
 
             <div id="newMembers" class="newMembers">
             </div>
 
             <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
 
-            <button id="register-button" type="submit">Next</button>
-            <button type="button" class="button-secondary" data-on-click="toggleModal">Cancel</button>
+            <button id="register-button" type="submit">${t("Next")}</button>
+            <button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>
         </form>
     `;
 
@@ -460,7 +460,7 @@ function createGroupTwo(userID, groupObjectBase64){
         groupObject.description = groupDescription
 
         if(nameTooShort(groupName)) {
-            showFormError("group-form-error", "The name of the group must be five or more letters.");
+            showFormError("group-form-error", t("The name of the group must be five or more letters."));
             document.getElementById("group_name").focus();
             return
         }
@@ -477,12 +477,12 @@ function createGroupTwo(userID, groupObjectBase64){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                showFormError("group-form-error", "Could not reach API.");
+                showFormError("group-form-error", t("Could not reach API."));
                 return;
             }
 
             if(result.error) {
-                showFormError("group-form-error", result.error);
+                showFormError("group-form-error", translateAPIMessage(result.error));
             } else {
                 createGroupThree(result.users, userID, groupObjectBase64)
             }
@@ -522,14 +522,14 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createGroup', String(userID), String(groupObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('createGroup', String(userID), String(groupObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberMail" style="">Add group members:</label><br>
+        <label for="newMemberMail" style="">${t("Add group members:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="Ola Nordmann" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
-            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberMail" id="newMemberMail" list="userList" placeholder="${t("Ola Nordmann")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
+            <div class="profile-icon clickable" data-on-click="addUserToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -541,7 +541,7 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
         </div>
 
         <form action="" class="" ${onSubmit('createGroupFour', String(userID), String(groupObjectBase64))}>
-            <button id="register-button" type="submit" href="/">Next</button>
+            <button id="register-button" type="submit" href="/">${t("Next")}</button>
         </form>
     `;
 
@@ -592,12 +592,12 @@ function createGroupFour(userID, groupObjectBase64){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 createGroupFive(result.wishlists, userID, groupObjectBase64)
             }
@@ -627,14 +627,14 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createGroupTwo', String(userID), String(groupObjectBase64))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('createGroupTwo', String(userID), String(groupObjectBase64))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberID" style="">Add your wishlists to your new group:</label><br>
+        <label for="newMemberID" style="">${t("Add your wishlists to your new group:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="My cool wishlist" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
-            <div class="profile-icon clickable" data-on-click="addWishlistToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="${t("My cool wishlist")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
+            <div class="profile-icon clickable" data-on-click="addWishlistToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -647,7 +647,7 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
 
         <form action="" class="" ${onSubmit('createGroupSix', String(userID), String(groupObjectBase64))}>
             <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
-            <button id="register-button" type="submit" href="/">Create group</button>
+            <button id="register-button" type="submit" href="/">${t("Create group")}</button>
         </form>
     `;
 
@@ -707,17 +707,17 @@ function createGroupSix(userID, groupObjectBase64) {
 
             if(result.error) {
                 if(!modalIsOpen()) {
-                    error(result.error);
+                    error(translateAPIMessage(result.error));
                 } else if(isNameError(result)) {
                     // Fixed on the name step: go back to it, with what was
                     // entered.
                     createGroup(userID, toBASE64(JSON.stringify(groupObject)));
-                    showFormError("group-form-error", result.error);
+                    showFormError("group-form-error", translateAPIMessage(result.error));
                 } else {
-                    showFormError("group-form-error", result.error);
+                    showFormError("group-form-error", translateAPIMessage(result.error));
                 }
             } else {
-                success(result.message);
+                success(translateAPIMessage(result.message));
                 groups = result.groups;
                 placeGroups(groups, userID);
             }
@@ -747,7 +747,7 @@ function addWishlistToSelection() {
     }
 
     if(!newMemberID || newMemberID == "") {
-        alert("Invalid wishlist")
+        alert(t("Invalid wishlist"))
         return;
     }
 
@@ -770,7 +770,7 @@ function addWishlistToSelection() {
     }
 
     var html = `
-        <div class="group-member hoverable-opacity" title="Wishlist" id="newMember-${newMemberID}">
+        <div class="group-member hoverable-opacity" title="${t("Wishlist")}" id="newMember-${newMemberID}">
             <input type="hidden" id="newMember-value" value="${newMemberID}">
             <input type="hidden" id="newMember-name" value="${newMemberName}">
 
@@ -784,7 +784,7 @@ function addWishlistToSelection() {
                 </div>
             </div>
 
-            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="Remove wishlist">
+            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="${t("Remove wishlist")}">
                 <img class="icon-img " src="/assets/x.svg">
             </div>
         </div>
@@ -802,12 +802,12 @@ function showWishlistsInGroup(groupID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistsInGroupTwo(result.wishlists, userID, groupID)
             }
@@ -823,12 +823,12 @@ function showWishlistsInGroup(groupID, userID){
 
 function showWishlistsInGroupTwo(wishlistArray, userID, groupID) {
     var html = '<div class="group-members" id="group_' + groupID + '_members" style="">'
-    html += '<div class="text-body">The wishlists present in this group:</div>'
+    html += '<div class="text-body">' + t("The wishlists present in this group:") + '</div>'
 
     if(wishlistArray.length > 0) {
         for(var j = 0; j < wishlistArray.length; j++) {
             html += `
-                <div class="group-member hoverable-opacity" title="Wishlist">
+                <div class="group-member hoverable-opacity" title="${t("Wishlist")}">
                     <div class="group-title">
                         <div class="profile-icon" id="group_member_image_${wishlistArray[j].id}">
                             <img class="icon-img " src="/assets/list.svg">
@@ -838,18 +838,18 @@ function showWishlistsInGroupTwo(wishlistArray, userID, groupID) {
                             ${wishlistArray[j].name}
                         </div>
                     </div>
-                    <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistArray[j].id), String(groupID), String(userID))} title="Remove wishlist from group">
+                    <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistArray[j].id), String(groupID), String(userID))} title="${t("Remove wishlist from group")}">
                         <img class="icon-img " src="/assets/x.svg">
                     </div>
                 </div>
             `;
         }
     } else {
-        html += `None :(`;
+        html += t("None :(");
     }
     html += `
         <div id="wishlist-input" class="wishlist-input">
-            <button id="register-button" ${onClick('addWishlistToGroup', String(groupID), String(userID))} type="" href="/">Add wishlist to group</button>
+            <button id="register-button" ${onClick('addWishlistToGroup', String(groupID), String(userID))} type="" href="/">${t("Add wishlist to group")}</button>
         </div>
     `;
 
@@ -864,12 +864,12 @@ function addWishlistToGroup(groupID, userID){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 addWishlistToGroupTwo(result.wishlists, userID, groupID)
             }
@@ -899,14 +899,14 @@ function addWishlistToGroupTwo(wishlistArray, userID, groupID) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistsInGroup', String(groupID), String(userID))} title="Go back" style="">
+        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistsInGroup', String(groupID), String(userID))} title="${t("Go back")}" style="">
             <img class="icon-img" src="/assets/arrow-left.svg">
         </div>
 
-        <label for="newMemberID" style="">Add your wishlists to the group:</label><br>
+        <label for="newMemberID" style="">${t("Add your wishlists to the group:")}</label><br>
         <div class="addNewMemberButtons">
-            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="My cool wishlist" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
-            <div class="profile-icon clickable" data-on-click="addWishlistToSelection" title="Add member" style="margin: 0 1em 0 0;">
+            <input type="text" name="newMemberID" id="newMemberID" list="userList" placeholder="${t("My cool wishlist")}" value="" autocomplete="off" style="margin: 1em 0.5em 1em 1em;" />
+            <div class="profile-icon clickable" data-on-click="addWishlistToSelection" title="${t("Add member")}" style="margin: 0 1em 0 0;">
                 <img class="icon-img" src="/assets/plus.svg">
             </div>
         </div>
@@ -918,7 +918,7 @@ function addWishlistToGroupTwo(wishlistArray, userID, groupID) {
         </div>
 
         <form action="" class="" ${onSubmit('addWishlistToGroupThree', String(groupID), String(userID))}>
-            <button id="register-button" type="submit" href="/">Add to group</button>
+            <button id="register-button" type="submit" href="/">${t("Add to group")}</button>
         </form>
     `;
 
@@ -935,7 +935,7 @@ function addWishlistToGroupThree(groupID, userID) {
     }
 
     if(selectedWishlists.length < 1) {
-        alert("You must provide one or more wishlists.")
+        alert(t("You must provide one or more wishlists."))
         return;
     }
 
@@ -952,12 +952,12 @@ function addWishlistToGroupThree(groupID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistsInGroup(groupID, userID);
             }
@@ -972,7 +972,7 @@ function addWishlistToGroupThree(groupID, userID) {
 }
 
 function removeWishlistFromGroup(wishlistID, groupID, userID) {
-    if(!confirm("Are you sure you want to remove your wishlist from this group?")) {
+    if(!confirm(t("Are you sure you want to remove your wishlist from this group?"))) {
         return;
     }
     var form_obj = { 
@@ -987,12 +987,12 @@ function removeWishlistFromGroup(wishlistID, groupID, userID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 showWishlistsInGroup(groupID, userID);
             }

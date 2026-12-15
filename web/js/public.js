@@ -69,7 +69,7 @@ function load_page(result) {
             <div class="module">
 
                 <div id="wishlists-title" class="title">
-                    Wishes:
+                    ${t("Wishes:")}
                 </div>
 
                 <div id="wish-sort-controls" class="wish-sort-controls"></div>
@@ -86,7 +86,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'A wishlist shared with you!';
+    document.getElementById('card-header').innerHTML = t("A wishlist shared with you!");
     clearResponse();
 
     if(result !== false) {
@@ -108,13 +108,13 @@ function getPublicWishlist(wishlist_hash){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -148,17 +148,17 @@ function placeWishlist(wishlist_object) {
 
     document.getElementById("wishlist-title").innerHTML = wishlist_object.name
     document.getElementById("wishlist-description").innerHTML = wishlist_object.description
-    document.getElementById("wishlist-info").innerHTML += "<br>By: " + wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name + "."
+    document.getElementById("wishlist-info").innerHTML += "<br>" + t("By: {name}.", {name: escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name)})
 
     try {
         
         var expiration = new Date(Date.parse(wishlist_object.date));
-        expiration_string = expiration.toLocaleDateString();
+        expiration_string = expiration.toLocaleDateString(dateLocale());
 
         if(wishlist_object.expires) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Expires: " + expiration_string
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Expires: {date}", {date: expiration_string})
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Does not expire."
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Does not expire.")
         }
 
         var box = document.getElementById("wishlist-info-box")
@@ -167,21 +167,21 @@ function placeWishlist(wishlist_object) {
         document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_expires}', wishlist_object.expires)
 
         if(wishlist_object.claimable) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishes are claimable.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishes are claimable.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_claimable}', "true");
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishes are not claimable.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishes are not claimable.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_claimable}', "false");
         }
 
         if(wishlist_object.public) {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishlist is public to users without accounts.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishlist is public to users without accounts.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_public}', "true");
         } else {
-            document.getElementById("wishlist-info").innerHTML += "<br>Wishlist is private to shared groups.";
+            document.getElementById("wishlist-info").innerHTML += "<br>" + t("Wishlist is private to shared groups.");
             box = document.getElementById("wishlist-info-box")
             document.getElementById("wishlist-info-box").innerHTML = box.innerHTML.replace('{wishlist_public}', "false");
         }
@@ -231,7 +231,7 @@ function placeWishes(wishes_array, wishlist_id, group_id, user_id) {
     var html = placeWishesGrouped(wishes_array, renderWishList);
 
     if(wishes_array.length == 0) {
-        info("Looks like this wishlist is empty...");
+        info(t("Looks like this wishlist is empty..."));
 
         try {
             document.getElementById("loading-icon-wrapper").style.display = "none"
@@ -290,7 +290,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
             currency_string = " " + currency_string;
         }
 
-        html += '<div class="wish-price unselectable" title="Price">'
+        html += '<div class="wish-price unselectable" title="' + t("Price") + '">'
         html += wish_object.price + currency_string
         html += '</div>'
     }
@@ -300,7 +300,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     html += '<div class="profile">'
 
     if(wish_object.note !== "" || wish_object.image) {
-        html += `<div class="profile-icon clickable" ${onClick('toggle_wish', String(wish_object.id))} title="Expandable">`;
+        html += `<div class="profile-icon clickable" ${onClick('toggle_wish', String(wish_object.id))} title="${t("Expandable")}">`;
 
         if(wish_object.image) {
             html += '<img id="wish_' + wish_object.id + '_arrow" class="icon-img " src="/assets/chevron-down.svg">'
@@ -312,7 +312,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     }
 
     if(wish_object.url !== "") {
-        html += `<div class="profile-icon clickable" ${onClick('openExternalURL', wish_object.url)} title="Go to webpage">`
+        html += `<div class="profile-icon clickable" ${onClick('openExternalURL', wish_object.url)} title="${t("Go to webpage")}">`
         html += '<img class="icon-img " src="/assets/link.svg">'
         html += '</div>'
     }
@@ -323,17 +323,17 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     } else if(wish_object.wishclaim.length > 0 && wish_object.wish_claimable) {
         for(var j = 0; j < wish_object.wishclaim.length; j++) {
             if(user_id !== wish_object.wishclaim[j].user.id) {
-                html += '<div class="profile-icon" title="Claimed by ' + wish_object.wishclaim[j].user.first_name + ' ' + wish_object.wishclaim[j].user.last_name + '">'
+                html += '<div class="profile-icon" title="' + t("Claimed by {name}", {name: escapeHTML(wish_object.wishclaim[j].user.first_name + ' ' + wish_object.wishclaim[j].user.last_name)}) + '">'
                 html += '<img class="icon-img " src="/assets/lock.svg">'
                 html += '</div>'
             } else {
-                html += '<div class="profile-icon clickable" title="Claimed by you, click to unclaim.">'
+                html += '<div class="profile-icon clickable" title="' + t("Claimed by you, click to unclaim.") + '">'
                 html += `<img class="icon-img " src="/assets/unlock.svg" ${onClick('unclaim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))})>`;
                 html += '</div>'
             }
         }
     } else if(wish_object.wish_claimable) {
-        html += `<div class="profile-icon clickable" title="Claim this gift" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
+        html += `<div class="profile-icon clickable" title="${t("Claim this gift")}" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/check.svg">'
         html += '</div>'
     }
@@ -343,9 +343,9 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
 
     if(wish_object.image) {
         var imageOnlyClass = wish_object.note === "" ? " image-only" : "";
-        html += '<div class="wish-note expanded' + imageOnlyClass + '" style="display: grid !important;" id="wish_' + wish_object.id + '_note" title="Note">'
+        html += '<div class="wish-note expanded' + imageOnlyClass + '" style="display: grid !important;" id="wish_' + wish_object.id + '_note" title="' + t("Note") + '">'
     } else {
-        html += '<div class="wish-note collapsed" id="wish_' + wish_object.id + '_note" title="Note">'
+        html += '<div class="wish-note collapsed" id="wish_' + wish_object.id + '_note" title="' + t("Note") + '">'
     }
 
     if(wish_object.image) {
@@ -402,7 +402,7 @@ function GetWishImage(wishID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
 
                 // Disable modal
                 document.getElementById("myModal").style.display = "none";
@@ -412,7 +412,7 @@ function GetWishImage(wishID) {
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
                 document.getElementById("myModal").style.display = "none";
 
             } else {
@@ -451,13 +451,13 @@ function GetWishImageThumbail(wishID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 

@@ -4,7 +4,7 @@
 var ignoreNav = document.getElementById('nav');
 var jwt;
 var admin = false;
-info('Loading...');
+info(t("Loading..."));
 showLoggedOutMenu();
 jwt = "";
 get_login(jwt);

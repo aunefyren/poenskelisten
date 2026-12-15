@@ -3,6 +3,7 @@ package controllers
 import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/oidcprovider"
 	"aunefyren/poenskelisten/utilities"
@@ -49,20 +50,20 @@ func OIDCLogin(ctx *gin.Context) {
 	client, err := oidcprovider.Get()
 	if err != nil {
 		logger.Log.Error("OIDC login requested but not available. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on is not available.")
+		redirectLoginError(ctx, i18n.N("Single sign-on is not available."))
 		return
 	}
 
 	state, err := randomToken()
 	if err != nil {
 		logger.Log.Error("Failed to generate OIDC state. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed to start.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed to start."))
 		return
 	}
 	nonce, err := randomToken()
 	if err != nil {
 		logger.Log.Error("Failed to generate OIDC nonce. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed to start.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed to start."))
 		return
 	}
 
@@ -80,7 +81,7 @@ func OIDCCallback(ctx *gin.Context) {
 	client, err := oidcprovider.Get()
 	if err != nil {
 		logger.Log.Error("OIDC callback but provider unavailable. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on is not available.")
+		redirectLoginError(ctx, i18n.N("Single sign-on is not available."))
 		return
 	}
 
@@ -89,35 +90,35 @@ func OIDCCallback(ctx *gin.Context) {
 	stateCookie, _ := ctx.Cookie(oidcStateCookie)
 	if stateParam == "" || stateCookie == "" || stateParam != stateCookie {
 		logger.Log.Error("OIDC callback state mismatch.")
-		redirectLoginError(ctx, "Single sign-on failed. Please try again.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed. Please try again."))
 		return
 	}
 
 	code := ctx.Query("code")
 	if code == "" {
 		logger.Log.Error("OIDC callback missing code. Provider error: " + ctx.Query("error"))
-		redirectLoginError(ctx, "Single sign-on was cancelled or failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on was cancelled or failed."))
 		return
 	}
 
 	oauth2Token, err := client.OAuth2Config.Exchange(context.Background(), code)
 	if err != nil {
 		logger.Log.Error("OIDC code exchange failed. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed."))
 		return
 	}
 
 	rawIDToken, ok := oauth2Token.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {
 		logger.Log.Error("OIDC token response missing id_token.")
-		redirectLoginError(ctx, "Single sign-on failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed."))
 		return
 	}
 
 	idToken, err := client.Verifier.Verify(context.Background(), rawIDToken)
 	if err != nil {
 		logger.Log.Error("OIDC ID token verification failed. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed."))
 		return
 	}
 
@@ -125,14 +126,14 @@ func OIDCCallback(ctx *gin.Context) {
 	nonceCookie, _ := ctx.Cookie(oidcNonceCookie)
 	if idToken.Nonce == "" || idToken.Nonce != nonceCookie {
 		logger.Log.Error("OIDC nonce mismatch.")
-		redirectLoginError(ctx, "Single sign-on failed. Please try again.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed. Please try again."))
 		return
 	}
 
 	var claims oidcClaims
 	if err := idToken.Claims(&claims); err != nil {
 		logger.Log.Error("Failed to parse OIDC claims. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed."))
 		return
 	}
 
@@ -157,6 +158,9 @@ func OIDCCallback(ctx *gin.Context) {
 		lastName,
 		claims.EmailVerified,
 		config.ConfigFile.OIDCAutoCreateUsers,
+		// A new account keeps the language this browser picked, as at
+		// registration.
+		newAccountLanguage(ctx),
 	)
 	if err != nil {
 		logger.Log.Error("Failed to resolve OIDC user. Error: " + err.Error())
@@ -168,7 +172,7 @@ func OIDCCallback(ctx *gin.Context) {
 	// authorization flow (on load) to obtain tokens.
 	if err := issueSSOSession(ctx, user); err != nil {
 		logger.Log.Error("Failed to issue session after OIDC login. Error: " + err.Error())
-		redirectLoginError(ctx, "Single sign-on failed.")
+		redirectLoginError(ctx, i18n.N("Single sign-on failed."))
 		return
 	}
 
@@ -274,13 +278,13 @@ func cleanProviderName(text string) string {
 func oidcResolveErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, database.ErrOIDCEmailNotVerified):
-		return "Your identity provider has not verified your email address."
+		return i18n.N("Your identity provider has not verified your email address.")
 	case errors.Is(err, database.ErrOIDCUserNotFound):
-		return "No account is linked to this login. Please contact an administrator."
+		return i18n.N("No account is linked to this login. Please contact an administrator.")
 	case errors.Is(err, database.ErrOIDCNoEmail):
-		return "Your identity provider did not share an email address."
+		return i18n.N("Your identity provider did not share an email address.")
 	default:
-		return "Single sign-on failed."
+		return i18n.N("Single sign-on failed.")
 	}
 }
 
@@ -327,6 +331,9 @@ func clearFlowCookie(ctx *gin.Context, name string) {
 	ctx.SetCookie(name, "", -1, "/", "", cookieSecure(ctx), true)
 }
 
+// redirectLoginError sends the browser to the login page with message, which
+// stays English in the URL: the login page translates it (callers mark it
+// with i18n.N).
 func redirectLoginError(ctx *gin.Context, message string) {
 	// Cookies must be cleared before Redirect is called: gin finalizes response
 	// headers at that point, so a deferred SetCookie afterwards is too late.

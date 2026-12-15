@@ -358,18 +358,45 @@ func GetAdminUser(userID uuid.UUID) (models.AdminUser, error) {
 // (the last TOTP step used and the pending sign-in challenge): the record was
 // read earlier, and writing those back could undo a code or challenge used
 // in between, making it usable again. They change only through their own
-// conditional updates in mfa.go.
+// conditional updates in mfa.go. The language is left out for the same
+// reason: it changes only through SetUserLanguage, and a record read before
+// the user switched language would otherwise switch it back.
 func UpdateUserInDB(userOriginal models.User) (user models.User, err error) {
 	err = nil
 	user = userOriginal
 
-	record := Instance.Omit("mfa_last_step", "mfa_challenge_id").Save(&user)
+	record := Instance.Omit("mfa_last_step", "mfa_challenge_id", "language").Save(&user)
 
 	if record.Error != nil {
 		return user, record.Error
 	}
 
 	return
+}
+
+// SetUserLanguage saves the interface language an enabled user chose; ""
+// goes back to the server's default. ErrUserNotFound means no enabled user
+// has that ID.
+func SetUserLanguage(userID uuid.UUID, language string) error {
+	record := Instance.Model(&models.User{}).
+		Where("users.id = ? AND users.enabled = ?", userID, true).
+		Update("language", language)
+	if record.Error != nil {
+		return record.Error
+	}
+	if record.RowsAffected == 0 {
+		// MySQL counts only the rows it changed, so an update that leaves
+		// the row as it was (same language, within the same second) affects
+		// none; tell that apart from a missing user.
+		var count int64
+		if err := Instance.Model(&models.User{}).Where("users.id = ? AND users.enabled = ?", userID, true).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrUserNotFound
+		}
+	}
+	return nil
 }
 
 func CreateUserInDB(userRequest models.User) (user models.User, err error) {

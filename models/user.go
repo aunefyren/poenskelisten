@@ -42,6 +42,12 @@ type User struct {
 	OIDCIssuer  *string `json:"-"`
 	AuthSource  *string `json:"auth_source"`
 
+	// Language is the interface language the user chose (a catalog tag, see
+	// the i18n package), or empty to follow the server's default. It drives
+	// the e-mails sent to them, and the frontend brings the browser's
+	// language cookie in line with it.
+	Language string `json:"language" gorm:"type:varchar(35)"`
+
 	// SessionsInvalidatedAt is a global logout marker: SSO login-state tokens and
 	// access tokens issued before this instant are rejected. Set by "sign out
 	// everywhere" and admin session revocation.
@@ -92,6 +98,12 @@ type UserUpdateRequest struct {
 // A pointer, so a body without the field is refused rather than read as false.
 type UserAdminRequest struct {
 	Admin *bool `json:"admin"`
+}
+
+// UserLanguageRequest sets the interface language a user chose; an empty
+// language goes back to the server's default.
+type UserLanguageRequest struct {
+	Language string `json:"language" sanitize:"trim"`
 }
 
 type UserUpdatePasswordRequest struct {

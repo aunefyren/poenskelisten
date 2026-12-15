@@ -21,6 +21,7 @@ type ConfigStruct struct {
 	PoenskelistenCurrency       string `json:"poenskelisten_currency"`
 	PoenskelistenCurrencyPad    bool   `json:"poenskelisten_currency_pad"`
 	PoenskelistenCurrencyLeft   bool   `json:"poenskelisten_currency_left"`
+	PoenskelistenLanguage       string `json:"poenskelisten_language"`
 	PoenskelistenEnvironment    string `json:"poenskelisten_environment"`
 	PoenskelistenTestEmail      string `json:"poenskelisten_test_email"`
 	PoenskelistenLogLevel       string `json:"poenskelisten_log_level"`

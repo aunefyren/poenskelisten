@@ -74,8 +74,10 @@ func linkUserOIDC(userID uuid.UUID, issuer string, subject string) error {
 }
 
 // createOIDCUser provisions a new account for an OIDC identity. The account is
-// created pre-verified (the IdP vouched for the email) with no local password.
-func createOIDCUser(issuer string, subject string, email string, firstName string, lastName string) (models.User, error) {
+// created pre-verified (the IdP vouched for the email) with no local password,
+// in language, the one the browser used ("" for the server's default), as a
+// locally registered account is.
+func createOIDCUser(issuer string, subject string, email string, firstName string, lastName string, language string) (models.User, error) {
 	trueVar := true
 	authSource := models.AuthSourceOIDC
 	// Stored lowercased like a locally registered address.
@@ -90,6 +92,7 @@ func createOIDCUser(issuer string, subject string, email string, firstName strin
 		OIDCIssuer:  &issuer,
 		OIDCSubject: &subject,
 		AuthSource:  &authSource,
+		Language:    language,
 	}
 	user.ID = uuid.New()
 
@@ -115,8 +118,9 @@ func createOIDCUser(issuer string, subject string, email string, firstName strin
 //  1. Match by issuer+subject (already linked) → log in.
 //  2. Else match by email, but only link when the email is verified.
 //  3. Else create a new account, but only when auto-create is enabled and the
-//     email is verified.
-func ResolveOIDCUser(issuer string, subject string, email string, firstName string, lastName string, emailVerified bool, autoCreate bool) (models.User, error) {
+//     email is verified. It gets language, the browser's language ("" for
+//     the server's default).
+func ResolveOIDCUser(issuer string, subject string, email string, firstName string, lastName string, emailVerified bool, autoCreate bool, language string) (models.User, error) {
 	// 1. Already linked by subject.
 	if user, found, err := GetUserByOIDCSubject(issuer, subject); err != nil {
 		return models.User{}, err
@@ -152,5 +156,5 @@ func ResolveOIDCUser(issuer string, subject string, email string, firstName stri
 	if !emailVerified {
 		return models.User{}, ErrOIDCEmailNotVerified
 	}
-	return createOIDCUser(issuer, subject, email, firstName, lastName)
+	return createOIDCUser(issuer, subject, email, firstName, lastName, language)
 }

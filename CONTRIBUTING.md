@@ -21,6 +21,10 @@ Thanks for wanting to help. Bug reports, feature ideas and pull requests are all
 - Link the issue the PR addresses, if there is one.
 - Update the docs your change affects: `README.md` for anything users or admins see (config options, MCP tools, features).
 
+## Translations
+
+Adding a language or improving a translation takes no Go: it is one flat i18next JSON file in `i18n/locales/`, plus the language's name in `i18n/languages.json`. [`docs/translations.md`](docs/translations.md) explains how, and what the checks expect.
+
 ## Code
 
 Read [`docs/development.md`](docs/development.md) before writing code. It covers the conventions this repo expects, most importantly:

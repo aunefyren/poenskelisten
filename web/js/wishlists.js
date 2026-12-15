@@ -43,11 +43,11 @@ function load_page(result) {
                     <div class="module">
                     
                         <div class="title">
-                            Wishlists
+                            ${t("Wishlists")}
                         </div>
 
                         <div class="text-body" style="text-align: center;">
-                            These are wishlists where you are an owner or collaborator. You can add different wishlists to different groups, allowing others to see your wishes. At the bottom of this page you can create a new wishlist. Make sure to add it to a group afterward.
+                            ${t("These are wishlists where you are an owner or collaborator. You can add different wishlists to different groups, allowing others to see your wishes. At the bottom of this page you can create a new wishlist. Make sure to add it to a group afterward.")}
                         </div>
 
                     </div>
@@ -55,12 +55,12 @@ function load_page(result) {
                     <div class="module">
 
                         <div id="wishlists-title" class="title-two">
-                            My Wishlists:
+                            ${t("My Wishlists:")}
                         </div>
 
                         <div class="profile-icon top-left-button" style="">
-                            <input class="clickable" data-on-click="toggleExpiredWishlists" title="Toggle showing expired wishlists" style="" type="checkbox" id="toggle_expired_wishlists" name="toggle_expired_wishlists" value="confirm">
-                            <label for="toggle_expired_wishlists" style="" class="clickable">Show expired wishlists</label><br>
+                            <input class="clickable" data-on-click="toggleExpiredWishlists" title="${t("Toggle showing expired wishlists")}" style="" type="checkbox" id="toggle_expired_wishlists" name="toggle_expired_wishlists" value="confirm">
+                            <label for="toggle_expired_wishlists" style="" class="clickable">${t("Show expired wishlists")}</label><br>
                         </div>
 
                         <div id="wishlists-box" class="wishlists">
@@ -70,7 +70,7 @@ function load_page(result) {
                         </div>
 
                         <div id="wishlist-input" class="wishlist-input">
-                            <button id="register-button" ${onClick('createNewWishlist', false, String(user_id))} type="" href="/">Create wishlist</button>
+                            <button id="register-button" ${onClick('createNewWishlist', false, String(user_id))} type="" href="/">${t("Create wishlist")}</button>
                         </div>
       
                     </div>
@@ -79,7 +79,7 @@ function load_page(result) {
     `;
 
     document.getElementById('content').innerHTML = html;
-    document.getElementById('card-header').innerHTML = 'Lists...';
+    document.getElementById('card-header').innerHTML = t("Lists...");
     clearResponse();
 
     if(result !== false) {
@@ -100,19 +100,19 @@ function get_wishlists(user_id){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 clearResponse();
                 wishlists = result.wishlists;
                 placeWishlists(wishlists, user_id, false);
             }
         } else {
-            info("Loading wishlists...");
+            info(t("Loading wishlists..."));
         }
     };
     xhttp.withCredentials = true;
@@ -166,8 +166,8 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
 
         if(wishlists_array[i].wish_updated_at) {
             html += `
-                <div class="unselectable wish-updatedat" title="Updated at">
-                    <div class="wish-updatedat-text">Updated at:</div>
+                <div class="unselectable wish-updatedat" title="${t("Updated at")}">
+                    <div class="wish-updatedat-text">${t("Updated at:")}</div>
                     <div class="wish-updatedat-date" id="wishlistUpdatedAt-${wishlists_array[i].id}">
                         ${wishUpdatedAtString}
                     </div>
@@ -175,14 +175,14 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
             `;
         }
         
-        html += `<div class="wishlist-title clickable underline" ${onClick('navigateTo', `/wishlists/${wishlists_array[i].id}`)} title="Go to wishlist">`;
+        html += `<div class="wishlist-title clickable underline" ${onClick('navigateTo', `/wishlists/${wishlists_array[i].id}`)} title="${t("Go to wishlist")}">`;
         html += '<div class="profile-icon">'
         html += '<img class="icon-img" src="/assets/list.svg">'
         html += `</div><b id="wishlistName-${wishlists_array[i].id}">`
         html += wishlists_array[i].name
         html += '</b></div>'
 
-        html += '<div class="profile" title="Wishlist owner">'
+        html += '<div class="profile" title="' + t("Wishlist owner") + '">'
 
         html += '<div class="profile-wrapper">'
 
@@ -200,25 +200,25 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
         html += '<div class="icons-wrapper">'
 
         html += `
-            <div class="profile-icon clickable" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlists_array[i].id), String(user_id))} title="Wishlist collaborators">
+            <div class="profile-icon clickable" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlists_array[i].id), String(user_id))} title="${t("Wishlist collaborators")}">
                 <img class="icon-img " src="/assets/smile.svg">
             </div>
         `;
 
         html += `
-            <div class="profile-icon clickable" ${onClick('showGroupsInWishlist', String(wishlists_array[i].id), String(user_id))} title="Wishlist groups">
+            <div class="profile-icon clickable" ${onClick('showGroupsInWishlist', String(wishlists_array[i].id), String(user_id))} title="${t("Wishlist groups")}">
                 <img class="icon-img " src="/assets/users.svg">
             </div>
         `;
 
         if(owner_id == user_id) {
             html += `
-                <div class="profile-icon clickable" ${onClick('editWishlist', String(user_id), String(wishlists_array[i].id))} title="Edit wishlist">
+                <div class="profile-icon clickable" ${onClick('editWishlist', String(user_id), String(wishlists_array[i].id))} title="${t("Edit wishlist")}">
                     <img class="icon-img " src="/assets/edit.svg">
                 </div>
             `;
 
-            html += `<div class="profile-icon clickable" ${onClick('deleteWishlist', String(wishlists_array[i].id), String(user_id))} title="Delete wishlist">`
+            html += `<div class="profile-icon clickable" ${onClick('deleteWishlist', String(wishlists_array[i].id), String(user_id))} title="${t("Delete wishlist")}">`
             html += '<img class="icon-img " src="/assets/trash-2.svg">'
             html += '</div>' 
         }
@@ -233,7 +233,7 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
     }
 
     if(wishlists_array_length < 1) {
-        info("Looks like this list is empty... Ready to create your first wishlist?");
+        info(t("Looks like this list is empty... Ready to create your first wishlist?"));
 
         try {
             document.getElementById("loading-icon-wrapper").style.display = "none"
@@ -304,13 +304,13 @@ function get_groups(owner_id, wishlist_id, user_id, member_array){
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 
@@ -366,13 +366,13 @@ function GetProfileImage(userID, divID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
 
-                error(result.error);
+                error(translateAPIMessage(result.error));
 
             } else {
 

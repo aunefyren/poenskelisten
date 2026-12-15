@@ -367,6 +367,12 @@ function get_login(cookie, triedRefresh) {
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
             if(this.status >= 200 && this.status < 300) {
+                // A language saved in the user's account applies on every
+                // device; this reloads the page in it when the browser's
+                // cookie says otherwise.
+                if(applyUserLanguage(userLanguageFrom(this.responseText))) {
+                    return;
+                }
                 load_page(this.responseText);
                 startSessionRefreshTimer();
                 return;
@@ -384,12 +390,52 @@ function get_login(cookie, triedRefresh) {
     return;
 }
 
+// The language saved in the signed-in user's account, from the /auth/me
+// answer; empty when they follow the server's default.
+function userLanguageFrom(responseText) {
+    try {
+        var data = JSON.parse(responseText).data;
+        return data && typeof data.language === "string" ? data.language : "";
+    } catch(e) {
+        return "";
+    }
+}
+
+// The options of a language picker: every available language under its own
+// name, with the one tagged selected chosen. defaultLabel, when given, adds a
+// first option, value "", for following the server's default.
+function languageOptionsHTML(selected, defaultLabel) {
+    var html = "";
+    if(defaultLabel) {
+        html += '<option value=""' + (selected === "" ? ' selected' : '') + '>' + escapeHTML(defaultLabel) + '</option>';
+    }
+    for(var i = 0; i < I18N_LANGUAGES.length; i++) {
+        var language = I18N_LANGUAGES[i];
+        html += '<option value="' + escapeHTML(language.tag) + '" lang="' + escapeHTML(language.tag) + '"' +
+            (language.tag === selected ? ' selected' : '') + '>' + escapeHTML(language.name) + '</option>';
+    }
+    return html;
+}
+
+// The language picker of the pages shown before signing in. It switches
+// this browser only; signed-in users save theirs on the account page.
+function languagePickerHTML() {
+    return '<div class="language-picker">' +
+        '<label for="language-picker">' + t("Language") + '</label>' +
+        '<select id="language-picker" ' + onChange("pickLanguage") + '>' + languageOptionsHTML(I18N_LANGUAGE) + '</select>' +
+        '</div>';
+}
+
+function pickLanguage() {
+    switchLanguage(this.value);
+}
+
 // Called when login session was rejected, showing no content and an error
 function invalid_session() {
     showLoggedOutMenu();
     document.getElementById('content').innerHTML = '';
-    document.getElementById('card-header').innerHTML = 'Log in...';
-    error('No access.');
+    document.getElementById('card-header').innerHTML = t("Log in...");
+    error(t("No access."));
 }
 
 // Call given URL, get image from API, call place_image() which is a local function, not here
@@ -508,12 +554,12 @@ function openExternalURL(url) {
     try {
         parsed = new URL(String(url));
     } catch(e) {
-        error("Invalid link.");
+        error(t("Invalid link."));
         return false;
     }
 
     if(parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        error("Invalid link.");
+        error(t("Invalid link."));
         return false;
     }
 
@@ -689,7 +735,21 @@ function fromBASE64(base64String) {
     return string;
 }
 
+// A date with its month spelled out, the weekday too when giveWeekday is
+// set. English pages keep the format the app has always used ("Sunday, 05.
+// January, 2025"); other languages follow their own conventions.
 function GetDateString(dateTime, giveWeekday) {
+    if(I18N_LANGUAGE === "en") {
+        return englishDateString(dateTime, giveWeekday);
+    }
+    var options = {day: "2-digit", month: "long", year: "numeric"};
+    if(giveWeekday) {
+        options.weekday = "long";
+    }
+    return formatDate(dateTime, options);
+}
+
+function englishDateString(dateTime, giveWeekday) {
     try {
 
         var weekDayArray = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -866,12 +926,12 @@ function getGroupMemberProfileImage(userID, divID) {
                 result = JSON.parse(this.responseText);
             } catch(e) {
                 console.log(e +' - Response: ' + this.responseText);
-                error("Could not reach API.");
+                error(t("Could not reach API."));
                 return;
             }
             
             if(result.error) {
-                error(result.error);
+                error(translateAPIMessage(result.error));
             } else {
                 if(!result.default) {
                     placeGroupMemberProfileImage(result.image, divID)
@@ -920,7 +980,7 @@ function addUniqueDisplayNames(users, nameField = "displayName") {
         } else if (user.last_name) {
             user[nameField] = getUniqueName(user.last_name);
         } else {
-            user[nameField] = getUniqueName("Anonymous");
+            user[nameField] = getUniqueName(t("Anonymous"));
         }
     }
 
@@ -954,7 +1014,7 @@ function addUniqueDisplayNamesForObjects(objects, nameField = "displayName") {
             const baseName = object.name;
             user[nameField] = getUniqueName(baseName);
         } else {
-            user[nameField] = getUniqueName("Anonymous");
+            user[nameField] = getUniqueName(t("Anonymous"));
         }
     }
 
@@ -983,7 +1043,7 @@ function addUserToSelection() {
     }
 
     if(!newMemberID || newMemberID == "") {
-        alert("Invalid user")
+        alert(t("Invalid user"))
         return;
     }
 
@@ -1006,7 +1066,7 @@ function addUserToSelection() {
     }
 
     var html = `
-        <div class="group-member hoverable-opacity" title="User" id="newMember-${newMemberID}">
+        <div class="group-member hoverable-opacity" title="${t("User")}" id="newMember-${newMemberID}">
             <input type="hidden" id="newMember-value" value="${newMemberID}">
             <input type="hidden" id="newMember-name" value="${newMemberName}">
 
@@ -1020,7 +1080,7 @@ function addUserToSelection() {
                 </div>
             </div>
 
-            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="Remove user">
+            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="${t("Remove user")}">
                 <img class="icon-img " src="/assets/x.svg">
             </div>
         </div>
@@ -1088,6 +1148,7 @@ function accountPageRedirect() {
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
     openExternalURL,
+    pickLanguage,
     toggle_navbar,
     logout,
     toggleModal,

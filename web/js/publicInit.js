@@ -7,7 +7,7 @@ var jwt;
 var admin = false;
 var currency = "$"
 var currency_pad = true;
-info('Loading...');
+info(t("Loading..."));
 showLoggedOutMenu();
 jwt = "";
 get_login(jwt);

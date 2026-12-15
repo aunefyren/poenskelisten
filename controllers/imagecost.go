@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/i18n"
 	"context"
 	"errors"
 	"fmt"
@@ -48,9 +49,9 @@ const (
 var decodeBudget = semaphore.NewWeighted(worstCaseConcurrentDecodes * decodeSharesPerImage)
 
 var (
-	errImageBusy             = errors.New("The server is busy processing other images. Try again in a moment.")
-	errImageUploadInProgress = errors.New("Another image upload of yours is still being processed. Try again when it finishes.")
-	errImageTooCostly        = errors.New("Image needs too much memory to process. Use a smaller image, or save it as a standard (non-progressive) JPEG or a non-interlaced PNG.")
+	errImageBusy             = errors.New(i18n.N("The server is busy processing other images. Try again in a moment."))
+	errImageUploadInProgress = errors.New(i18n.N("Another image upload of yours is still being processed. Try again when it finishes."))
+	errImageTooCostly        = errors.New(i18n.N("Image needs too much memory to process. Use a smaller image, or save it as a standard (non-progressive) JPEG or a non-interlaced PNG."))
 )
 
 // fittedSize is the size fitWithin scales a width x height image to.
