@@ -925,6 +925,11 @@ func TestAPIDeleteUserSuccess(t *testing.T) {
 	if updated.Enabled == nil || *updated.Enabled {
 		t.Error("expected the deleted user to be disabled")
 	}
+
+	// Their address is free for a new account (#216).
+	if unique, err := database.VerifyUniqueUserEmail(*target.Email); err != nil || !unique {
+		t.Errorf("VerifyUniqueUserEmail = %v, %v; want the deleted user's address free", unique, err)
+	}
 }
 
 // A deleted account's claims are released, so someone else can claim the
@@ -2287,6 +2292,26 @@ func TestAPIDeleteUserSaveFailure(t *testing.T) {
 	}
 	if resp["error"] != "Failed to update user object." {
 		t.Errorf("error = %v", resp["error"])
+	}
+}
+
+// An account deleted by another request between the handler's lookup and its
+// own delete is a caller mistake, not a server fault.
+func TestAPIDeleteUserAlreadyDeletedMeanwhile(t *testing.T) {
+	setupControllersDB(t)
+	admin := createTestUser(t)
+	target := createTestUser(t)
+	header := map[string]string{"Authorization": authHeader(t, admin.ID, true)}
+	onDBOperation(t, "update", "users", 0, func(tx *gorm.DB) {
+		if err := tx.Model(&models.User{}).Where("id = ?", target.ID).Update("enabled", false).Error; err != nil {
+			t.Errorf("rival delete failed: %v", err)
+		}
+	})
+
+	params := gin.Params{{Key: "user_id", Value: target.ID.String()}}
+	code, resp, _ := doRequest(APIDeleteUser, "DELETE", "/api/admin/users/"+target.ID.String(), "", header, params)
+	if code != 400 {
+		t.Fatalf("status = %d, want 400; body=%v", code, resp)
 	}
 }
 

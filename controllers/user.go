@@ -1063,15 +1063,19 @@ func APIDeleteUser(context *gin.Context) {
 		return
 	}
 
-	*user.Enabled = false
-
-	user, err = database.UpdateUserInDB(user)
-	if err != nil {
+	// Deleting also frees their e-mail address and single sign-on identity,
+	// so they can register or be provisioned again.
+	if err := database.DeleteUser(user.ID); errors.Is(err, database.ErrUserNotFound) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user object."})
+		context.Abort()
+		return
+	} else if err != nil {
 		logger.Log.Error("Failed to update user object. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user object."})
 		context.Abort()
 		return
 	}
+	*user.Enabled = false
 
 	// The user is already deleted, so a leftover file is logged, not fatal.
 	if err := DeleteUserProfileImage(user.ID); err != nil {

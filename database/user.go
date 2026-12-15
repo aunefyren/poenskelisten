@@ -354,6 +354,69 @@ func GetAdminUser(userID uuid.UUID) (models.AdminUser, error) {
 	return models.NewAdminUser(user), nil
 }
 
+// deletedEmailDomain is where a deleted account's e-mail address moves: a
+// .invalid domain (RFC 2606) can't receive mail or belong to a real account.
+const deletedEmailDomain = "@deleted.invalid"
+
+// deletedUserEmail is the address a deleted account keeps, unique per account
+// because the e-mail column is unique and not null.
+func deletedUserEmail(userID uuid.UUID) string {
+	return "deleted-" + userID.String() + deletedEmailDomain
+}
+
+// deletedUserIdentityUpdate frees what identifies a person: their e-mail
+// address and their single sign-on identity. The row itself stays, since
+// invites, wishes and claims still point at it.
+func deletedUserIdentityUpdate(userID uuid.UUID) map[string]any {
+	return map[string]any{
+		"enabled":        false,
+		"email":          deletedUserEmail(userID),
+		"o_id_c_issuer":  nil,
+		"o_id_c_subject": nil,
+	}
+}
+
+// DeleteUser disables an enabled account and frees its e-mail address and
+// single sign-on identity, so the person can register again, or be
+// provisioned afresh by their identity provider. Disabling alone kept the
+// address, which is unique, so the next account with it couldn't be created.
+// ErrUserNotFound means no enabled user has that ID.
+func DeleteUser(userID uuid.UUID) error {
+	record := Instance.Model(&models.User{}).
+		Where("users.id = ? AND users.enabled = ?", userID, true).
+		Updates(deletedUserIdentityUpdate(userID))
+	if record.Error != nil {
+		return record.Error
+	}
+	if record.RowsAffected == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
+// FreeDeletedUserIdentities does for accounts deleted before DeleteUser freed
+// identities what DeleteUser does now. Accounts are only ever disabled by
+// being deleted, and one already freed is skipped, so it is safe to run at
+// every start.
+func FreeDeletedUserIdentities() error {
+	var users []models.User
+	record := Instance.
+		Where("users.enabled = ? AND users.email NOT LIKE ?", false, "deleted-%"+deletedEmailDomain).
+		Find(&users)
+	if record.Error != nil {
+		return record.Error
+	}
+	for _, user := range users {
+		err := Instance.Model(&models.User{}).
+			Where("users.id = ? AND users.enabled = ?", user.ID, false).
+			Updates(deletedUserIdentityUpdate(user.ID)).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UpdateUserInDB saves the whole user record, except the one-time MFA state
 // (the last TOTP step used and the pending sign-in challenge): the record was
 // read earlier, and writing those back could undo a code or challenge used

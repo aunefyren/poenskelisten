@@ -247,3 +247,35 @@ func TestResolveOIDCUserPropagatesDBFailures(t *testing.T) {
 		}
 	})
 }
+
+// A deleted single sign-on account can come back (#216): with auto-create on
+// its next sign-in makes a fresh account, and with it off the person is
+// treated like anyone without an account, instead of failing on the e-mail
+// address the deleted account still held.
+func TestResolveOIDCUserAfterTheAccountWasDeleted(t *testing.T) {
+	setupTestDB(t)
+	_ = createTestUser(t) // not the first account
+
+	first, err := ResolveOIDCUser(testIssuer, "sub-216", "back@example.com", "Back", "Again", true, true, "")
+	if err != nil {
+		t.Fatalf("initial ResolveOIDCUser error: %v", err)
+	}
+	if err := DeleteUser(first.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ResolveOIDCUser(testIssuer, "sub-216", "back@example.com", "Back", "Again", true, false, ""); !errors.Is(err, ErrOIDCUserNotFound) {
+		t.Errorf("auto-create off: error = %v, want ErrOIDCUserNotFound", err)
+	}
+
+	again, err := ResolveOIDCUser(testIssuer, "sub-216", "back@example.com", "Back", "Again", true, true, "")
+	if err != nil {
+		t.Fatalf("auto-create on: ResolveOIDCUser error: %v", err)
+	}
+	if again.ID == first.ID {
+		t.Error("signed in to the deleted account")
+	}
+	if again.Email == nil || *again.Email != "back@example.com" {
+		t.Errorf("email = %v, want back@example.com", again.Email)
+	}
+}

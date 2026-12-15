@@ -168,6 +168,13 @@ func Migrate() {
 		panic(err)
 	}
 
+	// Accounts deleted before deleting freed their e-mail address and single
+	// sign-on identity still hold them, which keeps those people from
+	// registering or signing in again.
+	if err := FreeDeletedUserIdentities(); err != nil {
+		logger.Log.Error("failed to free the identities of deleted users. error: " + err.Error())
+	}
+
 	logger.Log.Debug("database migration completed")
 }
 
