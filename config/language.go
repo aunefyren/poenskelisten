@@ -40,6 +40,19 @@ func LanguageFor(preference string) string {
 	return DefaultLanguage()
 }
 
+// RequestLanguage is the language to answer a browser in, given its language
+// cookie and Accept-Language header: the cookie's language if there is a
+// catalog for it, else the best match for the header, else the default.
+func RequestLanguage(cookie string, acceptLanguage string) string {
+	if tag, ok := i18n.Match(cookie); ok {
+		return tag
+	}
+	if tag, ok := i18n.MatchAcceptLanguage(acceptLanguage); ok {
+		return tag
+	}
+	return DefaultLanguage()
+}
+
 func languageTags() []string {
 	languages := i18n.Languages()
 	tags := make([]string, 0, len(languages))

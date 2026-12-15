@@ -114,12 +114,15 @@ function tPlural(count, one, other, params) {
     // i18next picks a plural form only for a number; "2" would fall back to
     // English.
     count = Number(count);
-    var values = {count: count};
+    var values = {};
     for(var name in params) {
         if(Object.prototype.hasOwnProperty.call(params, name)) {
             values[name] = params[name];
         }
     }
+    // The count picks the form; {count} shows it as the language writes
+    // numbers.
+    values.count = formatNumber(count);
     if(!I18N || !I18N.exists(other, {count: count})) {
         // No catalog has it, not even English's (its script didn't load):
         // the English forms the call gives.
@@ -160,6 +163,20 @@ function formatDate(date, options) {
         return new Intl.DateTimeFormat(I18N_LANGUAGE, options).format(date);
     } catch(e) {
         return String(date);
+    }
+}
+
+// A number as the page's language writes it: "1 234,5" in French. English
+// pages keep writing numbers as before translation ("1234.5"), without
+// digit grouping. Something that isn't a finite number comes back as text.
+function formatNumber(number) {
+    if(typeof number !== "number" || !isFinite(number)) {
+        return String(number);
+    }
+    try {
+        return new Intl.NumberFormat(I18N_LANGUAGE, {maximumFractionDigits: 2, useGrouping: I18N_LANGUAGE !== "en"}).format(number);
+    } catch(e) {
+        return String(number);
     }
 }
 

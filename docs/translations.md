@@ -17,15 +17,19 @@ Each user can choose their own language on their account page, or go back
 to the server's default. The choice is saved with their account
 (`POST /api/auth/users/language`) and applies on every device they sign in on.
 Before signing in, the login and registration pages offer a picker that only
-switches that browser; a new account keeps the language it registered in.
+switches that browser; a new account keeps the language it registered in
+(the picked one, or the one the browser asked for when that isn't the
+default).
 
 The language is carried by the browser cookie `poenskelisten_language`, so the
 server can render each page, and pick its catalog, before it knows who is
-visiting. Without the cookie, pages use the configured language. Once a
-signed-in user is known, the page brings the cookie in line with the language
-saved in their account, reloading once if they differ. The pages the server
-builds itself (the OAuth consent screen, "can't log in here") follow the
-cookie too.
+visiting. Without the cookie, pages use the language the browser asks for
+(its `Accept-Language` header) if there is a translation for it, and the
+configured language otherwise. Signing in sets the cookie to the language
+saved in the account; should the account's language change on another device
+later, the page brings the cookie in line once it knows the user, reloading
+once. The pages the server builds itself (the OAuth consent screen, "can't
+log in here") follow the cookie and the header too.
 
 E-mails are written in their recipient's language: the one saved in their
 account, or the configured one.
@@ -114,7 +118,8 @@ build `en.json`, and fails on a call it can't read.
 | Where | How |
 |---|---|
 | Frontend script (`web/js`) | `t("Wish claimed.")`, with values in placeholders: `t("Remove {name}?", {name: escapeHTML(user.first_name)})` |
-| A count | `tPlural(count, "{count} wish", "{count} wishes")`: the English forms for one and for any other count, both literals; the key is the second, and the language's plural rules pick the form. In Go, pick the key with `i18n.PluralCategory(lang, count)` if a message ever needs it |
+| A count | `tPlural(count, "{count} wish", "{count} wishes")`: the English forms for one and for any other count, both literals; the key is the second, and the language's plural rules pick the form. In Go, `i18n.TPlural(lang, count, "{count} wish", "{count} wishes")` (or `i18n.HTMLPlural`). Every message with a `{count}` goes through these, even when its English doesn't change (`tPlural(n, "{count} wanted", "{count} wanted")`): the words around a number change with it in many languages. `{count}` is the number that picks the form; other numbers get other names. `TestCatalogsMatchTheCode` refuses a `{count}` anywhere else |
+| A number | `formatNumber(1234.5)`: "1 234,5" on a French page; English pages write numbers as before translation, "1234.5". `tPlural` formats its `{count}` this way |
 | One English text, several meanings | `t("Open", {context: "verb"})`, the context a literal: the key is `"Open_verb"` |
 | An API `error` or `message` | `error(translateAPIMessage(result.error))`: unknown text passes through unchanged |
 | Dates, durations | `formatDate(date, {month: "long", day: "numeric"})`, `x.toLocaleDateString(dateLocale())` (English pages keep the browser's conventions), `formatDuration(15, "minute")` |
@@ -153,6 +158,7 @@ go test ./i18n -update
   "other".
 - API messages built from several parts, such as "Password login is disabled.
   Log in with …", stay in English.
-- Numbers and prices keep their current format, and right-to-left languages
-  aren't laid out yet; the MCP server's texts for AI clients, and the logs,
-  stay in English.
+- Numbers the server writes (e-mails, API messages) aren't formatted for the
+  language, and right-to-left languages aren't laid out yet
+  ([#233](https://github.com/aunefyren/poenskelisten/issues/233)).
+- The MCP server's texts for AI clients, and the logs, stay in English.

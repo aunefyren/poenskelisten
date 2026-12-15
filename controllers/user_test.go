@@ -2808,22 +2808,36 @@ func TestAPICurrentUserReportsLanguage(t *testing.T) {
 // server's default. A cookie set from another account (the previous user's
 // on a shared computer) isn't the new user's choice and is ignored.
 func TestRegisterUserStoresTheBrowserLanguage(t *testing.T) {
+	restoreConfig(t)
 	cases := []struct {
-		cookie string
-		want   string
+		cookie     string
+		accept     string
+		configured string
+		want       string
 	}{
-		{"poenskelisten_language=EN-GB", "en-GB"},
-		{"poenskelisten_language=klingon", ""},
-		{"", ""},
-		{"poenskelisten_language=en-GB; poenskelisten_language_from=account", ""},
+		{"poenskelisten_language=EN-GB", "", "", "en-GB"},
+		{"poenskelisten_language=klingon", "", "", ""},
+		{"", "", "", ""},
+		{"poenskelisten_language=en-GB; poenskelisten_language_from=account", "", "", ""},
+		// The page was shown in the language the browser asks for, so the
+		// account's e-mails follow it, unless it is the default anyway.
+		{"", "en-GB,en;q=0.5", "", "en-GB"},
+		{"", "en-GB", "en-GB", ""},
+		{"", "de", "", ""},
+		{"poenskelisten_language=en", "en-GB", "", "en"},
+		{"poenskelisten_language=en-GB; poenskelisten_language_from=account", "en", "en-GB", "en"},
 	}
 	for _, c := range cases {
 		setupControllersDB(t)
+		config.ConfigFile.PoenskelistenLanguage = c.configured
 		invite := createTestInvite(t)
 
 		header := map[string]string{}
 		if c.cookie != "" {
 			header["Cookie"] = c.cookie
+		}
+		if c.accept != "" {
+			header["Accept-Language"] = c.accept
 		}
 		body := fmt.Sprintf(`{"first_name":"Ada","last_name":"Lovelace","email":"ada@example.com","password":"Sup3rSecret!","password_repeat":"Sup3rSecret!","invite_code":"%s"}`, invite.Code)
 		code, resp, _ := doRequest(RegisterUser, "POST", "/api/open/users/register", body, header, nil)
@@ -2835,7 +2849,7 @@ func TestRegisterUserStoresTheBrowserLanguage(t *testing.T) {
 			t.Fatal(err)
 		}
 		if user.Language != c.want {
-			t.Errorf("cookie %q: language = %q, want %q", c.cookie, user.Language, c.want)
+			t.Errorf("cookie %q, Accept-Language %q, default %q: language = %q, want %q", c.cookie, c.accept, c.configured, user.Language, c.want)
 		}
 	}
 }

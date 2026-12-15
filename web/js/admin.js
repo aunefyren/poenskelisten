@@ -718,7 +718,7 @@ function place_users() {
         return;
     }
 
-    document.getElementById("users-module-title").textContent = t("Users ({count})", {count: adminUsers.length});
+    document.getElementById("users-module-title").textContent = t("Users ({number})", {number: adminUsers.length});
 
     var html = "";
     for(var i = 0; i < adminUsers.length; i++) {

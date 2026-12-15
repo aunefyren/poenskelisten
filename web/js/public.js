@@ -121,7 +121,8 @@ function getPublicWishlist(wishlist_hash){
                 console.log(result);
 
                 currency = result.currency;
-                currency_padding = result.padding;
+                currency_padding = result.currency_padding;
+                currency_left = result.currency_left;
                 
                 placeWishlist(result.wishlist);
                 placeWishes(result.wishlist.wishes)
@@ -283,16 +284,9 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
 
     html += '<span class="wish-title-text">' + wish_object.name + '</span>'
 
-    if(wish_object.price != 0) {
-
-        var currency_string = currency
-        if(currency_padding) {
-            currency_string = " " + currency_string;
-        }
-
-        html += '<div class="wish-price unselectable" title="' + t("Price") + '">'
-        html += wish_object.price + currency_string
-        html += '</div>'
+    var price = formatPrice(wish_object.price);
+    if(price) {
+        html += '<div class="wish-price unselectable" title="' + t("Price") + '">' + price + '</div>'
     }
 
     html += '</div>'

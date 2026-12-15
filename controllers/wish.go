@@ -1952,7 +1952,7 @@ func unitsUnavailableMessage(context *gin.Context, err error) string {
 	if errors.As(err, &unavailable) && unavailable.Available > 0 {
 		// The count is filled in here, so the message is translated here
 		// too: the frontend can't look it up.
-		return i18n.T(RequestLanguage(context), "Only {count} of this wish can still be claimed.", "count", strconv.Itoa(unavailable.Available))
+		return i18n.TPlural(RequestLanguage(context), unavailable.Available, "Only {count} of this wish can still be claimed.", "Only {count} of this wish can still be claimed.")
 	}
 	return i18n.N("Wish is already claimed.")
 }

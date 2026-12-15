@@ -133,7 +133,7 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	// the count of claimed units is always plural.
 	m.SetBody("text/html", mailBody(
 		mailGreeting(lang, user),
-		i18n.HTML(lang, "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {claimed} have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name), "quantity", strconv.Itoa(wish.Quantity), "claimed", strconv.Itoa(wish.ClaimedQuantity)),
+		i18n.HTMLPlural(lang, wish.ClaimedQuantity, "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {count} has been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {count} have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name), "quantity", strconv.Itoa(wish.Quantity)),
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
 	))
 

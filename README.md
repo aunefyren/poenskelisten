@@ -96,7 +96,7 @@ You can configure Pønskelisten in **three different ways**:
 | poenskelisten_test_email | testemail | testemail | string | E-mail destination when in `test` |
 | poenskelisten_name | name | name | string | Display name of the app |
 | poenskelisten_description | description | description | string | Description of the app |
-| poenskelisten_language | language | language | string | Language of the interface and e-mails for visitors and users who haven't chosen one: `en` (default) or the tag of another available language. Each user can pick their own on their account page. See [Translations](docs/translations.md) |
+| poenskelisten_language | language | language | string | Language of the interface and e-mails for users who haven't chosen one, and for visitors whose browser asks for no available language: `en` (default) or the tag of another available language. Each user can pick their own on their account page. See [Translations](docs/translations.md) |
 | poenskelisten_log_level | loglevel | loglevel | string | How detailed the logs are. `info`, `debug` or `trace`
 | timezone | timezone | timezone | string | E.g. `Europe/Oslo` |
 | `N/A` | generateinvite | generateinvite | bool | Generate an invite code on startup. Do `generateinvite true` |

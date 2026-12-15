@@ -16,6 +16,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/text/feature/plural"
@@ -54,6 +55,10 @@ var localeFiles embed.FS
 var (
 	catalogs  map[string]catalog
 	languages []Language
+	// acceptMatcher matches an Accept-Language header against languages;
+	// acceptTags[i] is the catalog tag of its i-th supported language.
+	acceptMatcher language.Matcher
+	acceptTags    []string
 )
 
 func init() {
@@ -72,7 +77,46 @@ func use(loaded map[string]catalog) {
 	}
 	sort.Slice(langs, func(i, j int) bool { return langs[i].Tag < langs[j].Tag })
 	catalogs, languages = loaded, langs
+	acceptMatcher, acceptTags = newAcceptMatcher(langs)
 	resetScripts()
+}
+
+// newAcceptMatcher builds the matcher MatchAcceptLanguage uses. English goes
+// first, since a matcher falls back to its first language; a fallback match
+// is refused anyway.
+func newAcceptMatcher(langs []Language) (language.Matcher, []string) {
+	var supported []language.Tag
+	var tags []string
+	add := func(tag string) {
+		parsed, err := language.Parse(tag)
+		if err == nil {
+			supported = append(supported, parsed)
+			tags = append(tags, tag)
+		}
+	}
+	add(Fallback)
+	for _, l := range langs {
+		if l.Tag != Fallback {
+			add(l.Tag)
+		}
+	}
+	return language.NewMatcher(supported), tags
+}
+
+// MatchAcceptLanguage returns the available language that best suits an
+// Accept-Language header, if one suits it well: "fr-CA, en;q=0.5" gives "fr"
+// when there is French. A weak match (x/text's confidence below High) or
+// none gives "" and false, so the server's default applies.
+func MatchAcceptLanguage(header string) (string, bool) {
+	wanted, _, err := language.ParseAcceptLanguage(header)
+	if err != nil || len(wanted) == 0 {
+		return "", false
+	}
+	_, index, confidence := acceptMatcher.Match(wanted...)
+	if confidence < language.High || index < 0 || index >= len(acceptTags) {
+		return "", false
+	}
+	return acceptTags[index], true
 }
 
 var tagPattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$`)
@@ -208,6 +252,42 @@ func T(lang string, message string, params ...string) string {
 // with params, whose values must already be HTML.
 func HTML(lang string, message string, params ...string) string {
 	return Fill(html.EscapeString(lookup(lang, message)), params...)
+}
+
+// TPlural is T for a message that depends on a count: one is the English
+// text for a count of one, other for any other count, and other is the key,
+// as with tPlural in web/js/i18n.js. lang's plural rules pick the form, and
+// {count} is filled in with count, after params.
+func TPlural(lang string, count int, one string, other string, params ...string) string {
+	return Fill(pluralLookup(lang, count, one, other), withCount(params, count)...)
+}
+
+// HTMLPlural is HTML for a message that depends on a count, as TPlural.
+func HTMLPlural(lang string, count int, one string, other string, params ...string) string {
+	return Fill(html.EscapeString(pluralLookup(lang, count, one, other)), withCount(params, count)...)
+}
+
+// pluralLookup returns the form of the plural message other that lang uses
+// for count, as i18next picks it: lang's form for count's category, or its
+// "other" form, or else English's.
+func pluralLookup(lang string, count int, one string, other string) string {
+	messages := catalogs[lang].messages
+	if translated := messages[other+"_"+PluralCategory(lang, count)]; translated != "" {
+		return translated
+	}
+	if translated := messages[other+"_other"]; translated != "" {
+		return translated
+	}
+	if PluralCategory(Fallback, count) == "one" {
+		return one
+	}
+	return other
+}
+
+// withCount appends count to params, so it fills {count} even should params
+// name one too.
+func withCount(params []string, count int) []string {
+	return append(append([]string(nil), params...), "count", strconv.Itoa(count))
 }
 
 var pluralCategories = map[plural.Form]string{

@@ -252,8 +252,10 @@ func TestMatch(t *testing.T) {
 func withCatalogs(t *testing.T, replacement map[string]catalog) {
 	t.Helper()
 	originalCatalogs, originalLanguages, originalScripts := catalogs, languages, scripts
+	originalMatcher, originalAcceptTags := acceptMatcher, acceptTags
 	t.Cleanup(func() {
 		catalogs, languages, scripts = originalCatalogs, originalLanguages, originalScripts
+		acceptMatcher, acceptTags = originalMatcher, originalAcceptTags
 	})
 	use(replacement)
 }
@@ -308,6 +310,91 @@ func TestHTML(t *testing.T) {
 	}
 	if got := HTML("en", "It's {name}", "name", "<i>x</i>"); got != "It&#39;s <i>x</i>" {
 		t.Errorf("HTML(en) = %q", got)
+	}
+}
+
+func TestTPluralAndHTMLPlural(t *testing.T) {
+	withCatalogs(t, map[string]catalog{
+		"en": {name: "English", messages: map[string]string{
+			"{count} wishes_one":   "{count} wish",
+			"{count} wishes_other": "{count} wishes",
+		}},
+		"pl": {name: "Polski", messages: map[string]string{
+			"{count} wishes_one":   "{count} życzenie",
+			"{count} wishes_few":   "{count} życzenia",
+			"{count} wishes_many":  "{count} życzeń",
+			"{count} wishes_other": "{count} życzenia (other)",
+		}},
+		"fr": {name: "Français", messages: map[string]string{
+			"{count} wishes_other": "{count} souhaits",
+		}},
+	})
+
+	cases := []struct {
+		name  string
+		lang  string
+		count int
+		want  string
+	}{
+		{"English one", "en", 1, "1 wish"},
+		{"English other", "en", 0, "0 wishes"},
+		{"Polish one", "pl", 1, "1 życzenie"},
+		{"Polish few", "pl", 3, "3 życzenia"},
+		{"Polish many", "pl", 5, "5 życzeń"},
+		{"Polish few again", "pl", 22, "22 życzenia"},
+		{"a missing form falls back to the language's other", "fr", 1, "1 souhaits"},
+		{"unknown language falls back to English", "de", 1, "1 wish"},
+		{"unknown language, other", "de", 7, "7 wishes"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := TPlural(c.lang, c.count, "{count} wish", "{count} wishes"); got != c.want {
+				t.Errorf("TPlural(%q, %d) = %q, want %q", c.lang, c.count, got, c.want)
+			}
+		})
+	}
+
+	if got := TPlural("en", 2, "{count} wish for {name}", "{count} wishes for {name}", "name", "Ada", "count", "99"); got != "2 wishes for Ada" {
+		t.Errorf("TPlural with a count parameter = %q, want the count to win", got)
+	}
+	if got := TPlural("en", 1, "{count} wish for {name}", "{count} wishes for {name}", "name", "A&B"); got != "1 wish for A&B" {
+		t.Errorf("TPlural = %q, want parameters inserted as given", got)
+	}
+	if got := HTMLPlural("en", 2, "{count} <wish> for {name}", "{count} <wishes> for {name}", "name", "<b>Ada</b>"); got != "2 &lt;wishes&gt; for <b>Ada</b>" {
+		t.Errorf("HTMLPlural = %q, want the translation escaped and the parameters not", got)
+	}
+}
+
+func TestMatchAcceptLanguage(t *testing.T) {
+	withCatalogs(t, map[string]catalog{
+		"en":    {name: "English", messages: map[string]string{}},
+		"fr":    {name: "Français", messages: map[string]string{}},
+		"pt-BR": {name: "Português (Brasil)", messages: map[string]string{}},
+	})
+
+	cases := []struct {
+		header string
+		want   string
+	}{
+		{"fr", "fr"},
+		{"fr-CA,fr;q=0.9,en;q=0.5", "fr"},
+		{"FR-be", "fr"},
+		{"de,fr;q=0.5", "fr"},
+		{"en-US,en;q=0.9,fr;q=0.8", "en"},
+		{"pt-BR", "pt-BR"},
+		{"de", ""},
+		{"*", ""},
+		{"", ""},
+		{"fr;q=0", ""},
+		{"not a header;;;", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.header, func(t *testing.T) {
+			got, ok := MatchAcceptLanguage(c.header)
+			if got != c.want || ok != (c.want != "") {
+				t.Errorf("MatchAcceptLanguage(%q) = %q, %v, want %q", c.header, got, ok, c.want)
+			}
+		})
 	}
 }
 
@@ -885,7 +972,7 @@ var (
 // extractMessages collects every message the code passes for translation,
 // as en.json lists them, key to English text: t() and tPlural() literals in
 // web/js, {{t .lang "..."}} in web/html, and in Go the literals passed to
-// i18n.T, i18n.HTML and i18n.N plus the API's "error" and
+// i18n.T, i18n.HTML, i18n.TPlural, i18n.HTMLPlural and i18n.N plus the API's "error" and
 // "message" texts written as gin.H literals. It also reports uses it can't
 // read, since a message it misses would never be translated.
 func extractMessages(root string) (map[string]string, []string) {
@@ -937,8 +1024,14 @@ func extractMessages(root string) (map[string]string, []string) {
 				problems = append(problems, "message "+quote(text)+" is empty, padded or spans lines")
 			}
 		}
-		if _, _, plural := pluralForm(key, messages); key == message && plural {
+		_, _, plural := pluralForm(key, messages)
+		if key == message && plural {
 			problems = append(problems, "message "+quote(key)+" ends like a plural form; reword it")
+		}
+		// Words around a number agree with it in many languages, even
+		// where English doesn't change, so {count} is for plural messages.
+		if !plural && strings.Contains(message, "{count}") {
+			problems = append(problems, "message "+quote(message)+" has a {count}; use tPlural or i18n.TPlural, with both English forms, even when they are the same")
 		}
 	}
 	return messages, problems
@@ -1118,6 +1211,64 @@ var g = tPlural(n, "{count} item", other);
 	}
 }
 
+// The extraction reads the Go plural helpers into the keys i18next looks
+// up, and refuses a {count} outside a plural message, in Go and in scripts.
+func TestExtractMessagesPluralsAndCounts(t *testing.T) {
+	root := t.TempDir()
+	write := func(name string, content string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("web/js/page.js", `
+var a = tPlural(n, "{count} wanted", "{count} wanted");
+var b = t("{count} people", {count: n});
+var c = t("Users ({number})", {number: n});
+`)
+	write("server/server.go", `package server
+
+func f(lang string, n int, other string) {
+	_ = i18n.TPlural(lang, n, "Only {count} left.", "Only {count} left.")
+	_ = i18n.HTMLPlural(lang, n, "{count} has been claimed.", "{count} have been claimed.")
+	_ = i18n.T(lang, "{count} claimed.")
+	_ = i18n.TPlural(lang, n, "{count} thing", other)
+}
+`)
+
+	messages, problems := extractMessages(root)
+	for key, want := range map[string]string{
+		"{count} wanted_one":               "{count} wanted",
+		"{count} wanted_other":             "{count} wanted",
+		"Users ({number})":                 "Users ({number})",
+		"Only {count} left._one":           "Only {count} left.",
+		"Only {count} left._other":         "Only {count} left.",
+		"{count} have been claimed._one":   "{count} has been claimed.",
+		"{count} have been claimed._other": "{count} have been claimed.",
+	} {
+		if messages[key] != want {
+			t.Errorf("messages[%q] = %q, want %q", key, messages[key], want)
+		}
+	}
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{
+		`"{count} people" has a {count}`,
+		`"{count} claimed." has a {count}`,
+		"i18n plural calls take both English forms as string literals",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("problems = %v, want one containing %q", problems, want)
+		}
+	}
+	if len(problems) != 3 {
+		t.Errorf("problems = %v, want 3", problems)
+	}
+}
+
 // extractGoMessages reads the messages in the module's Go files, key to
 // English text, tests and directories starting with "." or "_" excepted, as
 // the go command does.
@@ -1154,6 +1305,15 @@ func extractGoMessages(root string) (map[string]string, []string) {
 					if message, ok := stringLiteral(node.Args[1]); ok {
 						messages[message] = message
 					}
+				case (isSelector(node.Fun, "i18n", "TPlural") || isSelector(node.Fun, "i18n", "HTMLPlural")) && len(node.Args) >= 4:
+					one, okOne := stringLiteral(node.Args[2])
+					other, okOther := stringLiteral(node.Args[3])
+					if !okOne || !okOther {
+						problems = append(problems, fileSet.Position(node.Pos()).String()+": i18n plural calls take both English forms as string literals")
+						break
+					}
+					messages[other+"_one"] = one
+					messages[other+"_other"] = other
 				case isSelector(node.Fun, "i18n", "N") && len(node.Args) == 1:
 					message, ok := stringLiteral(node.Args[0])
 					if !ok {

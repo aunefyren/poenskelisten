@@ -5,8 +5,9 @@ var ignoreNav = document.getElementById('nav');
 var groups;
 var jwt;
 var admin = false;
-var currency = "$"
-var currency_pad = true;
+var currency = "$";
+var currency_padding = true;
+var currency_left = false;
 info(t("Loading..."));
 showLoggedOutMenu();
 jwt = "";

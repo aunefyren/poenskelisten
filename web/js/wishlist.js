@@ -397,26 +397,9 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
 
     html += '<span class="wish-title-text">' + wish_object.name + '</span>'
 
-    if(wish_object.price && wish_object.price != 0) {
-
-        var currency_string = currency
-        if(currency_padding) {
-            if(currency_left) {
-                currency_string = currency_string + " ";
-            } else {
-                currency_string = " " + currency_string;
-            }
-        }
-
-        html += '<div class="wish-price unselectable" title="' + t("Price") + '">'
-
-        if(currency_left) {
-            html += currency_string + wish_object.price
-        } else {
-            html += wish_object.price + currency_string
-        }
-        
-        html += '</div>'
+    var price = formatPrice(wish_object.price);
+    if(price) {
+        html += '<div class="wish-price unselectable" title="' + t("Price") + '">' + price + '</div>'
     }
 
     html += wishQuantityTagHTML(quantity, claimedQuantity, manages, wish_object.wish_claimable)
@@ -556,14 +539,16 @@ function wishQuantityTagHTML(quantity, claimedQuantity, manages, claimable) {
     if(quantity <= 1) {
         return '';
     }
-    // Only shown for more than one, so these counts are always plural.
-    var text = t("{count} wanted", {count: quantity});
-    var title = t("The owner wants {count} of this.", {count: quantity});
+    // Only shown for more than one, but other languages have more plural
+    // forms than English's two, so each count still goes through tPlural.
+    var text = tPlural(quantity, "{count} wanted", "{count} wanted");
+    var title = tPlural(quantity, "The owner wants {count} of this.", "The owner wants {count} of this.");
     if(manages) {
-        title = t("You want {count} of this.", {count: quantity});
+        title = tPlural(quantity, "You want {count} of this.", "You want {count} of this.");
     } else if(claimable) {
-        text = t("{claimed} of {quantity} claimed", {claimed: claimedQuantity, quantity: quantity});
-        title = (quantity - claimedQuantity > 0 ? t("{left} of {quantity} can still be claimed.", {left: quantity - claimedQuantity, quantity: quantity}) : t("All {quantity} are claimed.", {quantity: quantity}));
+        var left = quantity - claimedQuantity;
+        text = tPlural(claimedQuantity, "{count} of {quantity} claimed", "{count} of {quantity} claimed", {quantity: quantity});
+        title = (left > 0 ? tPlural(left, "{count} of {quantity} can still be claimed.", "{count} of {quantity} can still be claimed.", {quantity: quantity}) : tPlural(quantity, "All {count} are claimed.", "All {count} are claimed."));
     }
     return '<div class="wish-price wish-quantity unselectable" title="' + escapeHTML(title) + '">' + escapeHTML(text) + '</div>';
 }
@@ -618,7 +603,7 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
     }
 
     if(left > 0) {
-        var claimTitle = quantity > 1 ? t("{left} of {quantity} can still be claimed. Claim this gift", {left: left, quantity: quantity}) : t("Claim this gift");
+        var claimTitle = quantity > 1 ? tPlural(left, "{count} of {quantity} can still be claimed. Claim this gift", "{count} of {quantity} can still be claimed. Claim this gift", {quantity: quantity}) : t("Claim this gift");
         html += `<div class="profile-icon clickable" title="${escapeHTML(claimTitle)}" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), left, quantity, String(wish_object.name))}>`;
         html += '<img class="icon-img " src="/assets/check.svg">'
         html += '</div>'
@@ -663,7 +648,7 @@ function claimPeople(claim, viewer_id) {
     if(hidden == 1) {
         names.push(withOthers ? t("someone else") : t("Someone"));
     } else if(hidden > 1) {
-        names.push(withOthers ? t("{count} others", {count: hidden}) : t("{count} people", {count: hidden}));
+        names.push(withOthers ? tPlural(hidden, "{count} other", "{count} others") : tPlural(hidden, "{count} person", "{count} people"));
     }
     return {names: names, you: you, plural: names.length > 1 || hidden > 1};
 }
@@ -687,15 +672,15 @@ function joinNames(names) {
 // agree the verb with whoever is buying.
 function claimSentence(claim, quantity, viewer_id) {
     var people = claimPeople(claim, viewer_id);
-    var params = {names: joinNames(people.names), count: claim.quantity, quantity: quantity};
+    var params = {names: joinNames(people.names), quantity: quantity};
     if(people.you && people.names.length == 0) {
-        return quantity > 1 ? t("You are buying {count} of {quantity}.", params) : t("You are buying this.");
+        return quantity > 1 ? tPlural(claim.quantity, "You are buying {count} of {quantity}.", "You are buying {count} of {quantity}.", params) : t("You are buying this.");
     } else if(people.you) {
-        return quantity > 1 ? t("You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
+        return quantity > 1 ? tPlural(claim.quantity, "You and {names} are buying {count} of {quantity}.", "You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
     } else if(people.plural) {
-        return quantity > 1 ? t("{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
+        return quantity > 1 ? tPlural(claim.quantity, "{names} are buying {count} of {quantity}.", "{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
     }
-    return quantity > 1 ? t("{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
+    return quantity > 1 ? tPlural(claim.quantity, "{names} is buying {count} of {quantity}.", "{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
 }
 
 // The others on the viewer's claim, joined for the claim dialog, or "".
@@ -708,7 +693,7 @@ function claim_wish(wish_id, wishlist_id, group_id, user_id, left, quantity, wis
     if(left > 1) {
         var html = `
             <form action="" ${onSubmit('claim_wish_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>
-                <label for="claim_quantity">${escapeHTML(t("{left} of {quantity} “{name}” can still be claimed. How many are you buying?", {left: left, quantity: quantity, name: wish_name}))}</label><br>
+                <label for="claim_quantity">${escapeHTML(tPlural(left, "{count} of {quantity} “{name}” can still be claimed. How many are you buying?", "{count} of {quantity} “{name}” can still be claimed. How many are you buying?", {quantity: quantity, name: wish_name}))}</label><br>
                 <input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${left}" step="1" value="1" autocomplete="off" required />
                 <button id="register-button" type="submit" href="/">${t("Claim")}</button>
             </form>
@@ -743,7 +728,7 @@ function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quan
         html += `<form action="" ${onSubmit('change_claim_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id), quantity > 1)}>`;
         html += `<p class="text-body">${escapeHTML(t("“{name}”.", {name: wish_name}) + withWhom)}</p>`;
         if(quantity > 1) {
-            html += `<label for="claim_quantity">${escapeHTML(t("How many are you buying? You can claim up to {count}.", {count: most}))}</label><br>`;
+            html += `<label for="claim_quantity">${escapeHTML(tPlural(most, "How many are you buying? You can claim up to {count}.", "How many are you buying? You can claim up to {count}."))}</label><br>`;
             html += `<input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${most}" step="1" value="${units}" autocomplete="off" required />`;
         }
         html += `<input class="clickable" type="checkbox" id="claim_open_to_join"${open_to_join ? " checked" : ""}>`;

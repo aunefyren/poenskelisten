@@ -540,6 +540,46 @@ func TestOIDCCallbackAutoCreatedUserKeepsBrowserLanguage(t *testing.T) {
 	}
 }
 
+// Without a language cookie, an account single sign-on creates takes the
+// language the browser asks for, and the browser gets the account's
+// language cookie as it signs in.
+func TestOIDCCallbackAutoCreatedUserTakesTheAcceptedLanguage(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	config.ConfigFile.OIDCAutoCreateUsers = true
+	enablePrivateKey(t)
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "Ada", "Lovelace", "")
+
+	w := httptest.NewRecorder()
+	req := callbackRequest("matching-state")
+	req.Header.Set("Accept-Language", "en-GB,en;q=0.8")
+	ctxTestHelper(w, req, OIDCCallback)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body=%s", w.Code, w.Body.String())
+	}
+	user, err := database.GetUserInformationByEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("auto-created user not found: %v", err)
+	}
+	full, err := database.GetAllUserInformation(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Language != "en-GB" {
+		t.Errorf("Language = %q, want en-GB from Accept-Language", full.Language)
+	}
+	cookies := map[string]string{}
+	for _, cookie := range w.Result().Cookies() {
+		cookies[cookie.Name] = cookie.Value
+	}
+	if cookies[LanguageCookie] != "en-GB" || cookies[i18n.LanguageSourceCookie] != "account" {
+		t.Errorf("language cookies = %v, want en-GB from the account", cookies)
+	}
+}
+
 // A language cookie that came from another account, the previous user's on a
 // shared computer, isn't carried into an account single sign-on creates.
 func TestOIDCCallbackAutoCreatedUserIgnoresAnotherAccountsLanguage(t *testing.T) {

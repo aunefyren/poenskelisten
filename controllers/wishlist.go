@@ -1684,7 +1684,16 @@ func GetPublicWishlist(context *gin.Context) {
 		return wishlistObject.Wishes[j].CreatedAt.Before(wishlistObject.Wishes[i].CreatedAt)
 	})
 
-	context.JSON(http.StatusOK, gin.H{"wishlist": wishlistObject, "message": "Wishlist retrieved.", "currency": config.ConfigFile.PoenskelistenCurrency, "padding": config.ConfigFile.PoenskelistenCurrencyPad})
+	// The currency settings carry the names the signed-in wishlist page gets
+	// them under (GetWishesFromWishlist); "padding" is the older name.
+	context.JSON(http.StatusOK, gin.H{
+		"wishlist":         wishlistObject,
+		"message":          "Wishlist retrieved.",
+		"currency":         config.ConfigFile.PoenskelistenCurrency,
+		"padding":          config.ConfigFile.PoenskelistenCurrencyPad,
+		"currency_padding": config.ConfigFile.PoenskelistenCurrencyPad,
+		"currency_left":    config.ConfigFile.PoenskelistenCurrencyLeft,
+	})
 }
 
 // deleteWishlistImages removes the image files of the wishes on a deleted

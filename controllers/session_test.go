@@ -2,9 +2,13 @@ package controllers
 
 import (
 	"aunefyren/poenskelisten/config"
+	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -180,4 +184,32 @@ func TestSessionHandlersDatabaseErrors(t *testing.T) {
 		{name: "APILogoutAll", handler: APILogoutAll, method: "POST", path: "/api/auth/tokens/logout-all"},
 		{name: "APIAdminRevokeUserSessions", handler: APIAdminRevokeUserSessions, method: "DELETE", path: "/api/admin/users/00000000-0000-0000-0000-00000000000a/sessions", params: gin.Params{{Key: "user_id", Value: "00000000-0000-0000-0000-00000000000a"}}, admin: true},
 	})
+}
+
+// Every way of signing in funnels through issueSSOSession, which sets the
+// account's language cookie; a password login stands for them all.
+func TestGenerateTokenSetsTheAccountsLanguageCookie(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	user := createTestUserWithPassword(t, "correct-horse-battery-staple")
+	if err := database.SetUserLanguage(user.ID, "en-GB"); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/open/tokens/register", strings.NewReader(`{"email":"`+*user.Email+`","password":"correct-horse-battery-staple"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	GenerateToken(ctx)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	cookies := map[string]string{}
+	for _, cookie := range w.Result().Cookies() {
+		cookies[cookie.Name] = cookie.Value
+	}
+	if cookies[LanguageCookie] != "en-GB" || cookies[i18n.LanguageSourceCookie] != "account" {
+		t.Errorf("cookies = %v, want the account's en-GB", cookies)
+	}
 }
