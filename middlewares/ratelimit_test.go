@@ -2,16 +2,23 @@ package middlewares
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"aunefyren/poenskelisten/logger"
+
 	"github.com/gin-gonic/gin"
+	"github.com/sirupsen/logrus"
+	"github.com/sirupsen/logrus/hooks/test"
 )
 
 func allowed(limiter *rateLimiter, key string) bool {
-	ok, _ := limiter.allow(key)
+	ok, _, _ := limiter.allow(key)
 	return ok
 }
 
@@ -120,7 +127,7 @@ func TestRateLimiterRetryAfterCountsFromOldestHit(t *testing.T) {
 	limiter.allow("k")
 	*now = now.Add(10 * time.Second)
 
-	ok, retryAfter := limiter.allow("k")
+	ok, retryAfter, _ := limiter.allow("k")
 	if ok {
 		t.Fatal("third request should be blocked")
 	}
@@ -143,13 +150,13 @@ func TestRateLimiterSweepDropsIdleKeys(t *testing.T) {
 	*now = now.Add(31 * time.Second)
 	limiter.allow("trigger")
 
-	if _, ok := limiter.hits["idle"]; ok {
+	if _, ok := limiter.clients["idle"]; ok {
 		t.Error("idle key should have been swept")
 	}
-	if _, ok := limiter.hits["active"]; !ok {
+	if _, ok := limiter.clients["active"]; !ok {
 		t.Error("active key should be kept")
 	}
-	if _, ok := limiter.hits["trigger"]; !ok {
+	if _, ok := limiter.clients["trigger"]; !ok {
 		t.Error("key hit during the sweep should be kept")
 	}
 }
@@ -164,7 +171,7 @@ func TestRateLimiterSweepWaitsAWindow(t *testing.T) {
 	limiter.lastSweep = now.Add(-time.Second)
 	limiter.allow("other")
 
-	if _, ok := limiter.hits["old"]; !ok {
+	if _, ok := limiter.clients["old"]; !ok {
 		t.Error("sweep should not run more than once per window")
 	}
 }
@@ -218,5 +225,151 @@ func TestRateLimitBodies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	cases := []struct {
+		remoteAddr string
+		want       string
+	}{
+		{"203.0.113.1:1234", "203.0.113.1"},
+		{"[::ffff:203.0.113.1]:1234", "203.0.113.1"},
+		{"[2001:db8:1:2:aaaa::1]:1234", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:2:bbbb:cccc:dddd:eeee]:1234", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:3::1]:1234", "2001:db8:1:3::/64"},
+		{"[::1]:1234", "::1"},
+		{"127.0.0.1:1234", "127.0.0.1"},
+	}
+	for _, c := range cases {
+		ctx, _ := rateLimitTestRecorder()
+		ctx.Request.RemoteAddr = c.remoteAddr
+		if got := clientKey(ctx); got != c.want {
+			t.Errorf("clientKey(%s) = %q, want %q", c.remoteAddr, got, c.want)
+		}
+	}
+}
+
+func TestRateLimitCountsIPv6By64(t *testing.T) {
+	handler := RateLimit(1, time.Minute)
+
+	first := rateLimitTestContext()
+	first.Request.RemoteAddr = "[2001:db8::1]:1234"
+	handler(first)
+
+	sameNetwork := rateLimitTestContext()
+	sameNetwork.Request.RemoteAddr = "[2001:db8::ffff:2]:1234"
+	handler(sameNetwork)
+	if !sameNetwork.IsAborted() {
+		t.Error("another address in the same /64 should share the budget")
+	}
+
+	otherNetwork := rateLimitTestContext()
+	otherNetwork.Request.RemoteAddr = "[2001:db8:0:1::1]:1234"
+	handler(otherNetwork)
+	if otherNetwork.IsAborted() {
+		t.Error("an address in another /64 should have its own budget")
+	}
+}
+
+func TestRateLimiterRefusesNewClientsWhenFull(t *testing.T) {
+	ensureLogger()
+	limiter := newRateLimiter(5, time.Minute)
+	now := fakeClock(limiter)
+	for i := 0; i < maxTrackedClients; i++ {
+		limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
+	}
+
+	*now = now.Add(2 * time.Second)
+	if allowed(limiter, "new") {
+		t.Error("a new client should be refused while the limiter is full")
+	}
+	if !allowed(limiter, "0") {
+		t.Error("a tracked client should keep its budget while the limiter is full")
+	}
+	if len(limiter.clients) != maxTrackedClients {
+		t.Errorf("tracking %d clients, want %d", len(limiter.clients), maxTrackedClients)
+	}
+
+	// Once their hits leave the window, the sweep makes room again.
+	*now = now.Add(time.Minute)
+	if !allowed(limiter, "new") {
+		t.Error("a new client should be allowed once expired clients are swept")
+	}
+}
+
+func TestRateLimiterLetsNewClientsThroughWhenFull(t *testing.T) {
+	ensureLogger()
+	limiter := newRateLimiter(1, time.Minute)
+	limiter.letThroughWhenFull = true
+	now := fakeClock(limiter)
+	for i := 0; i < maxTrackedClients; i++ {
+		limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
+	}
+
+	*now = now.Add(2 * time.Second)
+	if !allowed(limiter, "new") || !allowed(limiter, "new") {
+		t.Error("a new client should be let through, untracked, while the limiter is full")
+	}
+	if allowed(limiter, "0") {
+		t.Error("a tracked client should keep its limit while the limiter is full")
+	}
+	if len(limiter.clients) != maxTrackedClients {
+		t.Errorf("tracking %d clients, want %d", len(limiter.clients), maxTrackedClients)
+	}
+}
+
+func TestRateLimiterReportsFirstRefusalPerWindow(t *testing.T) {
+	limiter := newRateLimiter(1, time.Minute)
+	now := fakeClock(limiter)
+
+	limiter.allow("k")
+	var firsts []bool
+	for i := 0; i < 3; i++ {
+		_, _, first := limiter.allow("k")
+		firsts = append(firsts, first)
+	}
+	*now = now.Add(time.Minute)
+	limiter.allow("k")
+	_, _, first := limiter.allow("k")
+	firsts = append(firsts, first)
+
+	want := []bool{true, false, false, true}
+	for i := range want {
+		if firsts[i] != want[i] {
+			t.Errorf("refusals reported as first = %v, want %v", firsts, want)
+			break
+		}
+	}
+}
+
+func TestRateLimitLogsFirstRefusal(t *testing.T) {
+	ensureLogger()
+	hook := test.NewLocal(logger.Log)
+	t.Cleanup(hook.Reset)
+	handler := RateLimitAPI(1, time.Minute)
+
+	for i := 0; i < 4; i++ {
+		handler(rateLimitTestContext())
+	}
+
+	var warnings []string
+	for _, entry := range hook.AllEntries() {
+		if entry.Level == logrus.WarnLevel && strings.Contains(entry.Message, "rate limit") {
+			warnings = append(warnings, entry.Message)
+		}
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("logged %d rate limit warnings, want 1: %v", len(warnings), warnings)
+	}
+	if !strings.Contains(warnings[0], "203.0.113.1") {
+		t.Errorf("warning %q does not name the client", warnings[0])
+	}
+}
+
+func ensureLogger() {
+	if logger.Log == nil {
+		logger.Log = logrus.New()
+		logger.Log.SetOutput(io.Discard)
 	}
 }

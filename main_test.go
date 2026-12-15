@@ -1745,9 +1745,9 @@ func TestFrontendEscapesUserText(t *testing.T) {
 }
 
 // The endpoints that check a secret, or send an e-mail, are each
-// rate-limited per client IP, and every MFA code check draws on one shared
-// budget. httptest gives every
-// request the same RemoteAddr, so they all count against one client.
+// rate-limited per client IP, and routes checking the same kind of secret
+// draw on one shared budget. httptest gives every request the same
+// RemoteAddr, so they all count against one client.
 func TestInitRouterRateLimitsSecretChecks(t *testing.T) {
 	cases := []struct {
 		method string
@@ -1755,12 +1755,20 @@ func TestInitRouterRateLimitsSecretChecks(t *testing.T) {
 		limit  int
 	}{
 		{http.MethodPost, "/api/open/tokens/register", 20},
+		{http.MethodPost, "/api/open/users", 20},
+		{http.MethodGet, "/api/open/users/reset/CODE", 20},
+		{http.MethodPost, "/api/open/users/password", 20},
+		{http.MethodPost, "/api/open/users/verify/CODE", 20},
+		{http.MethodPost, "/api/auth/users/update", 20},
 		{http.MethodPost, "/api/open/tokens/mfa", 10},
 		{http.MethodPost, "/api/open/users/reset", 5},
+		{http.MethodPost, "/api/open/users/verification", 5},
 		{http.MethodPost, "/api/open/users/mfa/activate", 10},
 		{http.MethodPost, "/api/auth/users/mfa/disable", 10},
 		{http.MethodGet, "/oauth/authorize", 60},
+		{http.MethodPost, "/oauth/consent", 60},
 		{http.MethodPost, "/oauth/token", 120},
+		{http.MethodPost, "/oauth/revoke", 120},
 	}
 	for _, c := range cases {
 		t.Run(c.path, func(t *testing.T) {
@@ -1790,26 +1798,52 @@ func TestInitRouterRateLimitsSecretChecks(t *testing.T) {
 		})
 	}
 
-	t.Run("MFA routes share a budget", func(t *testing.T) {
-		router, token := setupRouterTest(t)
-		user := createRouterUser(t, "Limited", false)
-		send := func(path string) int {
-			w := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
-			req.Header.Set("Authorization", token(user.ID, false))
-			router.ServeHTTP(w, req)
-			return w.Code
-		}
-
-		for i := 0; i < 10; i++ {
-			send("/api/open/tokens/mfa")
-		}
-		for _, path := range []string{"/api/open/users/mfa/activate", "/api/auth/users/mfa/disable"} {
-			if code := send(path); code != http.StatusTooManyRequests {
-				t.Errorf("POST %s after the MFA budget was spent = %d, want 429", path, code)
+	sharedBudgets := []struct {
+		name   string
+		spend  string
+		limit  int
+		others []string
+	}{
+		{"MFA", "POST /api/open/tokens/mfa", 10, []string{
+			"POST /api/open/users/mfa/activate",
+			"POST /api/auth/users/mfa/disable",
+		}},
+		{"password", "POST /api/open/tokens/register", 20, []string{
+			"POST /api/open/users",
+			"GET /api/open/users/reset/CODE",
+			"POST /api/open/users/password",
+			"POST /api/open/users/verify/CODE",
+			"POST /api/auth/users/update",
+		}},
+		{"e-mail", "POST /api/open/users/reset", 5, []string{
+			"POST /api/open/users/verification",
+		}},
+		{"authorize", "GET /oauth/authorize", 60, []string{"POST /oauth/consent"}},
+		{"token", "POST /oauth/token", 120, []string{"POST /oauth/revoke"}},
+	}
+	for _, budget := range sharedBudgets {
+		t.Run(budget.name+" routes share a budget", func(t *testing.T) {
+			router, token := setupRouterTest(t)
+			user := createRouterUser(t, "Limited", false)
+			send := func(route string) int {
+				method, path, _ := strings.Cut(route, " ")
+				w := httptest.NewRecorder()
+				req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+				req.Header.Set("Authorization", token(user.ID, false))
+				router.ServeHTTP(w, req)
+				return w.Code
 			}
-		}
-	})
+
+			for i := 0; i < budget.limit; i++ {
+				send(budget.spend)
+			}
+			for _, route := range budget.others {
+				if code := send(route); code != http.StatusTooManyRequests {
+					t.Errorf("%s after the %s budget was spent = %d, want 429", route, budget.name, code)
+				}
+			}
+		})
+	}
 }
 
 // X-Forwarded-For only picks the client IP the rate limits count against when
@@ -1934,6 +1968,10 @@ func TestInitRouterRefusesSignInFromOtherSites(t *testing.T) {
 		"/api/open/users/mfa/enroll",
 		"/api/open/users/mfa/activate",
 		"/api/open/users/verify/123456",
+		"/api/open/users",
+		"/api/open/users/password",
+		"/api/open/users/reset",
+		"/api/open/users/verification",
 		"/oauth/consent",
 	} {
 		w := post(path, "https://evil.example", "cross-site")
@@ -1950,9 +1988,25 @@ func TestInitRouterRefusesSignInFromOtherSites(t *testing.T) {
 			t.Errorf("POST %s from another site answered %q, want %s", path, contentType, want)
 		}
 	}
-	// Refused requests don't spend the visitor's sign-in budget.
+	// Refused requests don't spend the visitor's sign-in budget, including a
+	// plain GET of the reset-code check, which an <img> on any page can send.
 	for i := 0; i < 20; i++ {
 		post("/api/open/tokens/register", "https://evil.example", "cross-site")
+		post("/api/open/users", "https://evil.example", "cross-site")
+		req := httptest.NewRequest(http.MethodGet, "/api/open/users/reset/bogus", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("GET /api/open/users/reset/bogus from another site = %d, want 403", w.Code)
+		}
+	}
+	// Nor the e-mail budget shared by reset requests and verification e-mails.
+	for i := 0; i < 5; i++ {
+		post("/api/open/users/verification", "https://evil.example", "cross-site")
+	}
+	if w := post("/api/open/users/reset", "https://wishlist.example.com", "same-origin"); w.Code == http.StatusTooManyRequests {
+		t.Error("reset request from the app was rate-limited after cross-site requests")
 	}
 
 	w := post("/api/open/tokens/register", "https://wishlist.example.com", "same-origin")

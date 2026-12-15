@@ -90,7 +90,7 @@ You can configure Pønskelisten in **three different ways**:
 |-----|-----|-----|-------|--------------|
 | poenskelisten_port | port | port | int | Port to run on (default: `8080`) |
 | poenskelisten_external_url | externalurl | externalurl | string | **Required.** The main URL users open in their browser, e.g. `https://wishlist.example.com`. Used for login, e-mail links, public wishlist links, single sign-on and as the OAuth issuer. If unset, only `http://localhost:<port>` can log in. |
-| poenskelisten_additional_urls | additionalurls | additionalurls | string | Comma-separated extra URLs users can log in from, e.g. `http://192.168.1.10:8080,http://wishlist.lan`. Each must be just scheme, host and port. Links and single sign-on still use `external_url` (the SSO button switches to it). Sign-in, MFA, e-mail verification and OAuth consent requests sent from any page not on `external_url` or one of these URLs are refused with `403`, so a page opened on an unlisted address (another hostname, a bare IP) cannot sign in. |
+| poenskelisten_additional_urls | additionalurls | additionalurls | string | Comma-separated extra URLs users can log in from, e.g. `http://192.168.1.10:8080,http://wishlist.lan`. Each must be just scheme, host and port. Links and single sign-on still use `external_url` (the SSO button switches to it). Sign-in, registration, password reset, MFA, e-mail verification and OAuth consent requests sent from any page not on `external_url` or one of these URLs are refused with `403`, so a page opened on an unlisted address (another hostname, a bare IP) cannot sign in. |
 | poenskelisten_trusted_proxies | trustedproxies | trustedproxies | string | Comma-separated IP addresses or CIDR ranges of your reverse proxy, e.g. `172.18.0.2` or `172.16.0.0/12`. Only these may report a visitor's IP through `X-Forwarded-For`. **Set this when running behind a reverse proxy**, see [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | poenskelisten_environment | environment | environment | string | `production` or `test` |
 | poenskelisten_test_email | testemail | testemail | string | E-mail destination when in `test` |
@@ -323,7 +323,8 @@ Remove `generateinvite` after first run to stop generating codes on start up.
 
 ### Behind a reverse proxy
 
-Login, MFA, password reset and the OAuth endpoints are rate-limited per visitor IP. Behind a
+Login, registration, MFA, e-mail verification, password reset and change,
+and the OAuth endpoints are rate-limited per visitor IP. Behind a
 reverse proxy, every request reaches Pønskelisten from the proxy's address, so
 set `trustedproxies` to that address for the real visitor IP to be used:
 
@@ -335,6 +336,14 @@ set `trustedproxies` to that address for the real visitor IP to be used:
 Without it, `X-Forwarded-For` is ignored and all visitors share one rate limit,
 and the log warns about this once after startup. Only list proxies you run:
 any address in the list can claim to be any visitor.
+
+IPv6 visitors are counted by their `/64` network, since one home or server is
+usually given a whole `/64` (loopback keeps its own address). A visitor's first
+refused request in each window is logged as a warning, with its address and the
+route. Each limit tracks up to 100,000 visitors at once. Past that, the limits on
+password and code checks refuse new visitors until older ones expire, while the
+OAuth limits, which every page load goes through, let new visitors through
+without counting them.
 
 Pønskelisten's access log, on its standard output, leaves out query strings and
 the codes some URLs carry: password reset and e-mail verification codes, and
