@@ -456,8 +456,10 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	router.POST("/oauth/consent", middlewares.SameOriginForm(), authorizeLimit, controllers.APIOAuthConsent)
 	router.POST("/oauth/token", tokenLimit, controllers.APIOAuthToken)
 	router.POST("/oauth/revoke", tokenLimit, controllers.APIOAuthRevoke)
-	// Open dynamic client registration (RFC 7591), rate-limited per IP.
-	router.POST("/oauth/register", middlewares.RateLimit(10, time.Hour), controllers.APIOAuthRegister)
+	// Open dynamic client registration (RFC 7591), rate-limited per IP. No
+	// page load goes through it and every registration stores a client, so
+	// unlike the limiters above, this one refuses new clients when it is full.
+	router.POST("/oauth/register", middlewares.RateLimitStrict(10, time.Hour), controllers.APIOAuthRegister)
 
 	// MCP resource server (self-gates on MCPEnabled; OAuth-protected).
 	router.Any("/mcp", mcpserver.Handler())
