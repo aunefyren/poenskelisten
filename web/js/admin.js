@@ -798,13 +798,18 @@ function PlaceUserDataInModal(user_object) {
     // signs in through the identity provider has none to manage here.
     var passwordAccount = user_object.auth_source !== "oidc";
 
+    // A deleted account has no e-mail address left: deleting freed it.
     var details = [
         t("Name: {name}", {name: user_object.first_name + " " + user_object.last_name}),
-        t("Email: {email}", {email: user_object.email}),
+    ];
+    if(user_object.email) {
+        details.push(t("Email: {email}", {email: user_object.email}));
+    }
+    details.push(
         t("Joined: {date}", {date: date_string}),
         t("Administrator: {answer}", {answer: user_object.admin ? t("Yes") : t("No")}),
         t("Sign-in: {method}", {method: signInMethodLabel(user_object)})
-    ];
+    );
     if(passwordAccount) {
         details.push(user_object.mfa_enabled ? t("Two-factor: Enabled") : t("Two-factor: Disabled"));
     }

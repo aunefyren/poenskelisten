@@ -224,7 +224,9 @@ func NewAdminUser(user User) AdminUser {
 		AuthSource: AuthSourceLocal,
 		OIDCLinked: user.HasOIDCIdentity(),
 	}
-	if user.Email != nil {
+	// A deleted account's address was freed for someone else to use; what it
+	// holds now is a placeholder, not worth showing.
+	if user.Email != nil && adminUser.Enabled {
 		adminUser.Email = *user.Email
 	}
 	if !user.IsLocalAuth() {

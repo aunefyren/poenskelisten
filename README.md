@@ -172,6 +172,11 @@ works the same afterwards.
 3. Otherwise a new account is created **only if** `oidc_auto_create_users` is on
    (default off); the account is created pre-verified with no local password.
 
+Deleting an account frees its e-mail address and unlinks its IdP identity. The
+person can then register again with that address, or, with
+`oidc_auto_create_users` on, get a fresh account at their next SSO login. With
+it off, they're treated like anyone without an account.
+
 Names from the IdP follow the same character rule as local registration: tags
 such as `<b>` are removed whole, then any remaining `<`, `>`, `"` and backticks,
 before a new account is stored. If the IdP sends no usable given name, the first

@@ -204,6 +204,12 @@ func TestNewAdminUserDisabledAccount(t *testing.T) {
 	if NewAdminUser(User{}).Enabled {
 		t.Error("an account without an enabled flag is shown as enabled")
 	}
+
+	// Deleting freed the address; the placeholder it holds isn't shown.
+	freed := "deleted-1@deleted.invalid"
+	if email := NewAdminUser(User{Enabled: boolPtr(false), Email: &freed}).Email; email != "" {
+		t.Errorf("a deleted account shows the e-mail %q", email)
+	}
 }
 
 // TestHashPasswordTooLongKeepsExistingHash: bcrypt refuses inputs over 72

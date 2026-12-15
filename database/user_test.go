@@ -613,3 +613,90 @@ func TestLanguageColumnAddedToExistingUsers(t *testing.T) {
 		t.Errorf("language = %q, want empty", stored.Language)
 	}
 }
+
+// Deleting an account frees its e-mail address and single sign-on identity,
+// so the same person can register again with it (#216).
+func TestDeleteUserFreesItsIdentity(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUserWithEmail(t, "ada@example.com")
+	issuer, subject := testIssuer, "sub-deleted"
+	if err := linkUserOIDC(user.ID, issuer, subject); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := DeleteUser(user.ID); err != nil {
+		t.Fatalf("DeleteUser error: %v", err)
+	}
+
+	stored, err := GetAllUserInformationAnyState(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Enabled == nil || *stored.Enabled {
+		t.Error("the deleted account is still enabled")
+	}
+	if stored.Email == nil || *stored.Email != deletedUserEmail(user.ID) {
+		t.Errorf("email = %v, want %q", stored.Email, deletedUserEmail(user.ID))
+	}
+	if stored.OIDCIssuer != nil || stored.OIDCSubject != nil {
+		t.Errorf("single sign-on identity kept: %v %v", stored.OIDCIssuer, stored.OIDCSubject)
+	}
+
+	if unique, err := VerifyUniqueUserEmail("ada@example.com"); err != nil || !unique {
+		t.Errorf("VerifyUniqueUserEmail = %v, %v; want the address free", unique, err)
+	}
+	again := createTestUserWithEmail(t, "ada@example.com")
+	if again.ID == user.ID {
+		t.Error("registering again returned the deleted account")
+	}
+}
+
+func TestDeleteUserRefusesAMissingOrDeletedAccount(t *testing.T) {
+	setupTestDB(t)
+	if err := DeleteUser(uuid.New()); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("unknown ID: error = %v, want ErrUserNotFound", err)
+	}
+
+	user := createTestUser(t)
+	if err := DeleteUser(user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteUser(user.ID); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("deleted twice: error = %v, want ErrUserNotFound", err)
+	}
+}
+
+// Accounts deleted before deleting freed identities are freed at startup;
+// enabled ones are left alone, and running it again changes nothing.
+func TestFreeDeletedUserIdentities(t *testing.T) {
+	setupTestDB(t)
+	deleted := createTestUserWithEmail(t, "old@example.com")
+	if err := linkUserOIDC(deleted.ID, testIssuer, "sub-old"); err != nil {
+		t.Fatal(err)
+	}
+	// Deleting used to only disable the account.
+	if err := Instance.Model(&models.User{}).Where("users.id = ?", deleted.ID).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	active := createTestUserWithEmail(t, "active@example.com")
+
+	for run := 1; run <= 2; run++ {
+		if err := FreeDeletedUserIdentities(); err != nil {
+			t.Fatalf("run %d: FreeDeletedUserIdentities error: %v", run, err)
+		}
+		stored, err := GetAllUserInformationAnyState(deleted.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Email == nil || *stored.Email != deletedUserEmail(deleted.ID) || stored.OIDCSubject != nil || stored.OIDCIssuer != nil {
+			t.Errorf("run %d: deleted account not freed: email %v, subject %v", run, stored.Email, stored.OIDCSubject)
+		}
+		kept, err := GetAllUserInformation(active.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept.Email == nil || *kept.Email != "active@example.com" {
+			t.Errorf("run %d: enabled account changed: email %v", run, kept.Email)
+		}
+	}
+}
