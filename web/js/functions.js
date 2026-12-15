@@ -807,28 +807,136 @@ function padNumber(num, size) {
     return s.substr(s.length-size);
 }
 
+// Opens the modal with modalHTML, replaces its content when it is already
+// open, or closes it when called without HTML. While it is open, the page
+// behind it is inert, so Tab can't reach it, and focus starts on the
+// dialog's first field. Closing it returns focus to whatever opened it.
+var modalOpener = null;
+var modalInertElements = [];
+
 function toggleModal(modalHTML) {
     var x = document.getElementById("myModal");
     if(x) {
         if (x.classList.contains("closed") && modalHTML) {
+            modalOpener = document.activeElement;
             x.classList.add("open");
             x.classList.remove("closed");
             x.style.display = "block";
             freezerScrolling(true);
+            setModalBackgroundInert(x, true);
         } else if(!modalHTML){
+            var wasOpen = x.classList.contains("open");
             x.classList.add("closed");
             x.classList.remove("open");
             x.style.display = "none";
             freezerScrolling(false);
+            setModalBackgroundInert(x, false);
+            if(wasOpen) {
+                restoreModalOpenerFocus();
+            }
         }
         
         if(modalHTML) {
             document.getElementById("modalContent").innerHTML = modalHTML
+            focusModalStart();
         }
     } else {
         freezerScrolling(false);
     }
 }
+
+// Makes everything outside the modal inert, or undoes it: each sibling of
+// the modal and of every element it sits in, up to <body>.
+function setModalBackgroundInert(modal, inert) {
+    if(!inert) {
+        modalInertElements.forEach(function(element) {
+            element.inert = false;
+        });
+        modalInertElements = [];
+        return;
+    }
+    for(var element = modal; element && element !== document.body; element = element.parentElement) {
+        var parent = element.parentElement;
+        if(!parent) {
+            break;
+        }
+        Array.prototype.forEach.call(parent.children, function(sibling) {
+            if(sibling !== element && !sibling.inert && sibling.tagName !== "SCRIPT") {
+                sibling.inert = true;
+                modalInertElements.push(sibling);
+            }
+        });
+    }
+}
+
+// The modal's focusable controls, in Tab order.
+function modalFocusables() {
+    var modal = document.getElementById("myModal");
+    if(!modal) {
+        return [];
+    }
+    var selector = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+    return Array.prototype.filter.call(modal.querySelectorAll(selector), function(element) {
+        return !element.disabled && element.type !== "hidden" && element.getClientRects().length > 0;
+    });
+}
+
+// Moves focus to the modal's first field, or else its title, or else the
+// content itself, so the next Tab starts inside the dialog.
+function focusModalStart() {
+    var content = document.getElementById("modalContent");
+    if(!content) {
+        return;
+    }
+    var field = Array.prototype.find.call(content.querySelectorAll("input, select, textarea"), function(element) {
+        return !element.disabled && element.type !== "hidden" && element.getClientRects().length > 0;
+    });
+    var target = field || content.querySelector(".title, .title-two") || content;
+    if(!field && !target.hasAttribute("tabindex")) {
+        target.setAttribute("tabindex", "-1");
+    }
+    target.focus({ preventScroll: true });
+}
+
+function restoreModalOpenerFocus() {
+    var opener = modalOpener;
+    modalOpener = null;
+    if(opener && opener !== document.body && document.contains(opener) && typeof opener.focus === "function") {
+        opener.focus({ preventScroll: true });
+    }
+}
+
+// Escape closes the open modal, like Cancel, and Tab and Shift+Tab wrap
+// around inside it.
+document.addEventListener("keydown", function(event) {
+    var modal = document.getElementById("myModal");
+    if(!modal || !modal.classList.contains("open")) {
+        return;
+    }
+    if(event.key === "Escape") {
+        event.preventDefault();
+        toggleModal();
+        return;
+    }
+    if(event.key !== "Tab") {
+        return;
+    }
+    var focusables = modalFocusables();
+    if(focusables.length === 0) {
+        event.preventDefault();
+        return;
+    }
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    var inside = modal.contains(document.activeElement);
+    if(event.shiftKey && (document.activeElement === first || !inside)) {
+        event.preventDefault();
+        last.focus();
+    } else if(!event.shiftKey && (document.activeElement === last || !inside)) {
+        event.preventDefault();
+        first.focus();
+    }
+});
 
 // Shows a form's error in its .form-error box (errorID), inside the form,
 // which stays open, and enables the form's submit button again. Without
@@ -989,7 +1097,7 @@ function addUniqueDisplayNames(users, nameField = "displayName") {
 
     function processUser(user) {
         if (user.first_name && user.last_name) {
-            const baseName = `${user.first_name} ${user.last_name}`;
+            const baseName = user.first_name + " " + user.last_name;
             user[nameField] = getUniqueName(baseName);
         } else if (user.first_name) {
             user[nameField] = getUniqueName(user.first_name);
@@ -1043,92 +1151,131 @@ function addUniqueDisplayNamesForObjects(objects, nameField = "displayName") {
     return objects;
 }
 
-function addUserToSelection() {
-    var newMemberName = document.getElementById("newMemberMail").value
-    var newMemberID = ""
-    if(!newMemberName || newMemberName == "") {
-        return;
-    }
+// The datalist pickers (members, groups, wishlists) keep two lists:
+// "userList", the names the input suggests, and "userIDList", each entry's ID
+// with its name as text. Both are built escaped, so a name with &, < or >
+// shows and matches exactly as typed. entries: [{id, name}].
+function pickerDatalistsHTML(entries) {
+    var names = '<datalist id="userList">';
+    var ids = '<datalist id="userIDList">';
+    entries.forEach(function(entry) {
+        var name = escapeHTML(entry.name);
+        names += `<option value="${name}">${name}</option>`;
+        ids += `<option value="${escapeHTML(entry.id)}">${name}</option>`;
+    });
+    return names + '</datalist>' + ids + '</datalist>';
+}
 
-    var membersDatalistDiv = document.getElementById("userIDList")
-    for (let index = 0; index < membersDatalistDiv.children.length; index++) {
-        if(membersDatalistDiv.children[index].innerHTML == newMemberName) {
-            newMemberID = membersDatalistDiv.children[index].value
-            membersDatalistDiv.removeChild(membersDatalistDiv.children[index])
+// The name of the picker entry with this ID, or "" if it isn't offered.
+function pickerNameForID(id) {
+    var list = document.getElementById("userIDList");
+    var options = list ? list.children : [];
+    for(var index = 0; index < options.length; index++) {
+        if(options[index].value == id) {
+            return options[index].textContent;
         }
     }
+    return "";
+}
 
-    if(!newMemberID || newMemberID == "") {
-        alert(t("Invalid user"))
-        return;
-    }
-
-    var membersDatalistDiv = document.getElementById("userList")
-    for (let index = 0; index < membersDatalistDiv.children.length; index++) {
-        if(membersDatalistDiv.children[index].value == newMemberName) {
-            membersDatalistDiv.removeChild(membersDatalistDiv.children[index])
+// Removes the first option of the datalist listID that matches, and returns
+// it, or null.
+function takePickerOption(listID, matches) {
+    var list = document.getElementById(listID);
+    var options = list ? list.children : [];
+    for(var index = 0; index < options.length; index++) {
+        if(matches(options[index])) {
+            var option = options[index];
+            option.remove();
+            return option;
         }
     }
+    return null;
+}
 
-    var membersDiv = document.getElementById("newMembers")
-    var membersDivChildren = membersDiv.children
-
-    for (let index = 0; index < membersDivChildren.length; index++) {
-        var child = membersDivChildren[index]
-        var childString = child.innerText
-        if(childString.includes(newMemberName)) {
-            return;
-        }
+// Moves the entry named in the picker's input (inputID) out of the datalists
+// and into #newMembers, shown as kind says: {icon, iconClass, title,
+// removeTitle, invalid}. Alerts kind.invalid when the input names no entry
+// still on offer, and returns the picked ID, or "".
+function addPickedEntryToSelection(inputID, kind) {
+    var input = document.getElementById(inputID);
+    var name = input.value;
+    if(!name) {
+        return "";
     }
+
+    var idOption = takePickerOption("userIDList", function(option) {
+        return option.textContent === name;
+    });
+    if(!idOption || !idOption.value) {
+        alert(kind.invalid);
+        return "";
+    }
+    var id = idOption.value;
+    takePickerOption("userList", function(option) {
+        return option.value === name;
+    });
 
     var html = `
-        <div class="group-member hoverable-opacity" title="${t("User")}" id="newMember-${newMemberID}">
-            <input type="hidden" id="newMember-value" value="${newMemberID}">
-            <input type="hidden" id="newMember-name" value="${newMemberName}">
+        <div class="group-member hoverable-opacity" title="${escapeHTML(kind.title)}" id="newMember-${escapeHTML(id)}">
+            <input type="hidden" class="newMember-value" value="${escapeHTML(id)}">
+            <input type="hidden" class="newMember-name" value="${escapeHTML(name)}">
 
             <div class="group-title">
-                <div class="profile-icon icon-border icon-background" id="group_member_image_wrapper_${newMemberID}">
-                    <img class="icon-img " src="/assets/user.svg" id="group_member_image_${newMemberID}">
+                <div class="profile-icon ${kind.iconClass}" id="group_member_image_wrapper_${escapeHTML(id)}">
+                    <img class="icon-img " src="/assets/${kind.icon}" id="group_member_image_${escapeHTML(id)}">
                 </div>
-                
+
                 <div class="group-title-text">
-                    ${newMemberName}
+                    ${escapeHTML(name)}
                 </div>
             </div>
 
-            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="${t("Remove user")}">
+            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(id))} title="${escapeHTML(kind.removeTitle)}">
                 <img class="icon-img " src="/assets/x.svg">
             </div>
         </div>
     `;
 
-    membersDiv.innerHTML += html
-    document.getElementById("newMemberMail").value = ""
-
-    getGroupMemberProfileImage(newMemberID, `group_member_image_wrapper_${newMemberID}`)
+    document.getElementById("newMembers").insertAdjacentHTML("beforeend", html);
+    input.value = "";
+    return id;
 }
 
+function addUserToSelection() {
+    var id = addPickedEntryToSelection("newMemberMail", {
+        icon: "user.svg",
+        iconClass: "icon-border icon-background",
+        title: t("User"),
+        removeTitle: t("Remove user"),
+        invalid: t("Invalid user"),
+    });
+    if(id) {
+        getGroupMemberProfileImage(id, `group_member_image_wrapper_${id}`);
+    }
+}
+
+// Takes an entry back out of #newMembers and offers it in the datalists again.
 function removeUserFromSelection(userID) {
-    var membersDiv = document.getElementById("newMembers")
-    var membersDivChildren = membersDiv.children
-
-    for (let index = 0; index < membersDivChildren.length; index++) {
-        var child = membersDivChildren[index]
-        var childProperties = child.children
-
-        var displayName = childProperties[1].value
-
-        if(childProperties[0].value.includes(userID)) {
-            child.remove();
-
-            var membersDatalistDiv = document.getElementById("userList")
-            var optionHTML = `<option value="${displayName}">${displayName}</option>`
-            membersDatalistDiv.innerHTML += optionHTML
-
-            var membersDatalistDiv = document.getElementById("userIDList")
-            var optionHTML = `<option value="${userID}">${displayName}</option>`
-            membersDatalistDiv.innerHTML += optionHTML
+    var children = document.getElementById("newMembers").children;
+    for(var index = 0; index < children.length; index++) {
+        var child = children[index];
+        if(child.id !== "newMember-" + userID) {
+            continue;
         }
+        var name = child.querySelector(".newMember-name").value;
+        child.remove();
+
+        var nameOption = document.createElement("option");
+        nameOption.value = name;
+        nameOption.textContent = name;
+        document.getElementById("userList").appendChild(nameOption);
+
+        var idOption = document.createElement("option");
+        idOption.value = userID;
+        idOption.textContent = name;
+        document.getElementById("userIDList").appendChild(idOption);
+        return;
     }
 }
 

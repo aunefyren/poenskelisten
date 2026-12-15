@@ -34,10 +34,10 @@ function editGroupTwo(user_id, group_id, groupObject) {
             <div class="title-two">${t("Edit group")}</div>
 
             <label class="form-label" for="group_name">${t("Name")}</label>
-            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" value="${groupObject.name}" autocomplete="off" required />
+            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" value="${escapeHTML(groupObject.name)}" autocomplete="off" required />
             
             <label class="form-label" for="group_description">${t("Description")} <span class="form-label-optional">${t("(optional)")}</span></label>
-            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${groupObject.description}</textarea>
+            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${escapeHTML(groupObject.description)}</textarea>
 
             <div class="alert alert-danger form-error" id="group-form-error" role="alert" style="display: none;"></div>
 
@@ -148,7 +148,7 @@ function groupMembersTwo(groupObject, userID) {
 
         html += `
             <div class="group-title-text">
-                ${groupObject.members[j].first_name} ${groupObject.members[j].last_name}
+                ${escapeHTML(groupObject.members[j].first_name + " " + groupObject.members[j].last_name)}
             </div>
         `;
 
@@ -215,21 +215,9 @@ function getUsersForGroupMembers(groupID, userID){
 function getUsersForGroupMembersTwo(usersArray, groupID, userID) {
     usersArray = addUniqueDisplayNames(usersArray)
 
-    var userListHTML = '<datalist id="userList">'
-    var userListIDHTML = '<datalist id="userIDList">'
-    for (let index = 0; index < usersArray.length; index++) {
-        if(usersArray[index].id == userID) {
-            continue
-        }
-
-        const displayName = usersArray[index].displayName;
-        const id = usersArray[index].id
-
-        userListHTML += `<option value="${displayName}">${displayName}</option>`
-        userListIDHTML += `<option value="${id}">${displayName}</option>`
-    }
-    userListHTML += '</datalist>'
-    userListIDHTML += '</datalist>'
+    var pickerHTML = pickerDatalistsHTML(usersArray
+        .filter(user => user.id != userID)
+        .map(user => ({id: user.id, name: user.displayName})));
 
     var html = `
         <div class="profile-icon clickable top-left-button" ${onClick('groupMembers', String(groupID), String(userID))} title="${t("Go back")}" style="">
@@ -244,8 +232,7 @@ function getUsersForGroupMembersTwo(usersArray, groupID, userID) {
             </div>
         </div>
 
-        ${userListHTML}
-        ${userListIDHTML}
+        ${pickerHTML}
 
         <div id="newMembers" class="newMembers">
         </div>
@@ -426,10 +413,10 @@ function createGroup(userID, groupObjectBase64) {
             <div class="title-two">${t("Create group")}</div>
 
             <label class="form-label" for="group_name">${t("Name")}</label>
-            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" autocomplete="off" value="${groupObject.name}" required />
+            <input type="text" name="group_name" id="group_name" placeholder="${t("Group name")}" autocomplete="off" value="${escapeHTML(groupObject.name)}" required />
             
             <label class="form-label" for="group_description">${t("Description")} <span class="form-label-optional">${t("(optional)")}</span></label>
-            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${groupObject.description}</textarea>
+            <textarea name="group_description" id="group_description" placeholder="${t("Group description")}" autocomplete="off">${escapeHTML(groupObject.description)}</textarea>
 
             <div id="newMembers" class="newMembers">
             </div>
@@ -503,21 +490,9 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
     var groupObject = JSON.parse(fromBASE64(groupObjectBase64))
     usersArray = addUniqueDisplayNames(usersArray)
 
-    var userListHTML = '<datalist id="userList">'
-    var userListIDHTML = '<datalist id="userIDList">'
-    for (let index = 0; index < usersArray.length; index++) {
-        if(usersArray[index].id == userID) {
-            continue
-        }
-
-        const displayName = usersArray[index].displayName;
-        const id = usersArray[index].id
-
-        userListHTML += `<option value="${displayName}">${displayName}</option>`
-        userListIDHTML += `<option value="${id}">${displayName}</option>`
-    }
-    userListHTML += '</datalist>'
-    userListIDHTML += '</datalist>'
+    var pickerHTML = pickerDatalistsHTML(usersArray
+        .filter(user => user.id != userID)
+        .map(user => ({id: user.id, name: user.displayName})));
 
     var html = '';
 
@@ -534,8 +509,7 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
             </div>
         </div>
 
-        ${userListHTML}
-        ${userListIDHTML}
+        ${pickerHTML}
 
         <div id="newMembers" class="newMembers">
         </div>
@@ -549,16 +523,7 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
     
     try {
         groupObject.members.forEach(memberID => {
-            console.log("Re-adding member: " + memberID)
-            var memberName = ""
-            var membersDatalistDiv = document.getElementById("userIDList")
-            for (let index = 0; index < membersDatalistDiv.children.length; index++) {
-                if(membersDatalistDiv.children[index].value == memberID) {
-                    memberName = membersDatalistDiv.children[index].innerHTML
-                }
-            }
-            console.log("Member name is: " + memberName)
-            document.getElementById("newMemberMail").value = memberName
+            document.getElementById("newMemberMail").value = pickerNameForID(memberID)
             addUserToSelection()
         });
     } catch (error) {
@@ -612,17 +577,7 @@ function createGroupFour(userID, groupObjectBase64){
 }
 
 function createGroupFive(wishlistArray, userID, groupObjectBase64) {
-    var wishlistListHTML = '<datalist id="userList">'
-    var wishlistListIDHTML = '<datalist id="userIDList">'
-    for (let index = 0; index < wishlistArray.length; index++) {
-        const displayName = wishlistArray[index].name;
-        const id = wishlistArray[index].id
-
-        wishlistListHTML += `<option value="${displayName}">${displayName}</option>`
-        wishlistListIDHTML += `<option value="${id}">${displayName}</option>`
-    }
-    wishlistListHTML += '</datalist>'
-    wishlistListIDHTML += '</datalist>'
+    var pickerHTML = pickerDatalistsHTML(wishlistArray.map(entry => ({id: entry.id, name: entry.name})));
 
     var html = '';
 
@@ -639,8 +594,7 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
             </div>
         </div>
 
-        ${wishlistListHTML}
-        ${wishlistListIDHTML}
+        ${pickerHTML}
 
         <div id="newMembers" class="newMembers">
         </div>
@@ -659,13 +613,10 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
         groupObject = JSON.parse(fromBASE64(groupObjectBase64));
     } catch (e) {}
     (groupObject.wishlists || []).forEach(wishlistID => {
-        var options = document.getElementById("userIDList").children;
-        for (let index = 0; index < options.length; index++) {
-            if(options[index].value == wishlistID) {
-                document.getElementById("newMemberID").value = options[index].innerHTML;
-                addWishlistToSelection();
-                break;
-            }
+        var name = pickerNameForID(wishlistID);
+        if(name) {
+            document.getElementById("newMemberID").value = name;
+            addWishlistToSelection();
         }
     });
 }
@@ -732,66 +683,13 @@ function createGroupSix(userID, groupObjectBase64) {
 }
 
 function addWishlistToSelection() {
-    var newMemberName = document.getElementById("newMemberID").value
-    var newMemberID = ""
-    if(!newMemberName || newMemberName == "") {
-        return;
-    }
-
-    var membersDatalistDiv = document.getElementById("userIDList")
-    for (let index = 0; index < membersDatalistDiv.children.length; index++) {
-        if(membersDatalistDiv.children[index].innerHTML == newMemberName) {
-            newMemberID = membersDatalistDiv.children[index].value
-            membersDatalistDiv.removeChild(membersDatalistDiv.children[index])
-        }
-    }
-
-    if(!newMemberID || newMemberID == "") {
-        alert(t("Invalid wishlist"))
-        return;
-    }
-
-    var membersDatalistDiv = document.getElementById("userList")
-    for (let index = 0; index < membersDatalistDiv.children.length; index++) {
-        if(membersDatalistDiv.children[index].value == newMemberName) {
-            membersDatalistDiv.removeChild(membersDatalistDiv.children[index])
-        }
-    }
-
-    var membersDiv = document.getElementById("newMembers")
-    var membersDivChildren = membersDiv.children
-
-    for (let index = 0; index < membersDivChildren.length; index++) {
-        var child = membersDivChildren[index]
-        var childString = child.innerText
-        if(childString.includes(newMemberName)) {
-            return;
-        }
-    }
-
-    var html = `
-        <div class="group-member hoverable-opacity" title="${t("Wishlist")}" id="newMember-${newMemberID}">
-            <input type="hidden" id="newMember-value" value="${newMemberID}">
-            <input type="hidden" id="newMember-name" value="${newMemberName}">
-
-            <div class="group-title">
-                <div class="profile-icon icon-background" id="group_member_image_wrapper_${newMemberID}">
-                    <img class="icon-img " src="/assets/list.svg" id="group_member_image_${newMemberID}">
-                </div>
-
-                <div class="group-title-text">
-                    ${newMemberName}
-                </div>
-            </div>
-
-            <div class="profile-icon clickable" ${onClick('removeUserFromSelection', String(newMemberID))} title="${t("Remove wishlist")}">
-                <img class="icon-img " src="/assets/x.svg">
-            </div>
-        </div>
-    `;
-
-    membersDiv.innerHTML += html
-    document.getElementById("newMemberID").value = ""
+    addPickedEntryToSelection("newMemberID", {
+        icon: "list.svg",
+        iconClass: "icon-background",
+        title: t("Wishlist"),
+        removeTitle: t("Remove wishlist"),
+        invalid: t("Invalid wishlist"),
+    });
 }
 
 function showWishlistsInGroup(groupID, userID){
@@ -835,7 +733,7 @@ function showWishlistsInGroupTwo(wishlistArray, userID, groupID) {
                         </div>
 
                         <div class="group-title-text">
-                            ${wishlistArray[j].name}
+                            ${escapeHTML(wishlistArray[j].name)}
                         </div>
                     </div>
                     <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistArray[j].id), String(groupID), String(userID))} title="${t("Remove wishlist from group")}">
@@ -884,17 +782,7 @@ function addWishlistToGroup(groupID, userID){
 }
 
 function addWishlistToGroupTwo(wishlistArray, userID, groupID) {
-    var wishlistListHTML = '<datalist id="userList">'
-    var wishlistListIDHTML = '<datalist id="userIDList">'
-    for (let index = 0; index < wishlistArray.length; index++) {
-        const displayName = wishlistArray[index].name;
-        const id = wishlistArray[index].id
-
-        wishlistListHTML += `<option value="${displayName}">${displayName}</option>`
-        wishlistListIDHTML += `<option value="${id}">${displayName}</option>`
-    }
-    wishlistListHTML += '</datalist>'
-    wishlistListIDHTML += '</datalist>'
+    var pickerHTML = pickerDatalistsHTML(wishlistArray.map(entry => ({id: entry.id, name: entry.name})));
 
     var html = '';
 
@@ -911,8 +799,7 @@ function addWishlistToGroupTwo(wishlistArray, userID, groupID) {
             </div>
         </div>
 
-        ${wishlistListHTML}
-        ${wishlistListIDHTML}
+        ${pickerHTML}
 
         <div id="newMembers" class="newMembers">
         </div>

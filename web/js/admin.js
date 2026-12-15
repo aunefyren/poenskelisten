@@ -40,7 +40,7 @@ function load_page(result) {
    var html = `
         <!-- The Modal -->
         <div id="myModal" class="modal closed">
-            <span class="close clickable" style="padding: 0 0.25em;" data-on-click="toggleModal">&times;</span>
+            <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
             <div class="modalContent" id="modalContent">
             </div>
             <div id="caption"></div>
@@ -169,15 +169,6 @@ function get_server_info() {
 
 }
 
-// Escape untrusted config strings before injecting them into the panel.
-function escapeServerInfo(value) {
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
-
 // Build one label + value chip. kind: "text" | "mono" | "bool" | "warn".
 function serverInfoRow(label, value, kind) {
     var chip;
@@ -191,20 +182,20 @@ function serverInfoRow(label, value, kind) {
         if(text.trim() === "") {
             chip = '<div class="server-info-value is-muted">' + t("Not set") + '</div>';
         } else if(kind === "warn") {
-            chip = '<div class="server-info-value is-warn">' + escapeServerInfo(text) + '</div>';
+            chip = '<div class="server-info-value is-warn">' + escapeHTML(text) + '</div>';
         } else if(kind === "mono") {
-            chip = '<div class="server-info-value is-mono">' + escapeServerInfo(text) + '</div>';
+            chip = '<div class="server-info-value is-mono">' + escapeHTML(text) + '</div>';
         } else {
-            chip = '<div class="server-info-value">' + escapeServerInfo(text) + '</div>';
+            chip = '<div class="server-info-value">' + escapeHTML(text) + '</div>';
         }
     }
 
-    return '<div class="server-info-line"><div class="server-info-title">' + escapeServerInfo(label) + '</div>' + chip + '</div>';
+    return '<div class="server-info-line"><div class="server-info-title">' + escapeHTML(label) + '</div>' + chip + '</div>';
 }
 
 // Wrap a set of rows under a small section heading.
 function serverInfoGroup(title, rows) {
-    return '<div class="server-info-group"><div class="server-info-group-title">' + escapeServerInfo(title) + '</div>' + rows.join("") + '</div>';
+    return '<div class="server-info-group"><div class="server-info-group-title">' + escapeHTML(title) + '</div>' + rows.join("") + '</div>';
 }
 
 // "15 minutes", "1 day"; empty for a missing value so the row reads "Not set".
@@ -388,7 +379,7 @@ function place_invites(invites_array) {
             if(invites_array[i].invite_used) {
                 html += `
                         <div class="leaderboard-object-user clickable" ${onClick('GetUserData', String(invites_array[i].user.id))}>
-                            ${t("Used by: {name}", {name: invites_array[i].user.first_name + " " + invites_array[i].user.last_name})}
+                            ${t("Used by: {name}", {name: escapeHTML(invites_array[i].user.first_name + " " + invites_array[i].user.last_name)})}
                         </div>
                     `;
             } else {
@@ -599,7 +590,7 @@ function place_oauth_clients(clients) {
         for(var i = 0; i < clients.length; i++) {
             var c = clients[i];
             var name = (c.client_name && c.client_name.trim() !== "") ? c.client_name : c.client_id;
-            var label = c.enabled ? escapeServerInfo(name) : t("{name} (revoked)", {name: escapeServerInfo(name)});
+            var label = c.enabled ? escapeHTML(name) : t("{name} (revoked)", {name: escapeHTML(name)});
 
             html += `<div class="invitation-object">`;
             html += `<div class="leaderboard-object-code">${label}</div>`;
@@ -607,7 +598,7 @@ function place_oauth_clients(clients) {
             if(c.is_first_party) {
                 html += `<div class="leaderboard-object-user">${t("Built-in")}</div>`;
             } else if(c.enabled) {
-                html += `<img class="icon-img clickable" ${onClick('revoke_oauth_client', String(escapeServerInfo(c.client_id)))} src="/assets/trash-2.svg" title="${t("Revoke")}"></img>`;
+                html += `<img class="icon-img clickable" ${onClick('revoke_oauth_client', String(escapeHTML(c.client_id)))} src="/assets/trash-2.svg" title="${t("Revoke")}"></img>`;
             } else {
                 html += `<div class="leaderboard-object-user">${t("Revoked")}</div>`;
             }
@@ -724,7 +715,7 @@ function place_users() {
     for(var i = 0; i < adminUsers.length; i++) {
         var user_object = adminUsers[i];
         // A <button> holds only phrasing content, so the row is built of spans.
-        var labels = `<span class="server-info-value">${escapeServerInfo(signInMethodLabel(user_object))}</span>`;
+        var labels = `<span class="server-info-value">${escapeHTML(signInMethodLabel(user_object))}</span>`;
         if(user_object.admin) {
             labels += `<span class="server-info-value">${t("Administrator")}</span>`;
         }
@@ -735,12 +726,12 @@ function place_users() {
         html += `
             <button type="button" class="invitation-object admin-user" ${onClick('GetUserData', String(user_object.id))} title="${t("Show account")}">
                 <span class="admin-user-row">
-                    <span class="profile-icon icon-border icon-background" id="admin_user_image_${escapeServerInfo(user_object.id)}">
+                    <span class="profile-icon icon-border icon-background" id="admin_user_image_${escapeHTML(user_object.id)}">
                         <img class="icon-img" src="/assets/user.svg" alt="">
                     </span>
                     <span class="admin-user-text">
-                        <span>${escapeServerInfo(user_object.first_name + " " + user_object.last_name)}</span>
-                        <span class="admin-user-email">${escapeServerInfo(user_object.email)}</span>
+                        <span>${escapeHTML(user_object.first_name + " " + user_object.last_name)}</span>
+                        <span class="admin-user-email">${escapeHTML(user_object.email)}</span>
                     </span>
                 </span>
                 <span class="admin-user-labels">${labels}</span>
@@ -834,17 +825,17 @@ function PlaceUserDataInModal(user_object) {
         }
         actions += `<button id="delete-user-button" class="button-danger" ${onClick('deleteUser', String(user_object.id), ssoAccount)} type="button" style="margin-top: 0.5em; padding: 0.75em 1em;">${t("Delete user")}</button>`;
         if(ssoAccount) {
-            actions += `<p class="admin-user-note">${t("Deleting the user removes their {appName} account only. Their account at {provider} is not deleted.", {appName: `{{.appName}}`, provider: escapeServerInfo(identityProviderName())})}</p>`;
+            actions += `<p class="admin-user-note">${t("Deleting the user removes their {appName} account only. Their account at {provider} is not deleted.", {appName: `{{.appName}}`, provider: escapeHTML(identityProviderName())})}</p>`;
         }
     }
 
     html = `
         <div class="user-wrapper">
-            <div class="profile-icon icon-border icon-background" id="wishlist_owner_image_${escapeServerInfo(user_object.id)}" style="width: 5em; height: 5em;">
-                <img class="icon-img " src="/assets/user.svg" id="wishlist_owner_image_img_${escapeServerInfo(user_object.id)}">
+            <div class="profile-icon icon-border icon-background" id="wishlist_owner_image_${escapeHTML(user_object.id)}" style="width: 5em; height: 5em;">
+                <img class="icon-img " src="/assets/user.svg" id="wishlist_owner_image_img_${escapeHTML(user_object.id)}">
             </div>
             <div class="user-infolist">
-                ${details.map(escapeServerInfo).join("<br>")}
+                ${details.map(escapeHTML).join("<br>")}
             </div>
         </div>
 

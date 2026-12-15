@@ -188,16 +188,6 @@ function load_page(result) {
     }
 }
 
-// Escape untrusted strings (e.g. an app's registered name) before injecting.
-function escapeAccount(value) {
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-}
-
 // Load the third-party apps the user has authorized.
 function getConnectedApps() {
     var xhttp = new XMLHttpRequest();
@@ -237,13 +227,13 @@ function placeConnectedApps(apps) {
         var app = apps[i];
         var scopeItems = "";
         for(var j = 0; j < app.scopes.length; j++) {
-            scopeItems += `<li>${escapeAccount(translateAPIMessage(app.scopes[j].description))}</li>`;
+            scopeItems += `<li>${escapeHTML(translateAPIMessage(app.scopes[j].description))}</li>`;
         }
         html += `
             <div style="border: 1px solid; border-radius: 0.5em; padding: 0.75em; margin-bottom: 0.5em; text-align: left;">
-                <b>${escapeAccount(app.client_name)}</b>
+                <b>${escapeHTML(app.client_name)}</b>
                 <ul style="margin: 0.4em 0; padding-left: 1.2em; font-size: 0.85em;">${scopeItems}</ul>
-                <button type="button" style="padding: 0.5em 1em;" ${onClick('revokeConnectedApp', String(escapeAccount(app.client_id)))}>${t("Disconnect")}</button>
+                <button type="button" style="padding: 0.5em 1em;" ${onClick('revokeConnectedApp', String(escapeHTML(app.client_id)))}>${t("Disconnect")}</button>
             </div>
         `;
     }
@@ -697,7 +687,7 @@ function GetUserData(userID) {
 }
 
 function PlaceUserData(user_object) {
-    document.getElementById("user_name").innerHTML = user_object.first_name + " " + user_object.last_name
+    document.getElementById("user_name").innerHTML = escapeHTML(user_object.first_name + " " + user_object.last_name)
     document.getElementById("email").value = user_object.email
 
     // parse date object

@@ -1267,6 +1267,34 @@ button.button-danger {
   cursor: pointer;
 }
 
+/* The modal's ×: a real button, so the keyboard reaches it, without the
+   look of the form buttons. */
+button.close {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0 0.25em;
+  border: none;
+  border-radius: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 40px;
+  font-weight: bold;
+  line-height: inherit;
+}
+
+@media (hover: hover) {
+  button.close:hover {
+    background: none;
+    opacity: 1;
+  }
+}
+
+button.close:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
 /* Small or short screens (phones, landscape, an open on-screen keyboard): use
    the whole screen for the modal, keeping just enough room for the close button. */
 @media screen and (max-width: 36em), screen and (max-height: 36em) {

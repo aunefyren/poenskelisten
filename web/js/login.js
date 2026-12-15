@@ -496,24 +496,15 @@ function redirectAfterLogin() {
     window.location.href = next;
 }
 
+// Empties the sign-in fields that are on the page: the login and reset forms
+// don't all have the same ones.
 function clear_data() {
-    try {
-        document.getElementById("password").value = "";
-    } catch(e) {
-        console.log(e)
-    }
-
-    try {
-        document.getElementById("password_repeat").value = "";
-    } catch(e) {
-        console.log(e)
-    }
-    
-    try {
-        document.getElementById("email").value = "";
-    } catch(e) {
-        console.log(e)
-    }
+    ["password", "password_repeat", "email"].forEach(function(id) {
+        var field = document.getElementById(id);
+        if(field) {
+            field.value = "";
+        }
+    });
 }
 
 function disable_login_button() {

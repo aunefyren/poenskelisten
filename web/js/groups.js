@@ -35,7 +35,7 @@ function load_page(result) {
     var html = `
                 <!-- The Modal -->
                 <div id="myModal" class="modal closed">
-                    <span class="close clickable" style="padding: 0 0.25em;" data-on-click="toggleModal">&times;</span>
+                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
                     <div class="modalContent" id="modalContent">
                     </div>
                     <div id="caption"></div>
@@ -152,7 +152,7 @@ function placeGroups(group_array, user_id) {
         html += `</div>`
 
         html += `<div id="groupName-${group_array[i].id}">`
-        html += group_array[i].name
+        html += escapeHTML(group_array[i].name)
         html += '</div>'
 
         html += '</div>'
@@ -312,7 +312,7 @@ function place_users_groups(user_array, group_id, owner_id, user_id, member_arra
 }
 
 function placeGroup(group_object) {
-    document.getElementById("groupName-" + group_object.id).innerHTML = group_object.name
+    document.getElementById("groupName-" + group_object.id).innerHTML = escapeHTML(group_object.name)
 }
 
 function removeGroup(groupID, userID) {

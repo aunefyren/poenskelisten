@@ -226,8 +226,13 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 `toggleModal(html)` shows content in `.modalContent`: `--eggshell`, `0.5em`
 radius, up to 700px wide, scrolling inside when tall, full screen on small or
 short screens, where it keeps 4em above it for the ×. It opens with the zoom animation and closes with the × in the
-corner or Cancel. Use `confirm()` only to confirm a destructive action
-("Remove the image from this wish?"), not to confirm a save.
+corner (a `<button class="close">` with an `aria-label`), Cancel, a click on the backdrop or Escape. While it is open the page
+behind it is `inert`: focus starts on the dialog's first field (or its title,
+when it has none), Tab and Shift+Tab stay inside it, and closing it returns
+focus to the control that opened it. `toggleModal` does all of this, so a new
+dialog only needs to go through it. Use `confirm()` only to confirm a
+destructive action ("Remove the image from this wish?"), not to confirm a
+save.
 
 ### Alerts
 
