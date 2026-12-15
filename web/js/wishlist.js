@@ -253,10 +253,11 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
                 currency = result.currency;
                 currency_padding = result.currency_padding;
                 currency_left = result.currency_left;
-                try {
-                    document.getElementById("wish_price").placeholder = t("Wish price in {currency}", {currency: currency})
-                } catch(e) {
-                    console.log("Failed to update currency help text. Error: " + e)
+                // The wish form is only there while its modal is open; it is
+                // built with the currency otherwise.
+                var priceField = document.getElementById("wish_price");
+                if(priceField) {
+                    priceField.placeholder = t("Wish price in {currency}", {currency: currency});
                 }
 
                 placeWishes(wishes, wishlist_id, user_id);
