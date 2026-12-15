@@ -26,8 +26,9 @@ type rateLimiter struct {
 	window  time.Duration
 	// letThroughWhenFull lets new clients through untracked once the limiter
 	// is full, instead of refusing them. The limiters that guard secret checks
-	// fail closed; the OAuth ones, which only cap abuse and sit in front of
-	// every page load, would otherwise lock new visitors out of the site.
+	// or client registration fail closed; the other OAuth ones, which only cap
+	// abuse and sit in front of every page load, would otherwise lock new
+	// visitors out of the site.
 	letThroughWhenFull bool
 	lastSweep          time.Time
 	// fullWarned is when the limiter last logged that it was full.
@@ -137,16 +138,28 @@ func clientKey(ctx *gin.Context) string {
 	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
+// oauthLimitBody is the 429 body of the /oauth/* limiters, whose clients expect
+// RFC 6749-shaped errors.
+var oauthLimitBody = gin.H{
+	"error":             "rate_limited",
+	"error_description": "Too many requests. Please try again later.",
+}
+
 // RateLimit limits requests per client IP to max within a sliding window,
 // returning 429 with an OAuth-style error body. Use it on the /oauth/*
-// endpoints, whose clients expect RFC 6749-shaped errors.
+// endpoints the web client goes through on every page load: once it is full,
+// it lets new clients through untracked.
 func RateLimit(max int, window time.Duration) gin.HandlerFunc {
 	limiter := newRateLimiter(max, window)
 	limiter.letThroughWhenFull = true
-	return rateLimit(limiter, gin.H{
-		"error":             "rate_limited",
-		"error_description": "Too many requests. Please try again later.",
-	})
+	return rateLimit(limiter, oauthLimitBody)
+}
+
+// RateLimitStrict is RateLimit for /oauth/* endpoints no page load depends on:
+// once it is full, it refuses new clients like RateLimitAPI does, so the limit
+// holds however many addresses the requests come from.
+func RateLimitStrict(max int, window time.Duration) gin.HandlerFunc {
+	return rateLimit(newRateLimiter(max, window), oauthLimitBody)
 }
 
 // RateLimitAPI is RateLimit for /api routes: the 429 body carries a readable

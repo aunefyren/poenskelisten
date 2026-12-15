@@ -1846,6 +1846,36 @@ func TestInitRouterRateLimitsSecretChecks(t *testing.T) {
 	}
 }
 
+// Client registration stores a client per request and no page load goes
+// through it, so its limiter refuses new clients once it is full instead of
+// letting them through uncounted.
+func TestInitRouterRegistrationLimitRefusesNewClientsWhenFull(t *testing.T) {
+	router, _ := setupRouterTest(t)
+	send := func(address string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader("{}"))
+		req.RemoteAddr = address + ":12345"
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// One request per address fills the limiter (100,000 tracked clients).
+	for i := 0; i < 100000; i++ {
+		address := fmt.Sprintf("10.%d.%d.%d", i>>16, i>>8&0xff, i&0xff)
+		if w := send(address); w.Code == http.StatusTooManyRequests {
+			t.Fatalf("client %d was rate-limited before the limiter was full", i+1)
+		}
+	}
+
+	w := send("203.0.113.1")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("new client on a full limiter = %d, want 429", w.Code)
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Error("429 response has no Retry-After header")
+	}
+}
+
 // X-Forwarded-For only picks the client IP the rate limits count against when
 // the peer is a configured proxy; from anyone else, a fresh header per request
 // must not buy a fresh budget. httptest's peer address is 192.0.2.1.

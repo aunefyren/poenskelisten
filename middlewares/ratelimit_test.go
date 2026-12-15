@@ -199,6 +199,10 @@ func TestRateLimitBodies(t *testing.T) {
 			"error":             "rate_limited",
 			"error_description": "Too many requests. Please try again later.",
 		}},
+		{"oauth strict", RateLimitStrict(1, time.Minute), map[string]string{
+			"error":             "rate_limited",
+			"error_description": "Too many requests. Please try again later.",
+		}},
 		{"api", RateLimitAPI(1, time.Minute), map[string]string{
 			"error": "Too many attempts. Please wait a while and try again.",
 		}},
@@ -316,6 +320,51 @@ func TestRateLimiterLetsNewClientsThroughWhenFull(t *testing.T) {
 	}
 	if len(limiter.clients) != maxTrackedClients {
 		t.Errorf("tracking %d clients, want %d", len(limiter.clients), maxTrackedClients)
+	}
+}
+
+// Which of the two a constructor's limiter does when full is fixed inside it,
+// so fill each one through its handler, one request per client address.
+func TestRateLimitConstructorsWhenFull(t *testing.T) {
+	ensureLogger()
+	cases := []struct {
+		name        string
+		handler     gin.HandlerFunc
+		wantRefused bool
+	}{
+		{"oauth", RateLimit(1, time.Hour), false},
+		{"oauth strict", RateLimitStrict(1, time.Hour), true},
+		{"api", RateLimitAPI(1, time.Hour), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			send := func(address string) (*gin.Context, *httptest.ResponseRecorder) {
+				ctx, w := rateLimitTestRecorder()
+				ctx.Request.RemoteAddr = address + ":12345"
+				c.handler(ctx)
+				return ctx, w
+			}
+			for i := 0; i < maxTrackedClients; i++ {
+				address := "10." + strconv.Itoa(i>>16) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff)
+				if ctx, _ := send(address); ctx.IsAborted() {
+					t.Fatalf("client %d of %d was refused", i+1, maxTrackedClients)
+				}
+			}
+
+			ctx, w := send("203.0.113.1")
+			if ctx.IsAborted() != c.wantRefused {
+				t.Fatalf("new client refused = %v, want %v", ctx.IsAborted(), c.wantRefused)
+			}
+			if !c.wantRefused {
+				return
+			}
+			if w.Code != http.StatusTooManyRequests {
+				t.Errorf("status = %d, want 429", w.Code)
+			}
+			if got := w.Header().Get("Retry-After"); got != "3600" {
+				t.Errorf("Retry-After = %q, want \"3600\"", got)
+			}
+		})
 	}
 }
 
