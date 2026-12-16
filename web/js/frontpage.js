@@ -52,26 +52,29 @@ function load_page(result) {
                         <div class="text-body" id="main-text" style="text-align: center;">
                             {{.appDescription}}
 
-                            <br>
-                            <br>
+                            <p class="front-welcome">${t("Make wishlists, share them with your groups, and plan the gifts you're buying for others.")}</p>
 
-                            ${t("Welcome to the front page. Use the navigation bar and head to Wishlists to manage your wishlists. Head to Groups to manage and view wishlists in groups.")}
+                            <nav class="front-shortcuts" aria-label="${t("Shortcuts")}">
+                                <a class="front-row front-shortcut" href="/wishlists"><img class="icon-img" src="/assets/list.svg" alt="">${t("My wishlists")}</a>
+                                <a class="front-row front-shortcut" href="/claims"><img class="icon-img" src="/assets/gift.svg" alt="">${t("My claims")}</a>
+                                <a class="front-row front-shortcut" href="/groups"><img class="icon-img" src="/assets/users.svg" alt="">${t("Groups")}</a>
+                            </nav>
 
-                            <div class="labels">
-                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/wishlists&quot;]">${t("My Wishlists")}</div>
-                                <div class="blue-label clickable" data-on-click="navigateTo" data-click-args="[&quot;/groups&quot;]">${t("Groups")}</div>
-                            </div>
-
-                            <div id="wishlists-front-page">
-                                <div id="wishlists-title" class="title-two">
-                                    ${t("Recently updated wishlists:")}
-                                </div>
-
-                                <div id="wishlists-box" class="wishlists-minimal">
-                                    <div class="loading-icon-wrapper" id="loading-icon-wrapper">
-                                        <img class="loading-icon" src="/assets/loading.svg">
+                            <div class="front-lists">
+                                <section class="front-list" id="wishlists-front-page" aria-labelledby="wishlists-title">
+                                    <h2 id="wishlists-title" class="title-two front-list-title">${t("Recently updated wishlists")}</h2>
+                                    <div id="wishlists-box" class="front-list-rows">
+                                        <div class="loading-icon-wrapper" id="loading-icon-wrapper">
+                                            <img class="loading-icon" src="/assets/loading.svg" alt="">
+                                        </div>
                                     </div>
-                                </div>
+                                </section>
+
+                                <section class="front-list" id="claims-front-page" aria-labelledby="claims-title" hidden>
+                                    <h2 id="claims-title" class="title-two front-list-title">${t("Gifts to buy")}</h2>
+                                    <div id="claims-box" class="front-list-rows"></div>
+                                    <p class="front-list-more" id="claims-more"></p>
+                                </section>
                             </div>
 
                         </div>
@@ -115,6 +118,7 @@ function load_page(result) {
         showLoggedInMenu();
         get_news(admin);
         getWishlists();
+        getGiftsToBuy();
 
         if(admin) {
             document.getElementById('new-news').style.display = "flex";
@@ -321,7 +325,7 @@ function getWishlists(){
                 if(wishlists.length > 0) {
                     placeWishlists(wishlists);
                 } else {
-                    document.getElementById('wishlists-front-page').style.display = 'none'
+                    document.getElementById('wishlists-front-page').hidden = true
                 }
             }
         }
@@ -345,13 +349,105 @@ function placeWishlists(wishlistArray) {
     document.getElementById('wishlists-box').innerHTML = wishlistsHTML
 }
 
-function createWishlistHTML(wishlistObject) {
+// How many of the gifts left to buy the front page shows.
+var GIFTS_TO_BUY_SHOWN = 5;
+
+// Fills the "Gifts to buy" list: the caller's claims on coming occasions that
+// haven't been given yet, soonest first, as GET /claims orders them. The list
+// stays hidden when there are none.
+function getGiftsToBuy() {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState == 4) {
+            var result;
+            try {
+                result = JSON.parse(this.responseText);
+            } catch(e) {
+                console.log(e +' - Response: ' + this.responseText);
+                return;
+            }
+            if(!result.error) {
+                placeGiftsToBuy(giftsToBuy(result.claims ? result.claims : []));
+            }
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/claims");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+    return false;
+}
+
+// The claims still to buy or give: on a wishlist whose date hasn't passed,
+// not yet given. Each is {claim, wish}, the claim being the caller's own,
+// which the API filled the plan in on.
+function giftsToBuy(entries) {
+    var now = new Date();
+    var gifts = [];
+    for(var i = 0; i < entries.length; i++) {
+        var wishlist = entries[i].wishlist;
+        if(wishlist.expires && wishlist.date && new Date(Date.parse(wishlist.date)) < now) {
+            continue;
+        }
+        var claims = entries[i].wish.wishclaim ? entries[i].wish.wishclaim : [];
+        for(var j = 0; j < claims.length; j++) {
+            if(claims[j].plan && claims[j].plan.progress !== "given") {
+                gifts.push({claim: claims[j], wish: entries[i].wish});
+            }
+        }
+    }
+    return gifts;
+}
+
+function placeGiftsToBuy(gifts) {
+    if(gifts.length == 0) {
+        return;
+    }
+    var html = "";
+    for(var i = 0; i < gifts.length && i < GIFTS_TO_BUY_SHOWN; i++) {
+        html += giftToBuyHTML(gifts[i]);
+    }
+    document.getElementById('claims-box').innerHTML = html;
+
+    var more = gifts.length - GIFTS_TO_BUY_SHOWN;
+    document.getElementById('claims-more').innerHTML = more > 0 ? `<a href="/claims">${escapeHTML(tPlural(more, "{count} more on My claims", "{count} more on My claims"))}</a>` : "";
+    document.getElementById('claims-front-page').hidden = false;
+}
+
+function giftToBuyHTML(gift) {
+    var owner = gift.wish.owner_id;
+    var bought = gift.claim.plan.progress === "bought";
+    return frontRowHTML(
+        "/claims#claim-" + encodeURIComponent(gift.claim.id),
+        "/assets/gift.svg",
+        gift.wish.name,
+        t("For {names}", {names: owner.first_name + " " + owner.last_name}),
+        `<span class="claim-progress claim-progress-${bought ? "bought" : "planned"}">${bought ? t("Bought") : t("Planned")}</span>`
+    );
+}
+
+// One row of the front page's lists: an icon, the name, a line saying whose
+// it is or who it's for, and one fact pill. Every argument but pillHTML is
+// plain text.
+function frontRowHTML(href, icon, name, detail, pillHTML) {
     return `
-        <div class="wishlist-minimal clickable" title="${t("Go to wishlist")}" ${onClick('navigateTo', `/wishlists/${wishlistObject.id}`)}>
-            <img class="icon-img" src="/assets/list.svg" style="margin-right: 0.25em;">
-            <p id="wishlistName-${wishlistObject.id}">
-            ${escapeHTML(wishlistObject.name)}
-            </p>
-        </div>
+        <a class="front-row" href="${escapeHTML(href)}">
+            <img class="icon-img" src="${icon}" alt="">
+            <span class="front-row-text">
+                <span class="front-row-name">${escapeHTML(name)}</span>
+                <span class="front-row-detail">${escapeHTML(detail)}</span>
+            </span>
+            ${pillHTML}
+        </a>
     `;
+}
+
+function createWishlistHTML(wishlistObject) {
+    var owner = wishlistObject.owner;
+    var date = "";
+    if(wishlistObject.expires && wishlistObject.date) {
+        date = `<span class="wish-price" title="${t("Date")}">${escapeHTML(GetDateString(new Date(Date.parse(wishlistObject.date))))}</span>`;
+    }
+    return frontRowHTML("/wishlists/" + encodeURIComponent(wishlistObject.id), "/assets/list.svg", wishlistObject.name, owner.first_name + " " + owner.last_name, date);
 }

@@ -450,7 +450,7 @@ func TestNilIDMatchesNothing(t *testing.T) {
 	if _, err := CreateWishInDB(otherWish); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CreateWishClaimInDB(models.WishClaim{GormModel: models.GormModel{ID: uuid.New()}, WishID: otherWish.ID, UserID: claimer.ID, Enabled: true}); err != nil {
+	if _, err := CreateWishClaimInDB(models.WishClaim{GormModel: models.GormModel{ID: uuid.New()}, WishID: otherWish.ID, UserID: claimer.ID, Enabled: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := CreateWishCategoryInDB(models.WishCategory{GormModel: models.GormModel{ID: uuid.New()}, Name: "Other category", WishlistID: otherWishlist.ID, OwnerID: other.ID, Enabled: true}); err != nil {

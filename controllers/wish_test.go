@@ -711,7 +711,7 @@ func TestRegisterWishClaim_AlreadyClaimed(t *testing.T) {
 
 	claim := models.WishClaim{UserID: claimant.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -730,7 +730,7 @@ func TestRemoveWishClaim_Success(t *testing.T) {
 
 	claim := models.WishClaim{UserID: claimant.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -1110,7 +1110,7 @@ func TestConvertWishToWishObject_WishlistOwnerClaimPurged(t *testing.T) {
 
 	claim := models.WishClaim{UserID: other.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -1138,7 +1138,7 @@ func TestConvertWishToWishObject_HideClaimersAnonymizes(t *testing.T) {
 
 	claim := models.WishClaim{UserID: claimant.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -1369,7 +1369,7 @@ func TestDeleteWish_ClaimableWithClaimNotifiesWithoutFailing(t *testing.T) {
 
 	claim := models.WishClaim{UserID: claimant.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -1553,7 +1553,7 @@ func TestRemoveWishClaim_SuccessWithWishlistID(t *testing.T) {
 
 	claim := models.WishClaim{UserID: claimant.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 
@@ -1805,7 +1805,7 @@ func wishTestSeedClaim(t *testing.T, wishID, userID uuid.UUID) {
 	t.Helper()
 	claim := models.WishClaim{UserID: userID, WishID: wishID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("failed to seed claim: %v", err)
 	}
 }
@@ -4534,10 +4534,10 @@ func TestTakeOverWish_SplitsASharedClaim(t *testing.T) {
 	// formersFriend organizes an open claim of 2 units, and claimant joins it.
 	claim := models.WishClaim{UserID: formersFriend.ID, WishID: wish.ID, Enabled: true, Quantity: 2, OpenToJoin: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("CreateWishClaimInDB: %v", err)
 	}
-	if err := database.JoinWishClaim(wish.ID, claim.ID, claimant.ID); err != nil {
+	if err := database.JoinWishClaim(wish.ID, claim.ID, claimant.ID, nil); err != nil {
 		t.Fatalf("JoinWishClaim: %v", err)
 	}
 
@@ -4709,7 +4709,7 @@ func TestTakeOverWish_ClaimNobodySeesStays(t *testing.T) {
 	addWishlistMembership(t, wishlist.ID, group.ID)
 	claim := models.WishClaim{UserID: gone.ID, WishID: wish.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("CreateWishClaimInDB: %v", err)
 	}
 	if err := database.Instance.Model(&models.GroupMembership{}).Where("id = ?", membership.ID).Update("enabled", false).Error; err != nil {

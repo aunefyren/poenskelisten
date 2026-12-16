@@ -952,7 +952,7 @@ func TestAPIDeleteUserReleasesTheirClaims(t *testing.T) {
 	addWishlistMembership(t, wishlist.ID, group.ID)
 	claim := models.WishClaim{WishID: wish.ID, UserID: other.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Errorf("the wish can't be claimed after its claimer was deleted: %v", err)
 	}
 }

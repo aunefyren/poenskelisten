@@ -321,8 +321,9 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
                 html += '<img class="icon-img " src="/assets/lock.svg">'
                 html += '</div>'
             } else {
-                html += '<div class="profile-icon clickable" title="' + t("Claimed by you, click to unclaim.") + '">'
-                html += `<img class="icon-img " src="/assets/unlock.svg" ${onClick('unclaim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))})>`;
+                // Claims are changed on the wishlist page or "My claims".
+                html += '<div class="profile-icon" title="' + t("Claimed by you.") + '">'
+                html += '<img class="icon-img " src="/assets/unlock.svg" alt="">'
                 html += '</div>'
             }
         }

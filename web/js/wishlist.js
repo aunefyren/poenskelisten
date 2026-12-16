@@ -558,6 +558,7 @@ function wishQuantityTagHTML(quantity, claimedQuantity, manages, claimable) {
 // others who are buying it, the viewer's own claim, a "chip in" button for
 // each claim its organizer opened to others, and a claim button while any
 // are left. Someone already on a claim can't join another or claim again.
+// Each is a real button whose name says what it does.
 function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, group_id, user_id) {
     var html = '';
     var mine = null;
@@ -577,19 +578,14 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
             sentences.push(claimSentence(others[j], quantity, null));
         }
         var claimedByMessage = sentences.join(" ");
-        html += `<div class="profile-icon clickable" title="${escapeHTML(claimedByMessage)}" ${onClick('showAlert', claimedByMessage)}>`
-        html += '<img class="icon-img " src="/assets/lock.svg">'
-        html += '</div>'
+        html += claimIconButtonHTML("/assets/lock.svg", claimedByMessage, onClick('showAlert', claimedByMessage));
     }
 
     var left = quantity - claimedQuantity;
+    var recipient = wish_object.owner_id.first_name + " " + wish_object.owner_id.last_name;
     if(mine) {
-        var organizer = mine.user.id === user_id;
-        var claimed = {claim: claimSentence(mine, quantity, user_id)};
-        var title = organizer ? t("{claim} Click to change or unclaim.", claimed) : t("{claim} Click to leave.", claimed);
-        html += `<div class="profile-icon clickable" title="${escapeHTML(title)}" ${onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), mine.quantity, mine.quantity + Math.max(left, 0), quantity, organizer, !!mine.open_to_join, claimPartnerNames(mine, user_id), String(wish_object.name))}>`;
-        html += '<img class="icon-img " src="/assets/unlock.svg">'
-        html += '</div>'
+        var yourClaim = t("Your claim: {claim}", {claim: claimSentence(mine, quantity, user_id)});
+        html += claimIconButtonHTML("/assets/unlock.svg", yourClaim, onClick('change_claim', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id)));
         return html;
     }
 
@@ -597,217 +593,114 @@ function claimIconsHTML(wish_object, quantity, claimedQuantity, wishlist_id, gro
         if(!others[j].open_to_join) {
             continue;
         }
-        var chipInTitle = t("{claim} Chip in?", {claim: claimSentence(others[j], quantity, null)});
-        html += `<div class="profile-icon clickable" title="${escapeHTML(chipInTitle)}" ${onClick('join_claim', String(wish_object.id), String(others[j].id), String(wishlist_id), String(user_id), chipInTitle)}>`;
-        html += '<img class="icon-img " src="/assets/user-plus.svg">'
-        html += '</div>'
+        var sentence = claimSentence(others[j], quantity, null);
+        html += claimIconButtonHTML("/assets/user-plus.svg", t("Chip in: {claim}", {claim: sentence}), onClick('join_claim', String(wish_object.id), String(others[j].id), String(wishlist_id), String(user_id), String(wish_object.name), recipient, sentence));
     }
 
     if(left > 0) {
-        var claimTitle = quantity > 1 ? tPlural(left, "{count} of {quantity} can still be claimed. Claim this gift", "{count} of {quantity} can still be claimed. Claim this gift", {quantity: quantity}) : t("Claim this gift");
-        html += `<div class="profile-icon clickable" title="${escapeHTML(claimTitle)}" ${onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id), left, quantity, String(wish_object.name))}>`;
-        html += '<img class="icon-img " src="/assets/check.svg">'
-        html += '</div>'
+        html += claimIconButtonHTML("/assets/check.svg", t("Claim this gift"), onClick('claim_wish', String(wish_object.id), String(wishlist_id), String(user_id), left, quantity, String(wish_object.name), recipient));
     }
     return html;
 }
 
-// Whether a user is on a claim, as its organizer or as one who joined it.
-function claimHasUser(claim, user_id) {
-    if(claim.user.id === user_id) {
-        return true;
-    }
-    var participants = claim.participants ? claim.participants : [];
-    for(var k = 0; k < participants.length; k++) {
-        if(participants[k].id === user_id) {
-            return true;
-        }
-    }
-    return false;
+// One of a wish card's claim icons: a button whose title and name are label.
+function claimIconButtonHTML(icon, label, action) {
+    return `<button type="button" class="profile-icon clickable icon-button" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}" ${action}><img class="icon-img" src="${icon}" alt=""></button>`;
 }
 
-// The people on a claim other than the viewer, as names: the names shown,
-// and those hidden from the viewer counted as "someone" or "N others".
-// you says whether the viewer is on it; plural whether the names stand for
-// more than one person.
-function claimPeople(claim, viewer_id) {
-    var participants = claim.participants && claim.participants.length > 0 ? claim.participants : [claim.user];
-    var names = [];
-    var hidden = 0;
-    var you = false;
-    for(var k = 0; k < participants.length; k++) {
-        var person = participants[k];
-        if(viewer_id && person.id === viewer_id) {
-            you = true;
-        } else if(person.first_name === "Hidden" && person.last_name === "User") {
-            hidden++;
-        } else {
-            names.push(person.first_name + " " + person.last_name);
-        }
+// Opens the dialog that claims a wish: how many (when more than one is left),
+// whether others can chip in, and the plan's note and the caller's share.
+function claim_wish(wish_id, wishlist_id, user_id, left, quantity, wish_name, recipient) {
+    var intro = t("“{name}” for {recipient}.", {name: wish_name, recipient: recipient});
+    if(quantity > 1) {
+        intro += " " + tPlural(left, "{count} of {quantity} can still be claimed.", "{count} of {quantity} can still be claimed.", {quantity: quantity});
     }
-    var withOthers = names.length > 0 || you;
-    if(hidden == 1) {
-        names.push(withOthers ? t("someone else") : t("Someone"));
-    } else if(hidden > 1) {
-        names.push(withOthers ? tPlural(hidden, "{count} other", "{count} others") : tPlural(hidden, "{count} person", "{count} people"));
-    }
-    return {names: names, you: you, plural: names.length > 1 || hidden > 1};
-}
-
-// Joins names the way the page's language lists them: "A", "A and B" or
-// "A, B and C" in English, which keeps the list it had before translation,
-// without a comma before "and".
-function joinNames(names) {
-    if(I18N_LANGUAGE === "en") {
-        return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
-    }
-    try {
-        return new Intl.ListFormat(I18N_LANGUAGE, {style: "long", type: "conjunction"}).format(names);
-    } catch(e) {
-        return names.join(", ");
-    }
-}
-
-// "X and Y are buying this." for a claim, with the units it covers when the
-// wish wants more than one. Each case is a whole sentence, so a language can
-// agree the verb with whoever is buying.
-function claimSentence(claim, quantity, viewer_id) {
-    var people = claimPeople(claim, viewer_id);
-    var params = {names: joinNames(people.names), quantity: quantity};
-    if(people.you && people.names.length == 0) {
-        return quantity > 1 ? tPlural(claim.quantity, "You are buying {count} of {quantity}.", "You are buying {count} of {quantity}.", params) : t("You are buying this.");
-    } else if(people.you) {
-        return quantity > 1 ? tPlural(claim.quantity, "You and {names} are buying {count} of {quantity}.", "You and {names} are buying {count} of {quantity}.", params) : t("You and {names} are buying this.", params);
-    } else if(people.plural) {
-        return quantity > 1 ? tPlural(claim.quantity, "{names} are buying {count} of {quantity}.", "{names} are buying {count} of {quantity}.", params) : t("{names} are buying this.", params);
-    }
-    return quantity > 1 ? tPlural(claim.quantity, "{names} is buying {count} of {quantity}.", "{names} is buying {count} of {quantity}.", params) : t("{names} is buying this.", params);
-}
-
-// The others on the viewer's claim, joined for the claim dialog, or "".
-function claimPartnerNames(claim, user_id) {
-    return joinNames(claimPeople(claim, user_id).names);
-}
-
-// Claims a wish. With more than one left, a dialog asks how many first.
-function claim_wish(wish_id, wishlist_id, group_id, user_id, left, quantity, wish_name) {
-    if(left > 1) {
-        var html = `
-            <form action="" ${onSubmit('claim_wish_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>
-                <label for="claim_quantity">${escapeHTML(tPlural(left, "{count} of {quantity} “{name}” can still be claimed. How many are you buying?", "{count} of {quantity} “{name}” can still be claimed. How many are you buying?", {quantity: quantity, name: wish_name}))}</label><br>
-                <input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${left}" step="1" value="1" autocomplete="off" required />
-                <button id="register-button" type="submit" href="/">${t("Claim")}</button>
-            </form>
-        `;
-        toggleModal(html);
-        return false;
-    }
-
-    if(!confirm(t("Are you sure you want to claim this wish? Other users will not be able to gift the recipient this wish."))) {
-        return;
-    }
-    send_claim("post", wish_id, "/claim", {"quantity": 1}, wishlist_id, user_id, t("Claiming wish..."));
-    return false;
-}
-
-function claim_wish_units(wish_id, wishlist_id, group_id, user_id) {
-    var units = parseInt(document.getElementById("claim_quantity").value, 10);
-    if(isNaN(units) || units < 1) {
-        alert(t("Choose how many you are buying."));
-        return;
-    }
-    send_claim("post", wish_id, "/claim", {"quantity": units}, wishlist_id, user_id, t("Claiming wish..."));
-}
-
-// The viewer's claim: its organizer may change how many it covers (when the
-// wish wants more than one) and whether others can chip in, or unclaim;
-// anyone else on it may leave.
-function change_claim(wish_id, wishlist_id, group_id, user_id, units, most, quantity, organizer, open_to_join, partners, wish_name) {
-    var html = '';
-    var withWhom = partners ? " " + t("You're buying it with {names}.", {names: partners}) : "";
-    if(organizer) {
-        html += `<form action="" ${onSubmit('change_claim_units', String(wish_id), String(wishlist_id), String(group_id), String(user_id), quantity > 1)}>`;
-        html += `<p class="text-body">${escapeHTML(t("“{name}”.", {name: wish_name}) + withWhom)}</p>`;
-        if(quantity > 1) {
-            html += `<label for="claim_quantity">${escapeHTML(tPlural(most, "How many are you buying? You can claim up to {count}.", "How many are you buying? You can claim up to {count}."))}</label><br>`;
-            html += `<input type="number" name="claim_quantity" id="claim_quantity" min="1" max="${most}" step="1" value="${units}" autocomplete="off" required />`;
-        }
-        html += `<input class="clickable" type="checkbox" id="claim_open_to_join"${open_to_join ? " checked" : ""}>`;
-        html += `<label for="claim_open_to_join" class="clickable">${t("Others can chip in")}</label><br>`;
-        html += `<button id="register-button" type="submit" href="/">${t("Save")}</button>`;
-        html += `</form>`;
-        html += `<p class="text-body clickable" style="text-align: center; text-decoration: underline;" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>${t("Unclaim instead")}</p>`;
-    } else {
-        html += `<p class="text-body">${escapeHTML(t("You're chipping in on “{name}”.", {name: wish_name}) + withWhom)}</p>`;
-        html += `<button id="register-button" type="button" ${onClick('unclaim_wish', String(wish_id), String(wishlist_id), String(group_id), String(user_id))}>${t("Leave this claim")}</button>`;
-    }
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitClaimWish', String(wish_id), String(wishlist_id), String(user_id))}>`;
+    html += `<div class="title-two wish-form-title">${t("Claim this gift")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${escapeHTML(intro)}</p>`;
+    html += claimSettingsHTML({units: 1, most: left, open: false});
+    html += claimNoteHTML("");
+    html += claimShareHTML(null);
+    html += claimDialogButtonsHTML(t("Claim"));
+    html += `</form>`;
     toggleModal(html);
     return false;
 }
 
-function change_claim_units(wish_id, wishlist_id, group_id, user_id, has_units) {
-    var body = {"open_to_join": document.getElementById("claim_open_to_join").checked};
-    if(has_units) {
-        var units = parseInt(document.getElementById("claim_quantity").value, 10);
-        if(isNaN(units) || units < 1) {
-            alert(t("Choose how many you are buying."));
-            return;
-        }
-        body.quantity = units;
+function submitClaimWish(wish_id, wishlist_id, user_id) {
+    var body = {"wishlist_id": wishlist_id};
+    if(!readClaimFields(body, null)) {
+        return false;
     }
-    send_claim("PATCH", wish_id, "/claim", body, wishlist_id, user_id, t("Updating claim..."));
+    return sendClaimDialog("POST", wish_id, "/claim", body, function(result) {
+        claimDialogDone(result, wishlist_id, user_id);
+    });
 }
 
-// Joins another's claim that is open to others.
-function join_claim(wish_id, claim_id, wishlist_id, user_id, question) {
-    if(!confirm(t("{question} You will be buying it together.", {question: question}))) {
-        return;
-    }
-    send_claim("post", wish_id, "/claim/join", {"claim_id": claim_id}, wishlist_id, user_id, t("Joining claim..."));
+// Opens the dialog that joins a claim its organizer opened to others. The
+// claim's plan stays private to the people on it until the caller joins.
+function join_claim(wish_id, claim_id, wishlist_id, user_id, wish_name, recipient, sentence) {
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitJoinClaim', String(wish_id), String(claim_id), String(wishlist_id), String(user_id))}>`;
+    html += `<div class="title-two wish-form-title">${t("Chip in")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish_name, recipient: recipient}) + " " + sentence + " " + t("Join them and buy it together."))}</p>`;
+    html += claimShareHTML(null);
+    html += claimDialogButtonsHTML(t("Chip in"));
+    html += `</form>`;
+    toggleModal(html);
     return false;
 }
 
-function unclaim_wish(wish_id, wishlist_id, group_id, user_id) {
-    if(!confirm(t("Are you sure you want to unclaim this wish?"))) {
-        return;
+function submitJoinClaim(wish_id, claim_id, wishlist_id, user_id) {
+    var body = {"claim_id": claim_id, "wishlist_id": wishlist_id};
+    if(!readClaimFields(body, null)) {
+        return false;
     }
-    send_claim("post", wish_id, "/claim/leave", {}, wishlist_id, user_id, t("Un-claiming wish..."));
-    return false;
+    return sendClaimDialog("POST", wish_id, "/claim/join", body, function(result) {
+        claimDialogDone(result, wishlist_id, user_id);
+    });
 }
 
-// Sends a request about a claim of a wish to /auth/wishes/:id<path>
-// through the wishlist shown, and redraws the wishes from the answer.
-function send_claim(method, wish_id, path, body, wishlist_id, user_id, pending) {
-    body.wishlist_id = wishlist_id;
-    var form_data = JSON.stringify(body);
+// Closes a claim dialog that has been sent and redraws the wishes from the
+// API's answer.
+function claimDialogDone(result, wishlist_id, user_id) {
+    toggleModal(false);
+    success(translateAPIMessage(result.message));
+    placeWishes(result.wishes, wishlist_id, user_id);
+}
 
+// Opens "Your claim" (see claimFunctions.js) for the viewer's claim of a wish.
+function change_claim(wish_id, wishlist_id, group_id, user_id) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
-        if (this.readyState == 4) {
-            try {
-                result = JSON.parse(this.responseText);
-            } catch(e) {
-                console.log(e +' - Response: ' + this.responseText);
-                error(t("Could not reach API."));
-                return;
-            }
-
-            if(result.error) {
-                error(translateAPIMessage(result.error));
-            } else {
-                success(translateAPIMessage(result.message));
-                toggleModal(false);
+        if (this.readyState != 4) {
+            return;
+        }
+        var result;
+        try {
+            result = JSON.parse(this.responseText);
+        } catch(e) {
+            console.log(e +' - Response: ' + this.responseText);
+            error(t("Could not reach API."));
+            return;
+        }
+        if(result.error) {
+            error(translateAPIMessage(result.error));
+            return;
+        }
+        openClaimDialog(result.claim, user_id, {
+            wishlistID: wishlist_id,
+            onSaved: function() {
+                get_wishes(wishlist_id, group_id, user_id, true);
+            },
+            onLeft: function(result) {
                 placeWishes(result.wishes, wishlist_id, user_id);
             }
-        } else {
-            info(pending);
-        }
+        });
     };
     xhttp.withCredentials = true;
-    xhttp.open(method, api_url + "auth/wishes/" + wish_id + path);
-    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.open("GET", api_url + "auth/wishes/" + wish_id + "/claim");
     xhttp.setRequestHeader("Authorization", jwt);
-    xhttp.send(form_data);
+    xhttp.send();
     return false;
 }
 
@@ -989,11 +882,10 @@ function removeWishlist(wishlistID, userID) {
 registerActions({
     toggle_wish,
     claim_wish,
-    claim_wish_units,
-    change_claim,
-    change_claim_units,
+    submitClaimWish,
     join_claim,
-    unclaim_wish,
+    submitJoinClaim,
+    change_claim,
     toggle_wish_modal,
     copyPublicLink,
     takeOverWish,

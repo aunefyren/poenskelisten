@@ -1,6 +1,10 @@
 package models
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 type Wish struct {
 	GormModel
@@ -152,6 +156,22 @@ const (
 	WishClaimReleased = "released"
 )
 
+// The progress of a WishClaim, which the people on it track for themselves:
+// planned, then bought, then given. It is only a label for them and changes
+// nothing about the claim; an active claim holds its units whatever its
+// progress.
+const (
+	WishClaimPlanned = "planned"
+	WishClaimBought  = "bought"
+	WishClaimGiven   = "given"
+)
+
+// ValidWishClaimProgress reports whether progress is one of the progress
+// values a claim can have.
+func ValidWishClaimProgress(progress string) bool {
+	return progress == WishClaimPlanned || progress == WishClaimBought || progress == WishClaimGiven
+}
+
 // WishClaim is one purchase of a wish: Quantity units of it, bought by the
 // people in its WishClaimParticipant rows. UserID is the organizer, the
 // participant who has been on it longest. Enabled mirrors State ==
@@ -170,6 +190,14 @@ type WishClaim struct {
 	// OpenToJoin defaults to false, so claims from before it existed stay
 	// closed.
 	OpenToJoin bool `json:"open_to_join" gorm:"not null;default:false"`
+	// Progress and Note are the plan the people on the claim share; see
+	// WishClaimPlan. Claims from before them start as planned, with no note.
+	Progress string `json:"progress" gorm:"type:varchar(20);not null;default:planned"`
+	Note     string `json:"note"`
+	// WishlistID is the wishlist the claim was made through, which the "My
+	// claims" page lists it under while its people can see it. Claims from
+	// before it was kept have none.
+	WishlistID *uuid.UUID `json:"wishlist_id" gorm:"type:varchar(100);default:null"`
 }
 
 // WishClaimParticipant puts a user on a claim. Participants are removed with
@@ -178,6 +206,9 @@ type WishClaimParticipant struct {
 	GormModel
 	ClaimID uuid.UUID `json:"claim_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant"`
 	UserID  uuid.UUID `json:"user_id" gorm:"type:varchar(100);not null;uniqueIndex:idx_wish_claim_participant;index"`
+	// Contribution is how much this person pays toward the claim, as they
+	// set it themselves, or nil when they haven't said.
+	Contribution *float64 `json:"contribution" gorm:"default:null"`
 }
 
 // WishClaimObject is a live claim as the API shows it. User is the organizer
@@ -191,6 +222,58 @@ type WishClaimObject struct {
 	Quantity     int           `json:"quantity"`
 	Enabled      bool          `json:"enabled"`
 	OpenToJoin   bool          `json:"open_to_join"`
+	// Plan is only filled in on the viewer's own claim, in the answers that
+	// list the viewer's claims (GET /claims) or change a plan; everywhere
+	// else it is left out.
+	Plan *WishClaimPlan `json:"plan,omitempty"`
+}
+
+// WishClaimPlan is how the people on a claim plan the gift: how far they've
+// got, a note they all see and change, and how much each of them pays.
+type WishClaimPlan struct {
+	Progress      string                        `json:"progress"`
+	Note          string                        `json:"note"`
+	Contributions []WishClaimContributionObject `json:"contributions"`
+}
+
+// WishClaimContributionObject is what one person on a claim pays toward it.
+// User is masked the same way as on the claim's participants, so a co-buyer
+// shown as "Hidden User" keeps their amount but not their ID.
+type WishClaimContributionObject struct {
+	User   UserMinimal `json:"user"`
+	Amount *float64    `json:"amount"`
+}
+
+// WishClaimPlanRequest changes the plan of the caller's claim of a wish
+// (PATCH /wishes/:id/claim/plan). Each field is changed only when given, and
+// at least one must be. Contribution is the caller's own amount;
+// ClearContribution removes it instead.
+type WishClaimPlanRequest struct {
+	Progress          *string  `json:"progress" sanitize:"trim"`
+	Note              *string  `json:"note" sanitize:"trim,text"`
+	Contribution      *float64 `json:"contribution"`
+	ClearContribution bool     `json:"clear_contribution"`
+	// Quantity and OpenToJoin change the claim itself, as only its
+	// organizer may.
+	Quantity   *int  `json:"quantity"`
+	OpenToJoin *bool `json:"open_to_join"`
+}
+
+// ClaimOverviewObject is one of the caller's claims as the "My claims" page
+// lists it: the wish as the caller sees it through Wishlist, one of its
+// lists they can see, with the plan on the caller's claim filled in.
+type ClaimOverviewObject struct {
+	Wish     WishObject          `json:"wish"`
+	Wishlist ClaimWishlistObject `json:"wishlist"`
+}
+
+// ClaimWishlistObject is the occasion a claim is listed under: the wishlist
+// the caller sees the wish through.
+type ClaimWishlistObject struct {
+	ID      uuid.UUID  `json:"id"`
+	Name    string     `json:"name"`
+	Date    *time.Time `json:"date"`
+	Expires bool       `json:"expires"`
 }
 
 // WishClaimCreationRequest claims a wish, changes a claim, joins one or
@@ -210,4 +293,9 @@ type WishClaimCreationRequest struct {
 	Quantity   int        `json:"quantity"`
 	ClaimID    *uuid.UUID `json:"claim_id"`
 	OpenToJoin *bool      `json:"open_to_join"`
+	// Note and Contribution start the plan of a new claim, and Contribution
+	// sets what the caller pays when joining one; the claim's note is its
+	// own.
+	Note         *string  `json:"note" sanitize:"trim,text"`
+	Contribution *float64 `json:"contribution"`
 }

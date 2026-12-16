@@ -500,6 +500,9 @@ function showLoggedInMenu() {
     document.getElementById('wishlists').classList.add('enabled');
     document.getElementById('wishlists').classList.remove('disabled');
 
+    document.getElementById('claims').classList.add('enabled');
+    document.getElementById('claims').classList.remove('disabled');
+
     document.getElementById('account').classList.add('enabled');
     document.getElementById('account').classList.remove('disabled');
 
@@ -520,6 +523,9 @@ function showLoggedOutMenu() {
 
     document.getElementById('wishlists').classList.add('disabled');
     document.getElementById('wishlists').classList.remove('enabled');
+
+    document.getElementById('claims').classList.add('disabled');
+    document.getElementById('claims').classList.remove('enabled');
 
     document.getElementById('account').classList.add('disabled');
     document.getElementById('account').classList.remove('enabled');
