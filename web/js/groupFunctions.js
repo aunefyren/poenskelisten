@@ -220,9 +220,7 @@ function getUsersForGroupMembersTwo(usersArray, groupID, userID) {
         .map(user => ({id: user.id, name: user.displayName})));
 
     var html = `
-        <div class="profile-icon clickable top-left-button" ${onClick('groupMembers', String(groupID), String(userID))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('groupMembers', String(groupID), String(userID))}
 
         <label for="newMemberMail" style="">${t("Add members:")}</label><br>
         <div class="addNewMemberButtons">
@@ -497,9 +495,7 @@ function createGroupThree(usersArray, userID, groupObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createGroup', String(userID), String(groupObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('createGroup', String(userID), String(groupObjectBase64))}
 
         <label for="newMemberMail" style="">${t("Add group members:")}</label><br>
         <div class="addNewMemberButtons">
@@ -582,9 +578,7 @@ function createGroupFive(wishlistArray, userID, groupObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createGroupTwo', String(userID), String(groupObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('createGroupTwo', String(userID), String(groupObjectBase64))}
 
         <label for="newMemberID" style="">${t("Add your wishlists to your new group:")}</label><br>
         <div class="addNewMemberButtons">
@@ -787,9 +781,7 @@ function addWishlistToGroupTwo(wishlistArray, userID, groupID) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistsInGroup', String(groupID), String(userID))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('showWishlistsInGroup', String(groupID), String(userID))}
 
         <label for="newMemberID" style="">${t("Add your wishlists to the group:")}</label><br>
         <div class="addNewMemberButtons">

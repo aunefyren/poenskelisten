@@ -30,13 +30,7 @@ function load_page(result) {
     }
 
     var html = `
-                <!-- The Modal -->
-                <div id="myModal" class="modal closed">
-                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
-                    <div class="modalContent" id="modalContent">
-                    </div>
-                    <div id="caption"></div>
-                </div>
+                ${modalMarkup()}
 
                 <div class="" id="front-page">
                     
@@ -354,58 +348,6 @@ function place_groups(group_array, wishlist_id, owner_id, user_id, member_array)
         option.value = group_array[i].id
         option.text = group_array[i].name
         select_list.add(option, select_list[0]);
-    }
-}
-
-function GetProfileImage(userID, divID) {
-    var xhttp = new XMLHttpRequest();
-    xhttp.onreadystatechange = function() {
-        if (this.readyState == 4) {
-            
-            try {
-                result = JSON.parse(this.responseText);
-            } catch(e) {
-                console.log(e +' - Response: ' + this.responseText);
-                error(t("Could not reach API."));
-                return;
-            }
-            
-            if(result.error) {
-
-                error(translateAPIMessage(result.error));
-
-            } else {
-
-                if(!result.default) {
-                    PlaceProfileImage(result.image, divID)
-                }
-                
-            }
-
-        } else {
-            // info("Loading week...");
-        }
-    };
-    xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/users/" + userID + "/image?thumbnail=true");
-    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
-    xhttp.setRequestHeader("Authorization", jwt);
-    xhttp.send();
-
-    return;
-}
-
-function PlaceProfileImage(imageBase64, divID) {
-
-    try {
-        var image = document.getElementById(divID)
-        image.style.backgroundSize = "cover"
-        image.innerHTML = ""
-        image.style.backgroundImage = `url('${imageBase64}')`
-        image.style.backgroundPosition = "center center"
-    } catch(e) {
-        console.log("Failed to place image at div ID: " + divID)
-        console.log("Error: " + e)
     }
 }
 

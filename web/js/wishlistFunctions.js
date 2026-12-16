@@ -82,9 +82,7 @@ function createNewWishlistTwo(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('createNewWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))}
 
         <form action="" class="" ${onSubmit('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="toggleWishListDate" data-click-args="[&quot;wishlist_date_wrapper_new&quot;]" style="" type="checkbox" id="wishlist_expires" name="wishlist_expires" value="confirm" ${checkedHTML}>
@@ -148,9 +146,7 @@ function createNewWishlistThree(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('createNewWishlistTwo', String(groupContextID), String(userID), String(wishlistObjectBase64))}
 
         <form action="" class="" ${onSubmit('createNewWishlistFour', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="ToggleHideClaimersOption" style="" type="checkbox" id="wishlist_claimable" name="wishlist_claimable" value="confirm" ${checkedHTML}>
@@ -187,9 +183,7 @@ function createNewWishlistFour(groupContextID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('createNewWishlistThree', String(groupContextID), String(userID), String(wishlistObjectBase64))}
 
         <form action="" class="" ${onSubmit('createWishlist', String(groupContextID), String(userID), String(wishlistObjectBase64))}>
             <label for="addToGroups" style="" class="">${t("Add the wishlist to any groups?")}</label><br>
@@ -531,9 +525,7 @@ function editWishlistThree(wishlistID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistTwo', String(userID), String(wishlistID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('editWishlistTwo', String(userID), String(wishlistID), String(wishlistObjectBase64))}
 
         <form action="" class="" ${onSubmit('editWishlistFour', String(wishlistID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="toggleWishListDate" data-click-args="[&quot;wishlist_date_wrapper_new&quot;]" style="" type="checkbox" id="wishlist_expires" name="wishlist_expires" value="confirm" ${checkedHTML}>
@@ -596,9 +588,7 @@ function editWishlistFour(wishlistID, userID, wishlistObjectBase64) {
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('editWishlistThree', String(wishlistID), String(userID), String(wishlistObjectBase64))}
 
         <form action="" class="" ${onSubmit('editWishlistFive', String(wishlistID), String(userID), String(wishlistObjectBase64))}>
             <input class="clickable" data-on-click="ToggleHideClaimersOption" style="" type="checkbox" id="wishlist_claimable" name="wishlist_claimable" value="confirm" ${claimableHTML}>
@@ -829,9 +819,7 @@ function addGroupsToWishlistTwo(groupArray, userID, wishlistID, groupContextID) 
     var html = '';
 
     html += `
-        <div class="profile-icon clickable top-left-button" ${onClick('showGroupsInWishlist', String(wishlistID), String(userID), String(groupContextID))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('showGroupsInWishlist', String(wishlistID), String(userID), String(groupContextID))}
 
         <label for="newMemberID" style="">${t("Add the wishlist to groups:")}</label><br>
         <div class="addNewMemberButtons">
@@ -992,11 +980,7 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
 // wish).
 function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID, collaboratorName) {
     var html = `
-        <div class="top-left-button">
-            <button type="button" class="profile-icon clickable icon-button" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))} title="${t("Go back")}" aria-label="${t("Go back")}">
-                <img class="icon-img " src="/assets/arrow-left.svg" alt="">
-            </button>
-        </div>
+        ${modalBackButton('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))}
 
         <form action="" ${onSubmit('removeWishlistCollaboratorTwo', String(wishlistID), String(collaboratorUserID), String(userID))}>
             <p class="text-body">${escapeHTML(t("Remove {name} from the collaborators of your wishlist?", {name: collaboratorName}))}</p>
@@ -1101,9 +1085,7 @@ function addWishlistCollaboratorTwo(usersArray, wishlistID, userID) {
         .map(user => ({id: user.id, name: user.displayName})));
 
     var html = `
-        <div class="profile-icon clickable top-left-button" ${onClick('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))} title="${t("Go back")}" style="">
-            <img class="icon-img" src="/assets/arrow-left.svg">
-        </div>
+        ${modalBackButton('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))}
 
         <label for="newMemberMail" style="">${t("Add collaborators:")}</label><br>
         <div class="addNewMemberButtons">

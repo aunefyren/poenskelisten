@@ -39,13 +39,7 @@ function load_page(result) {
     }
 
     var html = `
-                <!-- The Modal -->
-                <div id="myModal" class="modal closed">
-                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
-                    <div class="modalContent" id="modalContent">
-                    </div>
-                    <div id="caption"></div>
-                </div>
+                ${modalMarkup()}
 
                 <div class="" id="front-page">
                     
@@ -616,7 +610,7 @@ function claim_wish(wish_id, wishlist_id, user_id, left, quantity, wish_name, re
         intro += " " + tPlural(left, "{count} of {quantity} can still be claimed.", "{count} of {quantity} can still be claimed.", {quantity: quantity});
     }
     var html = `<form action="" class="claim-dialog" ${onSubmit('submitClaimWish', String(wish_id), String(wishlist_id), String(user_id))}>`;
-    html += `<div class="title-two wish-form-title">${t("Claim this gift")}</div>`;
+    html += `<div class="title-two">${t("Claim this gift")}</div>`;
     html += `<p class="text-body claim-dialog-intro">${escapeHTML(intro)}</p>`;
     html += claimSettingsHTML({units: 1, most: left, open: false});
     html += claimNoteHTML("");
@@ -641,7 +635,7 @@ function submitClaimWish(wish_id, wishlist_id, user_id) {
 // claim's plan stays private to the people on it until the caller joins.
 function join_claim(wish_id, claim_id, wishlist_id, user_id, wish_name, recipient, sentence) {
     var html = `<form action="" class="claim-dialog" ${onSubmit('submitJoinClaim', String(wish_id), String(claim_id), String(wishlist_id), String(user_id))}>`;
-    html += `<div class="title-two wish-form-title">${t("Chip in")}</div>`;
+    html += `<div class="title-two">${t("Chip in")}</div>`;
     html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish_name, recipient: recipient}) + " " + sentence + " " + t("Join them and buy it together."))}</p>`;
     html += claimShareHTML(null);
     html += claimDialogButtonsHTML(t("Chip in"));

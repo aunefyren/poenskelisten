@@ -38,13 +38,7 @@ function load_page(result) {
     }
 
    var html = `
-        <!-- The Modal -->
-        <div id="myModal" class="modal closed">
-            <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
-            <div class="modalContent" id="modalContent">
-            </div>
-            <div id="caption"></div>
-        </div>
+        ${modalMarkup()}
 
         <div class="modules" id="admin-page">
             
@@ -364,36 +358,34 @@ function place_invites(invites_array) {
     
     if(invites_array.length == 0) {
         html = `
-            <div id="" class="invitation-object">
-                <p id="" style="margin: 0.5em; text-align: center;">...</p>
+            <div class="invitation-object">
+                <p class="admin-list-empty">...</p>
             </div>
         `;
     } else {
         for(var i = 0; i < invites_array.length; i++) {
-            html += `
-                <div id="" class="invitation-object">
-                    <div class="leaderboard-object-code">
-                        ${t("Code: {code}", {code: invites_array[i].invite_code})}
-                    </div>
-            `;
+            var invite = invites_array[i];
+            var status = t("Not used");
+            var action = `<button type="button" class="icon-button admin-row-action" ${onClick('delete_invite', String(invite.id))} title="${t("Delete invite")}" aria-label="${t("Delete invite")}"><img class="icon-img" src="/assets/trash-2.svg" alt=""></button>`;
 
-            if(invites_array[i].invite_used) {
-                html += `
-                        <div class="leaderboard-object-user clickable" ${onClick('GetUserData', String(invites_array[i].user.id))}>
-                            ${t("Used by: {name}", {name: escapeHTML(invites_array[i].user.first_name + " " + invites_array[i].user.last_name)})}
-                        </div>
-                    `;
-            } else {
-                html += `
-                        <div class="leaderboard-object-user">
-                            ${t("Not used")}
-                        </div>
-                        <img class="icon-img clickable" ${onClick('delete_invite', String(invites_array[i].id))} src="/assets/trash-2.svg"></img>
-                    `;
+            if(invite.invite_used) {
+                var name = escapeHTML(invite.user.first_name + " " + invite.user.last_name);
+                status = `<a href="#" ${onClick('GetUserData', String(invite.user.id))} title="${t("Show account")}">${t("Used by: {name}", {name: name})}</a>`;
+                action = "";
             }
 
-            html += `</div>`;
-
+            html += `
+                <div class="invitation-object admin-row">
+                    <span class="admin-user-row">
+                        <span class="profile-icon"><img class="icon-img" src="/assets/user-plus.svg" alt=""></span>
+                        <span class="admin-user-text">
+                            <span>${t("Code: {code}", {code: escapeHTML(invite.invite_code)})}</span>
+                            <span class="admin-user-email">${status}</span>
+                        </span>
+                        ${action}
+                    </span>
+                </div>
+            `;
         }
         
     }
@@ -586,25 +578,33 @@ function get_oauth_clients() {
 function place_oauth_clients(clients) {
     var html = "";
     if(!clients || clients.length === 0) {
-        html = `<div class="invitation-object"><p style="margin: 0.5em; text-align: center;">...</p></div>`;
+        html = `<div class="invitation-object"><p class="admin-list-empty">...</p></div>`;
     } else {
         for(var i = 0; i < clients.length; i++) {
             var c = clients[i];
             var name = (c.client_name && c.client_name.trim() !== "") ? c.client_name : c.client_id;
-            var label = c.enabled ? escapeHTML(name) : t("{name} (revoked)", {name: escapeHTML(name)});
-
-            html += `<div class="invitation-object">`;
-            html += `<div class="leaderboard-object-code">${label}</div>`;
+            var status = t("Revoked");
+            var action = "";
 
             if(c.is_first_party) {
-                html += `<div class="leaderboard-object-user">${t("Built-in")}</div>`;
+                status = t("Built-in");
             } else if(c.enabled) {
-                html += `<img class="icon-img clickable" ${onClick('revoke_oauth_client', String(escapeHTML(c.client_id)))} src="/assets/trash-2.svg" title="${t("Revoke")}"></img>`;
-            } else {
-                html += `<div class="leaderboard-object-user">${t("Revoked")}</div>`;
+                status = "";
+                action = `<button type="button" class="icon-button admin-row-action" ${onClick('revoke_oauth_client', String(c.client_id))} title="${t("Revoke")}" aria-label="${t("Revoke")}"><img class="icon-img" src="/assets/trash-2.svg" alt=""></button>`;
             }
 
-            html += `</div>`;
+            html += `
+                <div class="invitation-object admin-row">
+                    <span class="admin-user-row">
+                        <span class="profile-icon"><img class="icon-img" src="/assets/link.svg" alt=""></span>
+                        <span class="admin-user-text">
+                            <span>${escapeHTML(name)}</span>
+                            ${status ? `<span class="admin-user-email">${status}</span>` : ""}
+                        </span>
+                        ${action}
+                    </span>
+                </div>
+            `;
         }
     }
     document.getElementById("oauth-client-list").innerHTML = html;
@@ -837,7 +837,7 @@ function PlaceUserDataInModal(user_object) {
 
     html = `
         <div class="user-wrapper">
-            <div class="profile-icon icon-border icon-background" id="wishlist_owner_image_${escapeHTML(user_object.id)}" style="width: 5em; height: 5em;">
+            <div class="profile-icon profile-icon-large icon-border icon-background" id="wishlist_owner_image_${escapeHTML(user_object.id)}">
                 <img class="icon-img " src="/assets/user.svg" id="wishlist_owner_image_img_${escapeHTML(user_object.id)}">
             </div>
             <div class="user-infolist">
@@ -855,43 +855,6 @@ function PlaceUserDataInModal(user_object) {
     if(user_object.enabled) {
         GetProfileImage(user_object.id, `wishlist_owner_image_${user_object.id}`)
     }
-}
-
-function GetProfileImage(userID, divID) {
-    var xhttp = new XMLHttpRequest();
-    xhttp.onreadystatechange = function() {
-        if (this.readyState == 4) {  
-            try {
-                result = JSON.parse(this.responseText);
-            } catch(e) {
-                console.log(e +' - Response: ' + this.responseText);
-                error(t("Could not reach API."));
-                return;
-            }
-            
-            if(result.error) {
-                error(translateAPIMessage(result.error));
-            } else {
-                if(!result.default) {
-                    PlaceProfileImage(result.image, divID)
-                } 
-            }
-        }
-    };
-    xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/users/" + userID + "/image?thumbnail=true");
-    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
-    xhttp.setRequestHeader("Authorization", jwt);
-    xhttp.send();
-    return;
-}
-
-function PlaceProfileImage(imageBase64, divID) {
-    var image = document.getElementById(divID)
-    image.style.backgroundSize = "cover"
-    image.innerHTML = ""
-    image.style.backgroundImage = `url('${imageBase64}')`
-    image.style.backgroundPosition = "center center"
 }
 
 function adminDeleteUserMFA(userID) {
