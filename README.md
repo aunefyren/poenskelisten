@@ -385,8 +385,11 @@ warning is logged: the per-IP limits still apply to them.
 
 The lock also keeps the real user out. Anyone who knows an address can keep its
 account locked by sending `rate_limit_account` wrong passwords every window,
-though from one IP that soon runs into `rate_limit_login`. If that matters more
-to you than slowing down guessing, raise the limit or turn it `off`.
+though from one IP that soon runs into `rate_limit_login`. Resetting the
+password doesn't lift the lock either, like a successful sign-in doesn't clear
+the count, so a user who resets theirs while locked may still wait out the
+window before signing in. If that matters more to you than slowing down
+guessing, raise the limit or turn it `off`.
 
 Each limit can be changed with its `rate_limit_*` setting, written as
 `<requests>/<duration>` (durations like `30s`, `15m` or `1h`), or `off`. Leave
