@@ -681,6 +681,13 @@ form > div {
   align-self: stretch;
 }
 
+/* Except the wish form's image and its Keep / Replace / Remove choice, which
+   keep their own width and stay centered under the fields. */
+form > .wish-image-edit,
+form > .button-grouping {
+  align-self: center;
+}
+
 /* The account form's password toggle stays centered under its email field. */
 #credential-section {
   text-align: center;
@@ -1506,7 +1513,8 @@ button.claim-plan-button:focus-visible {
 }
 
 /* The dialog's frame: its size and place on the backdrop, and the corner its
-   × sits in. The content inside it scrolls when tall. */
+   × sits in. It scrolls when the content is tall, and the corner controls
+   scroll with the content, so they never end up on top of a field. */
 .modal-frame {
   position: relative;
   display: flex;
@@ -1516,6 +1524,8 @@ button.claim-plan-button:focus-visible {
   max-height: calc(100% - 2em);
   margin: auto;
   box-sizing: border-box;
+  border-radius: 0.5em;
+  overflow: auto;
 }
 
 .modalContent {
@@ -1524,12 +1534,11 @@ button.claim-plan-button:focus-visible {
      margin sideways. */
   padding: 1em 0.5em;
   width: 100%;
-  min-height: 0;
-  max-height: 100%;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  /* nowrap: tall content scrolls vertically instead of wrapping into a second
-     column (which pushed modal content off to the right). */
+  /* nowrap: tall content grows downwards (the frame scrolls) instead of
+     wrapping into a second column. */
   flex-wrap: nowrap;
   align-content: center;
   justify-content: start;
@@ -1537,7 +1546,6 @@ button.claim-plan-button:focus-visible {
   box-sizing: inherit;
   border-radius: 0.5em;
   background-color: var(--eggshell);
-  overflow: auto;
 }
 
 /* The modal's frame decides the space at its top and bottom edges, not the
@@ -1636,7 +1644,7 @@ button.close:focus-visible {
 /* A dialog's corner controls: the × top right, and the back arrow top left
    in a dialog with steps. Both are a 24px icon centered in a 2.5rem round
    target, so the icon's edges line up with the content's 1em padding. They
-   stay put while the content scrolls under them. */
+   scroll with the content. */
 .modal-frame > button.close,
 .modalContent > button.modal-back {
   position: absolute;
@@ -1966,6 +1974,14 @@ textarea {
   box-sizing: inherit;
 }
 
+/* In a dialog: the backdrop's 100px top padding, the 2em the frame keeps
+   clear of the backdrop's bottom, then the content's 1em top and bottom
+   padding and the 2em row of the × above the image. */
+.modal-dialog #modal-img {
+  max-height: calc(100vh - 100px - 6em);
+  max-height: calc(100dvh - 100px - 6em);
+}
+
 /* Matches the small-screen modal above: its 4em and 0.5em padding, then the
    box's 1em top and bottom padding. */
 @media screen and (max-width: 36em), screen and (max-height: 36em) {
@@ -1974,10 +1990,11 @@ textarea {
     max-height: calc(100dvh - 6.5em);
   }
 
-  /* In a dialog: the backdrop's 0.5em padding, then the content's 1em. */
+  /* In a dialog: the backdrop's 0.5em padding, then the content's 1em and
+     the 2em row of the ×. */
   .modal-dialog #modal-img {
-    max-height: calc(100vh - 3em);
-    max-height: calc(100dvh - 3em);
+    max-height: calc(100vh - 5em);
+    max-height: calc(100dvh - 5em);
   }
 }
 
