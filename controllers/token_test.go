@@ -4,15 +4,23 @@ import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/models"
+	"database/sql/driver"
 	"encoding/json"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
+	"modernc.org/sqlite"
 )
 
 func postGenerateToken(body string) (int, map[string]interface{}) {
@@ -303,5 +311,61 @@ func TestGenerateTokenSuccessKeepsFailures(t *testing.T) {
 	postGenerateToken(wrong)
 	if code, _ := postGenerateToken(wrong); code != 429 {
 		t.Errorf("attempt after a third failure = %d, want 429", code)
+	}
+}
+
+var lowerIgnoresAccents atomic.Bool
+var registerLower sync.Once
+
+// likeMySQL makes SQLite's LOWER() also drop accents until the test ends, so
+// the e-mail lookup matches like MySQL's default, accent-insensitive
+// collations. It applies to connections opened afterwards. Meanwhile, and in
+// later tests, it folds ASCII only, like SQLite's own LOWER().
+func likeMySQL(t *testing.T) {
+	t.Helper()
+	registerLower.Do(func() {
+		dropAccents := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+		sqlite.MustRegisterDeterministicScalarFunction("lower", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			s, ok := args[0].(string)
+			if !ok {
+				return args[0], nil
+			}
+			if lowerIgnoresAccents.Load() {
+				s, _, _ = transform.String(dropAccents, s)
+			}
+			return strings.Map(func(r rune) rune {
+				if 'A' <= r && r <= 'Z' {
+					return r + 'a' - 'A'
+				}
+				return r
+			}, s), nil
+		})
+	})
+	lowerIgnoresAccents.Store(true)
+	t.Cleanup(func() { lowerIgnoresAccents.Store(false) })
+}
+
+// Under MySQL's default collations, the lookup also finds an account from its
+// address spelt with other accents, and each spelling would have a lock of its
+// own. Only the account's own address may sign in to it.
+func TestGenerateTokenOnlyUnderTheAccountsOwnAddress(t *testing.T) {
+	likeMySQL(t)
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 2)
+	user := createTestUserWithPassword(t, "Correct-Passw0rd")
+	variant := strings.Replace(*user.Email, "@example", "@éxample", 1)
+
+	if found, err := database.GetAllUserInformationByEmail(variant); err != nil || found.ID != user.ID {
+		t.Fatalf("the lookup should find the account from %q, as MySQL does: %v", variant, err)
+	}
+	if code, _ := postGenerateToken(`{"email":"` + variant + `","password":"Correct-Passw0rd"}`); code != 401 {
+		t.Errorf("sign-in under another spelling = %d, want 401", code)
+	}
+
+	postGenerateToken(`{"email":"` + *user.Email + `","password":"wrong"}`)
+	postGenerateToken(`{"email":"` + *user.Email + `","password":"wrong"}`)
+	if code, _ := postGenerateToken(`{"email":"` + variant + `","password":"Correct-Passw0rd"}`); code == 200 {
+		t.Error("another spelling signed in to a locked account")
 	}
 }

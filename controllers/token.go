@@ -118,9 +118,16 @@ func GenerateToken(context *gin.Context) {
 		return
 	}
 
+	// MySQL's default collations also ignore accents, so the lookup can find
+	// an account from its address spelt with other accents, each spelling with
+	// a lock of its own. Only the account's own address reaches it.
+	attemptKey := passwordAttemptKey(request.Email)
+	if found && passwordAttemptKey(*user.Email) != attemptKey {
+		found = false
+	}
+
 	// A locked account is refused before the password is checked, so guesses
 	// made meanwhile can't be told right from wrong.
-	attemptKey := passwordAttemptKey(request.Email)
 	subject := "an e-mail address without an account"
 	if found {
 		subject = "user " + user.ID.String()
