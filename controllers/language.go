@@ -56,17 +56,13 @@ const languageCookieMaxAge = 365 * 24 * 60 * 60
 // syncLanguageCookie brings the browser's language cookie in line with the
 // account signing in, as applyUserLanguage in web/js/i18n.js does after a
 // page loads, so the first page after signing in is already in the
-// account's language instead of reloading into it. An account with a
-// language sets it, marked as the account's; one without drops a language
-// an earlier account set, but keeps one picked in this browser.
+// account's language instead of reloading into it: the one saved in the
+// account, else the server's default, marked as the account's either way. An
+// account without a language means "the server's default", not "whatever
+// this browser asks for", so a language picked here before signing in gives
+// way too.
 func syncLanguageCookie(ctx *gin.Context, user models.User) {
-	if tag, ok := i18n.Match(user.Language); ok {
-		setLanguageCookies(ctx, tag, "account", languageCookieMaxAge)
-		return
-	}
-	if source, err := ctx.Cookie(i18n.LanguageSourceCookie); err == nil && source == "account" {
-		setLanguageCookies(ctx, "", "", -1)
-	}
+	setLanguageCookies(ctx, config.LanguageFor(user.Language), "account", languageCookieMaxAge)
 }
 
 // setLanguageCookies sets the language cookie and its source marker, or

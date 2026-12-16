@@ -685,8 +685,6 @@ check("available language", isAvailableLanguage("en-US"), true);
 check("unavailable language", isAvailableLanguage("de"), false);
 
 check("same language: no reload", applyUserLanguage("en-GB"), false);
-check("unknown language: no reload", applyUserLanguage("de"), false);
-check("no saved language: no reload", applyUserLanguage(""), false);
 check("saved language reloads", applyUserLanguage("en-US"), true);
 check("cookie set", written.poenskelisten_language.indexOf("poenskelisten_language=en-US;") === 0, true);
 check("cookie marked as from the account", jar.poenskelisten_language_from, "account");
@@ -696,23 +694,31 @@ check("still reloaded once", reloads, 1);
 check("back in step: no reload", applyUserLanguage("en-GB"), false);
 check("a later change reloads again", applyUserLanguage("en-US"), true);
 check("reloaded twice", reloads, 2);
-check("account back to the default reloads", applyUserLanguage(""), true);
-check("cookie from the account dropped", jar.poenskelisten_language, undefined);
-check("its mark dropped", jar.poenskelisten_language_from, undefined);
+// An account without a language follows the server's default, "en", not the
+// language the page was rendered in.
+check("account on the default reloads into it", applyUserLanguage(""), true);
+check("cookie set to the default", jar.poenskelisten_language, "en");
+check("default marked as from the account", jar.poenskelisten_language_from, "account");
 check("reloaded three times", reloads, 3);
+// A language there is no catalog for any more is the default too; the
+// session already tried reloading into it.
+check("unknown language follows the default, once a session", applyUserLanguage("de"), false);
+check("still reloaded three times", reloads, 3);
+// A language picked in this browser before signing in gives way to the
+// account's, the default included.
 setLanguageCookie("en-US");
 check("picked in the browser: not marked", jar.poenskelisten_language_from, undefined);
-check("picked language kept without an account language", applyUserLanguage(""), false);
-check("picked cookie still set", jar.poenskelisten_language, "en-US");
-check("still reloaded three times", reloads, 3);
-// The account follows the default and the page already is in it: the cookie
-// from the account goes, and so does the reload guard.
+delete stored.language_reload;
+check("picked language gives way to the default", applyUserLanguage(""), true);
+check("cookie set to the default over the picked one", jar.poenskelisten_language, "en");
+check("reloaded four times", reloads, 4);
+// The page already is in the default: no reload, and the guard goes.
 I18N_DEFAULT_LANGUAGE = "en-GB";
-setLanguageCookie("en-GB", true);
 stored.language_reload = "en";
 check("account on the default, page in it: no reload", applyUserLanguage(""), false);
-check("cookie from the account dropped without a reload", jar.poenskelisten_language, undefined);
 check("reload guard forgotten", stored.language_reload, undefined);
+check("unknown language, page in the default: no reload", applyUserLanguage("de"), false);
+check("still reloaded four times", reloads, 4);
 I18N_DEFAULT_LANGUAGE = "en";
 setLanguageCookie("");
 check("cookie cleared", written.poenskelisten_language.indexOf("poenskelisten_language=;") === 0, true);

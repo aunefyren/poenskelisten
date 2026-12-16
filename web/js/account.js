@@ -812,7 +812,9 @@ function saveUserLanguage() {
                 failed(translateAPIMessage(result.error));
                 return;
             }
-            switchLanguage(result.language, true);
+            // Straight to the default, rather than through the browser's
+            // own language and a second reload.
+            switchLanguage(result.language || I18N_DEFAULT_LANGUAGE, true);
         }
     };
     xhttp.withCredentials = true;

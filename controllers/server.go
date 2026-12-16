@@ -22,6 +22,7 @@ func APIGetServerInfo(context *gin.Context) {
 		PoenskelistenPort:           config.ConfigFile.PoenskelistenPort,
 		Timezone:                    config.ConfigFile.Timezone,
 		PoenskelistenLogLevel:       config.ConfigFile.PoenskelistenLogLevel,
+		PoenskelistenLanguage:       config.DefaultLanguage(),
 		PoenskelistenTestEmail:      config.ConfigFile.PoenskelistenTestEmail,
 		PoenskelistenTrustedProxies: config.ValidTrustedProxies(config.ConfigFile.PoenskelistenTrustedProxies),
 

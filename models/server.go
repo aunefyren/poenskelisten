@@ -16,7 +16,10 @@ type ServerInfoReply struct {
 	PoenskelistenPort           int      `json:"poenskelisten_port"`
 	Timezone                    string   `json:"timezone"`
 	PoenskelistenLogLevel       string   `json:"poenskelisten_log_level"`
-	PoenskelistenTestEmail      string   `json:"poenskelisten_test_email"`
+	// The default language in effect: the configured one's tag as its catalog
+	// spells it, or English when none is configured or it has no catalog.
+	PoenskelistenLanguage  string `json:"poenskelisten_language"`
+	PoenskelistenTestEmail string `json:"poenskelisten_test_email"`
 	// The reverse proxies in effect (invalid entries are already dropped). Empty
 	// means no peer may report a visitor's IP through X-Forwarded-For.
 	PoenskelistenTrustedProxies []string `json:"poenskelisten_trusted_proxies"`
