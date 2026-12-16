@@ -1,6 +1,7 @@
 package database
 
 import (
+	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/models"
 	"errors"
 	"strings"
@@ -16,6 +17,9 @@ var (
 	ErrOIDCEmailNotVerified = errors.New("oidc email is not verified")
 	// ErrOIDCUserNotFound means no account matched and auto-provisioning is off.
 	ErrOIDCUserNotFound = errors.New("no matching account and auto-create is disabled")
+	// ErrOIDCAccountNotConfirmed means an account with a password uses the
+	// email but never confirmed it, so it may belong to someone else.
+	ErrOIDCAccountNotConfirmed = errors.New("matching account has not confirmed its email")
 	// ErrOIDCNoEmail means the IdP returned no email, so we can't link or create.
 	ErrOIDCNoEmail = errors.New("oidc token contained no email")
 )
@@ -116,7 +120,8 @@ func createOIDCUser(issuer string, subject string, email string, firstName strin
 // applying the linking policy:
 //
 //  1. Match by issuer+subject (already linked) → log in.
-//  2. Else match by email, but only link when the email is verified.
+//  2. Else match by email, but only link when the email is verified, and the
+//     account has no password or confirmed the address by e-mail.
 //  3. Else create a new account, but only when auto-create is enabled and the
 //     email is verified. It gets language, the browser's language ("" for
 //     the server's default).
@@ -142,6 +147,13 @@ func ResolveOIDCUser(issuer string, subject string, email string, firstName stri
 	if found {
 		if !emailVerified {
 			return models.User{}, ErrOIDCEmailNotVerified
+		}
+		// The IdP vouches for the address, not for the account: anyone can
+		// register an address they don't own and keep its password. Only a code
+		// e-mailed to the address shows the account belongs to its owner, and
+		// without SMTP every account is created verified unchecked.
+		if existing.HasPassword() && !(config.ConfigFile.SMTPEnabled && existing.Verified != nil && *existing.Verified) {
+			return models.User{}, ErrOIDCAccountNotConfirmed
 		}
 		if err := linkUserOIDC(existing.ID, issuer, subject); err != nil {
 			return models.User{}, err

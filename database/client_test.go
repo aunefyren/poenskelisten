@@ -48,12 +48,40 @@ func TestUserVerificationFlow(t *testing.T) {
 		t.Fatalf("expected a verification code to be set (has=%v err=%v)", has, err)
 	}
 
-	// The right code matches; a wrong one does not.
-	if ok, err := VerifyUserVerificationCodeMatches(user.ID, code); err != nil || !ok {
+	if err := SetUserVerification(user.ID, false); err != nil {
+		t.Fatalf("SetUserVerification returned error: %v", err)
+	}
+
+	// A wrong code changes nothing.
+	if ok, err := ConfirmUserVerificationCode(user.ID, "WRONG"); err != nil || ok {
+		t.Fatalf("expected wrong code to fail (ok=%v err=%v)", ok, err)
+	}
+	if verified, err := VerifyUserIsVerified(user.ID); err != nil || verified {
+		t.Fatalf("a wrong code verified the user (verified=%v err=%v)", verified, err)
+	}
+
+	// The right code verifies the user and is used up.
+	if ok, err := ConfirmUserVerificationCode(user.ID, code); err != nil || !ok {
 		t.Fatalf("expected matching code to verify (ok=%v err=%v)", ok, err)
 	}
-	if ok, err := VerifyUserVerificationCodeMatches(user.ID, "WRONG"); err != nil || ok {
-		t.Fatalf("expected wrong code to fail (ok=%v err=%v)", ok, err)
+	if verified, err := VerifyUserIsVerified(user.ID); err != nil || !verified {
+		t.Fatalf("expected user to be verified (verified=%v err=%v)", verified, err)
+	}
+	if has, err := VerifyUserHasVerificationCode(user.ID); err != nil || has {
+		t.Fatalf("expected the code to be cleared (has=%v err=%v)", has, err)
+	}
+	if ok, err := ConfirmUserVerificationCode(user.ID, code); err != nil || ok {
+		t.Fatalf("a used code verified again (ok=%v err=%v)", ok, err)
+	}
+}
+
+func TestNewVerificationCode(t *testing.T) {
+	code := NewVerificationCode()
+	if len(code) != 8 || code != strings.ToUpper(code) {
+		t.Errorf("code = %q, want 8 upper-case characters", code)
+	}
+	if NewVerificationCode() == code {
+		t.Error("two codes in a row are the same")
 	}
 }
 
@@ -253,8 +281,8 @@ func TestClientQueriesFailOnClosedDB(t *testing.T) {
 			_, err := VerifyUserHasVerificationCode(uuid.New())
 			return err
 		},
-		"VerifyUserVerificationCodeMatches": func() error {
-			_, err := VerifyUserVerificationCodeMatches(uuid.New(), "x")
+		"ConfirmUserVerificationCode": func() error {
+			_, err := ConfirmUserVerificationCode(uuid.New(), "x")
 			return err
 		},
 		"VerifyUserIsVerified": func() error {

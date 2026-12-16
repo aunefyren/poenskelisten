@@ -479,6 +479,38 @@ func TestOIDCCallbackUnknownUserAutoCreateDisabled(t *testing.T) {
 	}
 }
 
+// Someone who registered the address without owning it must not get the
+// owner's single sign-on: no session, and the account stays unlinked.
+func TestOIDCCallbackRefusesUnconfirmedAccount(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	enablePrivateKey(t)
+	config.ConfigFile.SMTPEnabled = false
+	local := createTestUser(t)
+	fixture.sign(t, "user-1", "matching-nonce", *local.Email, true, "Ada", "Lovelace", "")
+
+	w := httptest.NewRecorder()
+	ctxTestHelper(w, callbackRequest("matching-state"), OIDCCallback)
+
+	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "/login?error=An+account+already+uses+this+e-mail+address") {
+		t.Errorf("Location = %q", loc)
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == ssoCookieName && c.Value != "" {
+			t.Error("an SSO session was issued for the unconfirmed account")
+		}
+	}
+	stored, err := database.GetAllUserInformation(local.ID)
+	if err != nil {
+		t.Fatalf("GetAllUserInformation: %v", err)
+	}
+	if stored.HasOIDCIdentity() {
+		t.Error("the account was linked to the identity provider")
+	}
+}
+
 func TestOIDCCallbackSuccessAutoCreatesUser(t *testing.T) {
 	restoreConfig(t)
 	setupControllersDB(t)

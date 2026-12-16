@@ -175,7 +175,9 @@ works the same afterwards.
 1. If the IdP subject (`sub`) is already linked to a user, that user logs in.
 2. Otherwise, if the IdP asserts a **verified** email that matches an existing
    local account, the OIDC identity is linked to it. An **unverified** email is
-   refused.
+   refused. So is an account with a password that hasn't confirmed its address
+   with the code Pønskelisten e-mails (SMTP on): whoever registered it may not
+   own the address. Without SMTP, accounts with a password are never linked.
 3. Otherwise a new account is created **only if** `oidc_auto_create_users` is on
    (default off); the account is created pre-verified with no local password.
 
@@ -225,8 +227,8 @@ sends the browser to `external_url` first, and the user ends up logged in there.
 **OIDC-only mode**: set `disablelocallogin: true` to make SSO the only way in.
 Password login (including its MFA step), self-registration and password reset
 are then refused by the API, and the login page only shows the SSO button.
-Existing local accounts keep working through SSO once linked by a verified
-email, and local MFA enforcement no longer applies, since the IdP owns MFA.
+Existing local accounts keep working through SSO once linked (see above; link
+them before turning password login off), and local MFA enforcement no longer applies, since the IdP owns MFA.
 The setting is ignored, with a warning in the log, unless OIDC is enabled with
 an issuer URL and client ID, so a broken SSO setup can't lock everyone out. If
 the IdP is unavailable, set `disablelocallogin: false` and restart to get

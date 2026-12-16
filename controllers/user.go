@@ -468,27 +468,19 @@ func VerifyUser(context *gin.Context) {
 	}
 	userID := gateUser.ID
 
-	// Verify if code matches
-	match, err := database.VerifyUserVerificationCodeMatches(userID, code)
-	if err != nil {
-		logger.Log.Error("Failed to get verification code. Error: " + err.Error())
-		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get verification code."})
-		context.Abort()
-		return
-	}
-
-	// Check if code matches
-	if !match {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Verificaton code invalid."})
-		context.Abort()
-		return
-	}
-
-	// Set account to verified
-	err = database.SetUserVerification(userID, true)
+	// Check the code and mark the account verified in one step. Single sign-on
+	// trusts a verified address enough to link the account to it, so a code
+	// mailed to an earlier address must not confirm one the user changed to
+	// meanwhile.
+	match, err := database.ConfirmUserVerificationCode(userID, code)
 	if err != nil {
 		logger.Log.Error("Failed to set user verification. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to set user verification."})
+		context.Abort()
+		return
+	}
+	if !match {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Verificaton code invalid."})
 		context.Abort()
 		return
 	}
@@ -667,6 +659,11 @@ func UpdateUser(context *gin.Context) {
 
 		var verifiedBool bool = false
 		userOriginal.Verified = &verifiedBool
+
+		// Replace the code in the same write as the address: until then, the
+		// code sent to the old address would confirm the new one.
+		verificationCode := database.NewVerificationCode()
+		userOriginal.VerificationCode = &verificationCode
 
 		*userOriginal.Email = userUpdateRequest.Email
 

@@ -1340,6 +1340,114 @@ func TestUpdateUserEmailChangeSMTPEnabledSendsVerification(t *testing.T) {
 	}
 }
 
+// A code verifies the account once: it is cleared when used, so a code that
+// leaked later (an old e-mail, a shared inbox) can't verify a changed address.
+func TestVerifyUserCodeWorksOnce(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	user := userTestMarkUnverified(t, createTestUser(t))
+	verificationCode, err := database.GenerateRandomVerificationCodeForUser(user.ID)
+	if err != nil {
+		t.Fatalf("failed to generate verification code: %v", err)
+	}
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+	params := gin.Params{{Key: "code", Value: verificationCode}}
+
+	if code, resp, _ := doRequest(VerifyUser, "POST", "/api/open/users/verify/"+verificationCode, "", header, params); code != 200 {
+		t.Fatalf("first use: status = %d, want 200; body=%v", code, resp)
+	}
+	if err := database.SetUserVerification(user.ID, false); err != nil {
+		t.Fatalf("SetUserVerification: %v", err)
+	}
+	if code, resp, _ := doRequest(VerifyUser, "POST", "/api/open/users/verify/"+verificationCode, "", header, params); code != 400 {
+		t.Fatalf("second use: status = %d, want 400; body=%v", code, resp)
+	}
+}
+
+// The code mailed to the old address must not confirm the new one. Without
+// SMTP no new code is mailed, so nothing else replaces the old one.
+func TestUpdateUserEmailChangeInvalidatesOldCode(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	user := newUserWithPassword(t, "CorrectHorse1!")
+	oldCode, err := database.GenerateRandomVerificationCodeForUser(user.ID)
+	if err != nil {
+		t.Fatalf("failed to generate verification code: %v", err)
+	}
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+
+	body := `{"email":"someone-else@example.com","password_original":"CorrectHorse1!"}`
+	if code, resp, _ := doRequest(UpdateUser, "PUT", "/api/auth/users", body, header, nil); code != 200 {
+		t.Fatalf("update: status = %d, want 200; body=%v", code, resp)
+	}
+
+	params := gin.Params{{Key: "code", Value: oldCode}}
+	if code, resp, _ := doRequest(VerifyUser, "POST", "/api/open/users/verify/"+oldCode, "", header, params); code != 400 {
+		t.Fatalf("verify with the old code: status = %d, want 400; body=%v", code, resp)
+	}
+	assertUserUnverified(t, user.ID)
+}
+
+// With SMTP on, UpdateUser mails a new code after saving the new address. A
+// verification with the old code that lands in between, before the new code
+// was stored, must fail too: single sign-on links any password account whose
+// address is verified, so winning that race would hand over someone else's
+// single sign-on.
+func TestUpdateUserEmailChangeOldCodeFailsBeforeNewCodeIsMailed(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	user := newUserWithPassword(t, "CorrectHorse1!")
+	oldCode, err := database.GenerateRandomVerificationCodeForUser(user.ID)
+	if err != nil {
+		t.Fatalf("failed to generate verification code: %v", err)
+	}
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+
+	// An e-mail change first unverifies the account, then saves the address,
+	// so the first users query after the second update is the reload that
+	// precedes mailing the new code: verify there.
+	updates, verifyStatus, verified := 0, 0, false
+	registerDBCallback(t, "update", func(db *gorm.DB) {
+		if db.Statement.Table == "users" {
+			updates++
+		}
+	})
+	registerDBCallback(t, "query", func(db *gorm.DB) {
+		if db.Statement.Table != "users" || updates < 2 || verified {
+			return
+		}
+		verified = true // VerifyUser's own queries come back through here
+		params := gin.Params{{Key: "code", Value: oldCode}}
+		verifyStatus, _, _ = doRequest(VerifyUser, "POST", "/api/open/users/verify/"+oldCode, "", header, params)
+	})
+
+	body := `{"email":"someone-else@example.com","password_original":"CorrectHorse1!"}`
+	if code, resp, _ := doRequest(UpdateUser, "PUT", "/api/auth/users", body, header, nil); code != 200 {
+		t.Fatalf("update: status = %d, want 200; body=%v", code, resp)
+	}
+	if verifyStatus != 400 {
+		t.Fatalf("verify with the old code during the update: status = %d, want 400", verifyStatus)
+	}
+	assertUserUnverified(t, user.ID)
+	if srv.messageCount() != 1 {
+		t.Errorf("messageCount = %d, want 1 (the new code, to the new address)", srv.messageCount())
+	}
+}
+
+func assertUserUnverified(t *testing.T, userID uuid.UUID) {
+	t.Helper()
+	stored, err := database.GetAllUserInformation(userID)
+	if err != nil {
+		t.Fatalf("failed to reload user: %v", err)
+	}
+	if stored.Verified == nil || *stored.Verified {
+		t.Error("the account was verified for an address it never confirmed")
+	}
+}
+
 // TestUpdateUserSendsVerificationEmailForUnverifiedUser covers the
 // "send verification e-mail" branch for an already-unverified account (e.g. a
 // name-only edit, no e-mail change). This used to crash with a nil-pointer
@@ -1943,9 +2051,8 @@ func TestVerifyUserDatabaseFailures(t *testing.T) {
 		wantError string
 	}{
 		// resolveGateUser's lookup is the first users query.
-		{"code lookup", "query", 1, "Failed to get verification code."},
 		{"set verified", "update", 0, "Failed to set user verification."},
-		{"reload user", "query", 2, "Failed to get user details."},
+		{"reload user", "query", 1, "Failed to get user details."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

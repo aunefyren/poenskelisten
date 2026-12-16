@@ -281,6 +281,8 @@ func oidcResolveErrorMessage(err error) string {
 		return i18n.N("Your identity provider has not verified your email address.")
 	case errors.Is(err, database.ErrOIDCUserNotFound):
 		return i18n.N("No account is linked to this login. Please contact an administrator.")
+	case errors.Is(err, database.ErrOIDCAccountNotConfirmed):
+		return i18n.N("An account already uses this e-mail address and has not confirmed it. Sign in with your password, or contact an administrator.")
 	case errors.Is(err, database.ErrOIDCNoEmail):
 		return i18n.N("Your identity provider did not share an email address.")
 	default:

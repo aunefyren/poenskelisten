@@ -194,11 +194,17 @@ func GenerateRandomInvite() (string, error) {
 	return invite.Code, nil
 }
 
+// NewVerificationCode returns a fresh code for confirming an e-mail address.
+// It isn't stored: a caller that saves the user itself sets it on the model,
+// so the code changes in the same write as the address it confirms.
+func NewVerificationCode() string {
+	return strings.ToUpper(randstr.String(8))
+}
+
 // Generate a random verification code an return ut
 func GenerateRandomVerificationCodeForUser(userID uuid.UUID) (string, error) {
 
-	randomString := randstr.String(8)
-	verificationCode := strings.ToUpper(randomString)
+	verificationCode := NewVerificationCode()
 
 	var user models.User
 	userRecord := Instance.
@@ -255,24 +261,19 @@ func VerifyUserHasVerificationCode(userID uuid.UUID) (bool, error) {
 	}
 }
 
-// Verify if user has a verification code set
-func VerifyUserVerificationCodeMatches(userID uuid.UUID, verificationCode string) (bool, error) {
-	var user models.User
-
-	userRecords := Instance.
-		Where("id = ? AND enabled = ? AND verification_code = ?", userID, true, verificationCode).
-		Find(&user)
-
-	if userRecords.Error != nil {
-		return false, userRecords.Error
+// ConfirmUserVerificationCode marks the user verified if code is their
+// current verification code, and clears the code so it can't be used again.
+// Checking and setting in one statement leaves no moment where the code has
+// been checked but the address it was sent to has since changed.
+func ConfirmUserVerificationCode(userID uuid.UUID, code string) (bool, error) {
+	record := Instance.
+		Model(&models.User{}).
+		Where("id = ? AND enabled = ? AND verification_code = ?", userID, true, code).
+		Updates(map[string]interface{}{"verified": true, "verification_code": nil})
+	if record.Error != nil {
+		return false, record.Error
 	}
-
-	if userRecords.RowsAffected != 1 {
-		return false, nil
-	} else {
-		return true, nil
-	}
-
+	return record.RowsAffected == 1, nil
 }
 
 // Verify if user is verified

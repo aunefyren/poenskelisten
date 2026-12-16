@@ -1,6 +1,7 @@
 package database
 
 import (
+	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/models"
 	"errors"
 	"testing"
@@ -39,6 +40,7 @@ func TestResolveOIDCUserByExistingLink(t *testing.T) {
 
 func TestResolveOIDCUserLinksVerifiedEmail(t *testing.T) {
 	setupTestDB(t)
+	withSMTP(t, true)
 
 	local := createTestUser(t) // enabled, verified, has password
 
@@ -230,6 +232,7 @@ func TestResolveOIDCUserPropagatesDBFailures(t *testing.T) {
 
 	t.Run("linking fails", func(t *testing.T) {
 		setupTestDB(t)
+		withSMTP(t, true)
 		user := createTestUser(t)
 		injectFault(t, "update", "users", 0)
 		if _, err := ResolveOIDCUser("iss", "sub", *user.Email, "A", "B", true, false, ""); !errors.Is(err, errInjected) {
@@ -277,5 +280,68 @@ func TestResolveOIDCUserAfterTheAccountWasDeleted(t *testing.T) {
 	}
 	if again.Email == nil || *again.Email != "back@example.com" {
 		t.Errorf("email = %v, want back@example.com", again.Email)
+	}
+}
+
+// withSMTP sets whether e-mail is set up for the length of the test.
+func withSMTP(t *testing.T, enabled bool) {
+	t.Helper()
+	original := config.ConfigFile.SMTPEnabled
+	config.ConfigFile.SMTPEnabled = enabled
+	t.Cleanup(func() { config.ConfigFile.SMTPEnabled = original })
+}
+
+// Registering an address proves nothing about who owns it: until the account
+// confirms it, single sign-on must not hand that account to the address's
+// owner, as whoever registered it would keep its password.
+func TestResolveOIDCUserRefusesUnconfirmedAccount(t *testing.T) {
+	cases := map[string]struct {
+		smtp     bool
+		verified bool
+	}{
+		// Without SMTP, registration marks every account verified unchecked.
+		"no SMTP":                    {smtp: false, verified: true},
+		"SMTP, address not verified": {smtp: true, verified: false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			setupTestDB(t)
+			withSMTP(t, c.smtp)
+			local := createTestUser(t)
+			if err := SetUserVerification(local.ID, c.verified); err != nil {
+				t.Fatalf("SetUserVerification: %v", err)
+			}
+
+			_, err := ResolveOIDCUser(testIssuer, "sub-9", *local.Email, "Test", "User", true, false, "")
+			if !errors.Is(err, ErrOIDCAccountNotConfirmed) {
+				t.Errorf("error = %v, want ErrOIDCAccountNotConfirmed", err)
+			}
+			stored, err := GetAllUserInformation(local.ID)
+			if err != nil {
+				t.Fatalf("GetAllUserInformation: %v", err)
+			}
+			if stored.HasOIDCIdentity() {
+				t.Error("the account was linked to the identity provider")
+			}
+		})
+	}
+}
+
+// An account without a password has nothing anyone else could sign in with,
+// so it is linked whatever its verification.
+func TestResolveOIDCUserLinksAccountWithoutPassword(t *testing.T) {
+	setupTestDB(t)
+	withSMTP(t, false)
+	local, err := createOIDCUser("https://old.example.com", "old-sub", "moved@example.com", "Ada", "Lovelace", "")
+	if err != nil {
+		t.Fatalf("createOIDCUser: %v", err)
+	}
+
+	resolved, err := ResolveOIDCUser(testIssuer, "sub-10", "moved@example.com", "Ada", "Lovelace", true, false, "")
+	if err != nil {
+		t.Fatalf("ResolveOIDCUser error: %v", err)
+	}
+	if resolved.ID != local.ID {
+		t.Errorf("linked to a different account: %v vs %v", resolved.ID, local.ID)
 	}
 }

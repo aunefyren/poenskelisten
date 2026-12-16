@@ -61,6 +61,9 @@ func TestOIDCResolveErrorMessage(t *testing.T) {
 	if msg := oidcResolveErrorMessage(database.ErrOIDCNoEmail); msg == "Single sign-on failed." {
 		t.Error("expected a specific message for ErrOIDCNoEmail")
 	}
+	if msg := oidcResolveErrorMessage(database.ErrOIDCAccountNotConfirmed); msg == "Single sign-on failed." {
+		t.Error("expected a specific message for ErrOIDCAccountNotConfirmed")
+	}
 	if msg := oidcResolveErrorMessage(errors.New("boom")); msg != "Single sign-on failed." {
 		t.Errorf("unknown error mapped to %q, want generic message", msg)
 	}
