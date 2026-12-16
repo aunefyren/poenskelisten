@@ -222,6 +222,7 @@ function place_server_info(server_info) {
         serverInfoRow(t("Additional URLs"), (server_info.poenskelisten_additional_urls || []).join(", "), "mono"),
         serverInfoRow(t("Trusted proxies"), (server_info.poenskelisten_trusted_proxies || []).join(", "), "mono"),
         serverInfoRow(t("Port"), server_info.poenskelisten_port, "text"),
+        serverInfoRow(t("Language"), languageName(server_info.poenskelisten_language), "text"),
         serverInfoRow(t("Timezone"), server_info.timezone, "text"),
         serverInfoRow(t("Log level"), server_info.poenskelisten_log_level, "text")
     ];

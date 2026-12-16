@@ -88,3 +88,26 @@ func TestGetServerInfo(t *testing.T) {
 		t.Error("server info leaked a private_key field")
 	}
 }
+
+// The admin page shows the default language in effect, not the configured
+// text: a tag in another case is shown as its catalog spells it, and one
+// without a catalog as the English it falls back to.
+func TestGetServerInfoLanguage(t *testing.T) {
+	restoreConfig(t)
+	cases := []struct {
+		configured string
+		want       string
+	}{
+		{"", "en"},
+		{"EN-gb", "en-GB"},
+		{"klingon", "en"},
+	}
+	for _, c := range cases {
+		config.ConfigFile.PoenskelistenLanguage = c.configured
+		_, body := runHandler(APIGetServerInfo)
+		server, _ := body["server"].(map[string]interface{})
+		if server["poenskelisten_language"] != c.want {
+			t.Errorf("configured %q: poenskelisten_language = %v, want %q", c.configured, server["poenskelisten_language"], c.want)
+		}
+	}
+}

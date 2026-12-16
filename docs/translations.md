@@ -11,11 +11,15 @@ language of the interface and of the e-mails. Its value is a language's tag,
 the name of its catalog in `i18n/locales` without `.json`; it defaults to
 English (`en`). A tag Pønskelisten has no translation for stops startup when
 given as a flag, and falls back to English with a warning when it comes from
-`config.json`.
+`config.json`. The admin page lists the default language in effect under
+server info.
 
 Each user can choose their own language on their account page, or go back
 to the server's default. The choice is saved with their account
 (`POST /api/auth/users/language`) and applies on every device they sign in on.
+Following the server's default means its default language once signed in,
+whatever language the browser asks for, and it follows a later change of the
+default.
 Before signing in, the login and registration pages offer a picker that only
 switches that browser; a new account keeps the language it registered in
 (the picked one, or the one the browser asked for when that isn't the
@@ -26,7 +30,8 @@ server can render each page, and pick its catalog, before it knows who is
 visiting. Without the cookie, pages use the language the browser asks for
 (its `Accept-Language` header) if there is a translation for it, and the
 configured language otherwise. Signing in sets the cookie to the language
-saved in the account; should the account's language change on another device
+saved in the account, or to the configured one for an account that follows
+the server's default; should the account's language, or the default, change
 later, the page brings the cookie in line once it knows the user, reloading
 once. The pages the server builds itself (the OAuth consent screen, "can't
 log in here") follow the cookie and the header too.

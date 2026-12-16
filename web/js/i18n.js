@@ -221,7 +221,7 @@ function languageName(tag) {
 // cookies, so the language also applies when following a link to a public
 // wishlist from another site. fromAccount marks a language set from the
 // signed-in user's account rather than picked in this browser before signing
-// in; only such a cookie follows the account back to the server's default.
+// in, so a new account registered in this browser doesn't take it over.
 function setLanguageCookie(tag, fromAccount) {
     if(tag) {
         document.cookie = LANGUAGE_COOKIE + "=" + encodeURIComponent(tag) + "; max-age=31536000; path=/; samesite=lax";
@@ -242,44 +242,26 @@ function switchLanguage(tag, fromAccount) {
     window.location.reload();
 }
 
-// Bring the page in line with the language saved in the signed-in user's
-// account. Pages render in the browser's cookie language before the user is
-// known, so on a device where the cookie says otherwise this sets it and
-// reloads once. An account without a language keeps a language picked in
-// this browser, but drops one an earlier account language set, so going
-// back to the server's default reaches every device. Returns true when it
-// reloads. The session flag stops a loop in a browser that won't keep the
-// cookie.
+// Bring the page in line with the signed-in user's account: the language
+// saved in it, or the server's default for an account without one (or with
+// one there is no catalog for any more). Pages render in the browser's
+// cookie or Accept-Language language before the user is known, so where that
+// differs this sets the cookie, marked as the account's, and reloads once.
+// Following the default this way also follows a later change of the default.
+// Returns true when it reloads. The session flag stops a loop in a browser
+// that won't keep the cookie.
 function applyUserLanguage(userLanguage) {
     var guard = "language_reload";
-    if(userLanguage && !isAvailableLanguage(userLanguage)) {
-        // No catalog for it any more: the account follows the default.
-        userLanguage = "";
-    }
-    if(userLanguage === I18N_LANGUAGE) {
+    var language = isAvailableLanguage(userLanguage) ? userLanguage : I18N_DEFAULT_LANGUAGE;
+    if(language === I18N_LANGUAGE) {
         // In step again: a later change of language may reload once more.
         forgetReload(guard);
         return false;
     }
-    if(!userLanguage) {
-        if(!languageCookie() || cookieValue(LANGUAGE_SOURCE_COOKIE) !== "account") {
-            return false;
-        }
-        if(I18N_LANGUAGE === I18N_DEFAULT_LANGUAGE) {
-            setLanguageCookie("");
-            forgetReload(guard);
-            return false;
-        }
-        if(!reloadOnce(guard, I18N_DEFAULT_LANGUAGE)) {
-            return false;
-        }
-        switchLanguage("");
-        return true;
-    }
-    if(!reloadOnce(guard, userLanguage)) {
+    if(!reloadOnce(guard, language)) {
         return false;
     }
-    switchLanguage(userLanguage, true);
+    switchLanguage(language, true);
     return true;
 }
 
@@ -306,23 +288,3 @@ function reloadOnce(guard, language) {
     return true;
 }
 
-// The language this browser's cookie names, or "" without one.
-function languageCookie() {
-    return cookieValue(LANGUAGE_COOKIE);
-}
-
-// The value of this page's cookie name, or "" without one.
-function cookieValue(name) {
-    var cookies = document.cookie ? document.cookie.split("; ") : [];
-    for(var i = 0; i < cookies.length; i++) {
-        var separator = cookies[i].indexOf("=");
-        if(separator > 0 && cookies[i].substring(0, separator) === name) {
-            try {
-                return decodeURIComponent(cookies[i].substring(separator + 1));
-            } catch(e) {
-                return "";
-            }
-        }
-    }
-    return "";
-}

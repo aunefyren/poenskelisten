@@ -63,27 +63,30 @@ func TestRequestLanguage(t *testing.T) {
 }
 
 // Signing in brings the browser's language cookie in line with the account,
-// as applyUserLanguage in web/js/i18n.js does.
+// as applyUserLanguage in web/js/i18n.js does: the account's language, else
+// the server's default, whatever the browser picked before.
 func TestSyncLanguageCookie(t *testing.T) {
+	restoreConfig(t)
 	cases := []struct {
 		name         string
+		configured   string
 		account      string
 		cookie       string
 		source       string
-		wantLanguage string // "-" when no cookie is written
-		wantSource   string
-		wantMaxAge   int
+		wantLanguage string
 	}{
-		{"account language", "en-GB", "", "", "en-GB", "account", languageCookieMaxAge},
-		{"account language over a picked one", "en-GB", "en", "", "en-GB", "account", languageCookieMaxAge},
-		{"account language in another case", "EN-gb", "", "", "en-GB", "account", languageCookieMaxAge},
-		{"no account language, picked cookie kept", "", "en-GB", "", "-", "", 0},
-		{"no account language, nothing set", "", "", "", "-", "", 0},
-		{"no account language, another account's cookie dropped", "", "en-GB", "account", "", "", -1},
-		{"account language without a catalog follows the default", "klingon", "en-GB", "account", "", "", -1},
+		{"account language", "", "en-GB", "", "", "en-GB"},
+		{"account language over a picked one", "", "en-GB", "en", "", "en-GB"},
+		{"account language in another case", "", "EN-gb", "", "", "en-GB"},
+		{"no account language, nothing set", "", "", "", "", "en"},
+		{"no account language, configured default", "en-GB", "", "", "", "en-GB"},
+		{"no account language, picked cookie gives way to the default", "en-GB", "", "en", "", "en-GB"},
+		{"no account language, another account's cookie replaced", "", "", "en-GB", "account", "en"},
+		{"account language without a catalog follows the default", "en-GB", "klingon", "en", "account", "en-GB"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			config.ConfigFile.PoenskelistenLanguage = c.configured
 			ctx, w := languageContext(t, "/", c.cookie)
 			if c.source != "" {
 				ctx.Request.AddCookie(&http.Cookie{Name: i18n.LanguageSourceCookie, Value: c.source})
@@ -95,21 +98,15 @@ func TestSyncLanguageCookie(t *testing.T) {
 				written[cookie.Name] = cookie
 			}
 			language, source := written[LanguageCookie], written[i18n.LanguageSourceCookie]
-			if c.wantLanguage == "-" {
-				if len(written) != 0 {
-					t.Fatalf("cookies written: %v, want none", w.Header().Values("Set-Cookie"))
-				}
-				return
-			}
 			if language == nil || source == nil {
 				t.Fatalf("cookies written: %v, want both language cookies", w.Header().Values("Set-Cookie"))
 			}
-			if language.Value != c.wantLanguage || source.Value != c.wantSource {
-				t.Errorf("cookies = %q, %q, want %q, %q", language.Value, source.Value, c.wantLanguage, c.wantSource)
+			if language.Value != c.wantLanguage || source.Value != "account" {
+				t.Errorf("cookies = %q, %q, want %q, %q", language.Value, source.Value, c.wantLanguage, "account")
 			}
 			for _, cookie := range []*http.Cookie{language, source} {
-				if cookie.MaxAge != c.wantMaxAge || cookie.Path != "/" || cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
-					t.Errorf("cookie %s = %+v, want max-age %d, path /, readable by scripts, SameSite=Lax", cookie.Name, cookie, c.wantMaxAge)
+				if cookie.MaxAge != languageCookieMaxAge || cookie.Path != "/" || cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+					t.Errorf("cookie %s = %+v, want max-age %d, path /, readable by scripts, SameSite=Lax", cookie.Name, cookie, languageCookieMaxAge)
 				}
 			}
 		})
