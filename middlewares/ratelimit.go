@@ -158,8 +158,12 @@ func RateLimitAPI(max int, window time.Duration) gin.HandlerFunc {
 }
 
 // Every route sharing one returned handler shares its budget, so register a
-// single instance on related routes to give them a common limit.
+// single instance on related routes to give them a common limit. A max of 0
+// turns the limit off.
 func rateLimit(limiter *rateLimiter, body gin.H) gin.HandlerFunc {
+	if limiter.max <= 0 {
+		return func(ctx *gin.Context) { ctx.Next() }
+	}
 	window := limiter.window
 	return func(ctx *gin.Context) {
 		key := clientKey(ctx)

@@ -30,6 +30,12 @@ type ConfigStruct struct {
 	AccessTokenMinutes          int    `json:"access_token_minutes"`
 	RefreshTokenDays            int    `json:"refresh_token_days"`
 	MaxImagePixels              int    `json:"max_image_pixels"`
+	RateLimitLogin              string `json:"rate_limit_login"`
+	RateLimitMFA                string `json:"rate_limit_mfa"`
+	RateLimitReset              string `json:"rate_limit_reset"`
+	RateLimitAuthorize          string `json:"rate_limit_authorize"`
+	RateLimitToken              string `json:"rate_limit_token"`
+	RateLimitRegister           string `json:"rate_limit_register"`
 	OIDCEnabled                 bool   `json:"oidc_enabled"`
 	OIDCProviderName            string `json:"oidc_provider_name"`
 	OIDCIssuerURL               string `json:"oidc_issuer_url"`

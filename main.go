@@ -129,6 +129,9 @@ func run(serve func(router *gin.Engine, address string) error) error {
 	if _, err := config.ParseLanguage(config.ConfigFile.PoenskelistenLanguage); err != nil {
 		logger.Log.Warn("ignoring poenskelisten_language, using English: " + err.Error())
 	}
+	if err := config.ValidateRateLimits(config.ConfigFile); err != nil {
+		return fmt.Errorf("invalid rate limit. error: %w", err)
+	}
 	if strings.TrimSpace(config.ConfigFile.PoenskelistenExternalURL) == "" {
 		logger.Log.Warn("externalurl is not set, so " + config.OAuthIssuer() + " is used for links, single sign-on and as the main login address. Set externalurl to the address users open Pønskelisten on, and additionalurls for any others.")
 	}
@@ -217,18 +220,28 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 		"/api/auth/users/update":    middlewares.ImageUploadMaxBodyBytes,
 	}))
 
+	// The limits' defaults are in config.RateLimitSettings; each can be changed.
+	rateLimitAPI := func(setting config.RateLimitSetting) gin.HandlerFunc {
+		limit := setting.Get(configFile)
+		return middlewares.RateLimitAPI(limit.Max, limit.Window)
+	}
+	rateLimitOAuth := func(setting config.RateLimitSetting) gin.HandlerFunc {
+		limit := setting.Get(configFile)
+		return middlewares.RateLimit(limit.Max, limit.Window)
+	}
+
 	// Per-IP limits on the endpoints that check a secret. A household behind one
 	// NAT shares a budget, so they're sized for typos, not for a single user.
 	// The MFA routes share one limiter: they all check a TOTP or recovery code,
 	// and separate budgets would multiply the guesses an attacker gets. The
 	// password limiter also covers the other secrets a visitor types or
 	// follows a link with: invite, verification and reset codes.
-	passwordLoginLimit := middlewares.RateLimitAPI(20, 15*time.Minute)
-	mfaCodeLimit := middlewares.RateLimitAPI(10, 15*time.Minute)
+	passwordLoginLimit := rateLimitAPI(config.LoginRateLimit)
+	mfaCodeLimit := rateLimitAPI(config.MFARateLimit)
 	// A reset request checks no secret, but each one sends an e-mail after the
 	// answer, so without a limit one client could flood an inbox or the relay.
 	// Resending a verification code shares it.
-	passwordResetLimit := middlewares.RateLimitAPI(5, 15*time.Minute)
+	passwordResetLimit := rateLimitAPI(config.ResetRateLimit)
 	// What turns a password, a code or the sign-in cookie into a session or
 	// a consent only takes requests from Pønskelisten's own pages. It runs
 	// before the limits, so another site can't spend a visitor's budget.
@@ -454,14 +467,14 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	// its limit is generous; it is there to cap abuse, not to slow guessing.
 	// Consent follows an authorize request and revocation is the token
 	// endpoint's counterpart, so each shares that endpoint's budget.
-	authorizeLimit := middlewares.RateLimit(60, time.Minute)
-	tokenLimit := middlewares.RateLimit(120, time.Minute)
+	authorizeLimit := rateLimitOAuth(config.AuthorizeRateLimit)
+	tokenLimit := rateLimitOAuth(config.TokenRateLimit)
 	router.GET("/oauth/authorize", authorizeLimit, controllers.APIOAuthAuthorize)
 	router.POST("/oauth/consent", middlewares.SameOriginForm(), authorizeLimit, controllers.APIOAuthConsent)
 	router.POST("/oauth/token", tokenLimit, controllers.APIOAuthToken)
 	router.POST("/oauth/revoke", tokenLimit, controllers.APIOAuthRevoke)
 	// Open dynamic client registration (RFC 7591), rate-limited per IP.
-	router.POST("/oauth/register", middlewares.RateLimit(10, time.Hour), controllers.APIOAuthRegister)
+	router.POST("/oauth/register", rateLimitOAuth(config.RegisterRateLimit), controllers.APIOAuthRegister)
 
 	// MCP resource server (self-gates on MCPEnabled; OAuth-protected).
 	router.Any("/mcp", mcpserver.Handler())
@@ -594,6 +607,10 @@ func parseFlags(configFile models.ConfigStruct) (models.ConfigStruct, startupAct
 	var accessTokenMinutes = flag.Int("accesstokenminutes", configFile.AccessTokenMinutes, "Minutes an access token is valid (1-60, default 15). A signed-out session's access token keeps working until it expires.")
 	var refreshTokenDays = flag.Int("refreshtokendays", configFile.RefreshTokenDays, "Days a login session lasts before signing in again (1-365, default 7).")
 	var maxImagePixels = flag.Int("maximagepixels", configFile.MaxImagePixels, "The most pixels (width x height) an uploaded image may have (1000000-50000000, default 24000000).")
+	rateLimits := map[string]*string{}
+	for _, setting := range config.RateLimitSettings {
+		rateLimits[setting.Flag] = flag.String(setting.Flag, *setting.Value(&configFile), "Requests per client IP to "+setting.Usage+", like 20/15m, or off (default "+setting.Default+").")
+	}
 
 	// OIDC values
 	var oidcEnabled = flag.String("oidcenabled", strconv.FormatBool(configFile.OIDCEnabled), "If OpenID Connect single sign-on is enabled.")
@@ -804,6 +821,19 @@ func parseFlags(configFile models.ConfigStruct) (models.ConfigStruct, startupAct
 			return configFile, actions, flagsProvided, errors.New("invalid -maximagepixels value: " + err.Error())
 		}
 		configFile.MaxImagePixels = *maxImagePixels
+	}
+
+	// Validated here so a typo stops startup instead of leaving the default,
+	// or no limit, in place.
+	for _, setting := range config.RateLimitSettings {
+		if !provided[setting.Flag] {
+			continue
+		}
+		value := strings.TrimSpace(*rateLimits[setting.Flag])
+		if _, err := config.ParseRateLimit(value); value != "" && err != nil {
+			return configFile, actions, flagsProvided, errors.New("invalid -" + setting.Flag + " value: " + err.Error())
+		}
+		*setting.Value(&configFile) = value
 	}
 
 	if provided["oidcenabled"] {
