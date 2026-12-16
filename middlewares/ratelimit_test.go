@@ -480,25 +480,31 @@ func TestAccountLimiterOff(t *testing.T) {
 	}
 }
 
-func TestAccountLimiterRefusesUntrackedAccountsWhenFull(t *testing.T) {
+// The per-IP limits in front of the login already refuse new clients when
+// full; this one, which far fewer clients can fill with made-up addresses,
+// lets new accounts through uncounted instead, and logs it.
+func TestAccountLimiterLetsUntrackedAccountsThroughWhenFull(t *testing.T) {
 	ensureLogger()
-	accounts := NewAccountLimiter(5, time.Minute)
+	hook := test.NewLocal(logger.Log)
+	t.Cleanup(hook.Reset)
+	accounts := NewAccountLimiter(1, time.Minute)
 	now := fakeClock(accounts.limiter)
 	for i := 0; i < maxTrackedClients; i++ {
 		accounts.limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
 	}
 
 	*now = now.Add(2 * time.Second)
-	if fail(accounts, "new") {
-		t.Error("an account the limiter can't count should be refused while it's full")
+	if !fail(accounts, "new") || !fail(accounts, "new") {
+		t.Error("an account the limiter can't count should be let through while it's full")
 	}
-	if !fail(accounts, "0") {
-		t.Error("a tracked account below its budget should still be let through")
+	if fail(accounts, "0") {
+		t.Error("a tracked account should keep its lock while the limiter is full")
 	}
-
-	*now = now.Add(time.Minute)
-	if !fail(accounts, "new") {
-		t.Error("the account should be let through once expired ones are swept")
+	if len(accounts.limiter.clients) != maxTrackedClients {
+		t.Errorf("tracking %d accounts, want %d", len(accounts.limiter.clients), maxTrackedClients)
+	}
+	if entry := hook.LastEntry(); entry == nil || !strings.Contains(entry.Message, "letting new ones through untracked") {
+		t.Errorf("last log entry = %v, want a warning that new accounts go untracked", entry)
 	}
 }
 

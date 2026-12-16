@@ -236,8 +236,12 @@ func refuse(ctx *gin.Context, retryAfter time.Duration, body gin.H) {
 // its attempts are refused before anything is checked, and aren't counted, so
 // keeping it locked takes a full budget of failures every window. An attempt
 // holds a place in the budget from Begin until it ends, so attempts sent at
-// once can't all get past the lock before their failures are counted. Like
-// RateLimitAPI, it refuses accounts it has no room to track while it's full.
+// once can't all get past the lock before their failures are counted.
+//
+// While it's full, it lets accounts it has no room to track through
+// uncounted. Each wrong password for a made-up address takes a place, so far
+// fewer clients can fill it than the per-IP limits in front of it, which
+// already refuse new clients when full.
 type AccountLimiter struct {
 	limiter *rateLimiter
 }
@@ -245,7 +249,9 @@ type AccountLimiter struct {
 // NewAccountLimiter allows max failures per account within window. A max of 0
 // turns it off.
 func NewAccountLimiter(max int, window time.Duration) *AccountLimiter {
-	return &AccountLimiter{limiter: newRateLimiter(max, window)}
+	limiter := newRateLimiter(max, window)
+	limiter.letThroughWhenFull = true
+	return &AccountLimiter{limiter: limiter}
 }
 
 // AccountAttempt is an attempt on an account, holding a place in its budget
