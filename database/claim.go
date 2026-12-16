@@ -35,6 +35,12 @@ func GetLiveClaimWishIDsOfUser(userID uuid.UUID) ([]uuid.UUID, error) {
 	return wishIDs, nil
 }
 
+// GetLiveClaimOfUser returns the live claim of a wish the user is on, or nil
+// when they are on none.
+func GetLiveClaimOfUser(wishID uuid.UUID, userID uuid.UUID) (*models.WishClaim, error) {
+	return claimOfUser(Instance, wishID, userID)
+}
+
 // WishClaimPlan is a claim's plan as stored: its progress, its note, and
 // what each person on it pays, by user ID. A person who hasn't said what they
 // pay is in Contributions with nil.

@@ -213,7 +213,8 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   with the claim's progress pill in the date's place, a "Plan this gift" card
   button among its actions, and under its row who
   is buying it (0.85rem `--mediumblue`) and the shared note. Claims are grouped
-  in sections, one per wishlist, under a plain centered heading (the
+  in sections, one per wishlist (the one the claim was made through, while
+  you can see it), under a plain centered heading (the
   wishlist's name as a 1.25rem section title, then who it's for and its date),
   not under another outlined box, which would read as one more card. Past
   occasions fold away in a `<details>` below the coming ones.

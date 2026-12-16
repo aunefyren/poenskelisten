@@ -200,3 +200,61 @@ func TestGetLiveClaimWishIDsOfUser(t *testing.T) {
 		t.Errorf("organizer's wishes = (%v, %v), want none", got, err)
 	}
 }
+
+// Taking over a wish moves some people's share of a claim onto a copy of it.
+// The copy keeps the claim's plan and the list it was made through, and each
+// person moved keeps what they pay.
+func TestSplitWishOffWishlistKeepsThePlan(t *testing.T) {
+	setupTestDB(t)
+	wish, list, _, _, _, stayed := splitFixture(t)
+	organizer := claimOrganizer(t, stayed)
+	joiner := createTestUser(t).ID
+	joinTestClaim(t, wish.ID, stayed, joiner)
+	if err := Instance.Model(&models.WishClaim{}).Where("id = ?", stayed).Update("wishlist_id", list.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateWishClaimPlan(wish.ID, joiner, WishClaimPlanChange{Progress: stringPtr(models.WishClaimBought), Note: stringPtr("Wrapped"), Contribution: floatPtr(40)}); err != nil {
+		t.Fatalf("UpdateWishClaimPlan: %v", err)
+	}
+
+	split := models.Wish{Name: "Copy", Enabled: true, OwnerID: list.OwnerID, Quantity: 2}
+	split.ID = uuid.New()
+	split, err := SplitWishOffWishlist(wish.ID, wish.OwnerID, list.ID, split, nil, []ClaimShare{{ClaimID: stayed, UserIDs: []uuid.UUID{joiner}}})
+	if err != nil {
+		t.Fatalf("SplitWishOffWishlist: %v", err)
+	}
+
+	moved, err := GetLiveClaimOfUser(split.ID, joiner)
+	if err != nil || moved == nil {
+		t.Fatalf("the joiner's claim of the copy = (%v, %v), want one", moved, err)
+	}
+	if moved.WishlistID == nil || *moved.WishlistID != list.ID {
+		t.Errorf("copy's claim list = %v, want %v", moved.WishlistID, list.ID)
+	}
+	plan, err := GetWishClaimPlan(moved.ID)
+	if err != nil {
+		t.Fatalf("GetWishClaimPlan: %v", err)
+	}
+	if plan.Progress != models.WishClaimBought || plan.Note != "Wrapped" {
+		t.Errorf("copy's plan = %+v, want bought with the note", plan)
+	}
+	if amount := plan.Contributions[joiner]; amount == nil || *amount != 40 {
+		t.Errorf("joiner's amount on the copy = %v, want 40", amount)
+	}
+	if claim, err := GetLiveClaimOfUser(wish.ID, organizer); err != nil || claim == nil || claim.ID != stayed {
+		t.Errorf("organizer's claim = (%v, %v), want the original", claim, err)
+	}
+}
+
+func TestGetLiveClaimOfUser(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	for _, userID := range []uuid.UUID{organizer.ID, partner.ID} {
+		if claim, err := GetLiveClaimOfUser(wish.ID, userID); err != nil || claim == nil || claim.ID != claimID {
+			t.Errorf("GetLiveClaimOfUser = (%v, %v), want %v", claim, err, claimID)
+		}
+	}
+	if claim, err := GetLiveClaimOfUser(wish.ID, createTestUser(t).ID); err != nil || claim != nil {
+		t.Errorf("stranger's claim = (%v, %v), want none", claim, err)
+	}
+}

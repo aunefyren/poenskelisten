@@ -64,23 +64,12 @@ func maskedClaimPlan(claim models.WishClaimObject, mask func(models.UserMinimal)
 // claimOverviewForWish returns the user's claim of a wish as the "My claims"
 // page lists it, or nil when there is none to list: the user is on no live
 // claim of it, can't see any of its lists, or has come to manage one, which
-// hides its claims from them. The wish is shown through the first of its
-// claimable lists the user can see, or else the first they can see at all.
+// hides its claims from them. See claimWishlist for the list it is shown
+// through.
 func claimOverviewForWish(userID uuid.UUID, wishID uuid.UUID) (*models.ClaimOverviewObject, error) {
-	wishlists, err := database.GetWishlistsByWishID(wishID)
-	if err != nil {
+	wishlist, err := claimWishlist(userID, wishID)
+	if err != nil || wishlist == nil {
 		return nil, err
-	}
-	wishlist, err := firstWishlistUserCanView(userID, wishlists, true)
-	if err != nil {
-		return nil, err
-	} else if wishlist == nil {
-		wishlist, err = firstWishlistUserCanView(userID, wishlists, false)
-		if err != nil {
-			return nil, err
-		} else if wishlist == nil {
-			return nil, nil
-		}
 	}
 
 	wish, err := database.GetWishOnWishlist(wishID, wishlist.ID)
@@ -110,6 +99,60 @@ func claimOverviewForWish(userID uuid.UUID, wishID uuid.UUID) (*models.ClaimOver
 		return &overview, nil
 	}
 	return nil, nil
+}
+
+// claimWishlist returns the wishlist the "My claims" page lists the user's
+// claim of a wish under: the list the claim was made through, the occasion
+// its buyers had in mind, while the wish is still on it and the user can see
+// it. Someone who joined through another list, or any claim from before the
+// list was kept, gets the first of the wish's claimable lists the user can
+// see, or else the first they can see at all. It returns nil when the user is
+// on no live claim of the wish or can see none of its lists.
+func claimWishlist(userID uuid.UUID, wishID uuid.UUID) (*models.Wishlist, error) {
+	claim, err := database.GetLiveClaimOfUser(wishID, userID)
+	if err != nil || claim == nil {
+		return nil, err
+	}
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		return nil, err
+	}
+
+	if claim.WishlistID != nil {
+		if wishlist, found := findWishlist(wishlists, *claim.WishlistID); found {
+			canView, err := userCanViewWishlist(userID, wishlist.ID)
+			if err != nil {
+				return nil, err
+			} else if canView {
+				return &wishlist, nil
+			}
+		}
+	}
+
+	wishlist, err := firstWishlistUserCanView(userID, wishlists, true)
+	if err != nil || wishlist != nil {
+		return wishlist, err
+	}
+	return firstWishlistUserCanView(userID, wishlists, false)
+}
+
+// sharesWishlist reports whether two users can both see one of wishlists.
+func sharesWishlist(userID uuid.UUID, otherID uuid.UUID, wishlists []models.Wishlist) (bool, error) {
+	for _, wishlist := range wishlists {
+		canView, err := userCanViewWishlist(userID, wishlist.ID)
+		if err != nil {
+			return false, err
+		} else if !canView {
+			continue
+		}
+		otherCanView, err := userCanViewWishlist(otherID, wishlist.ID)
+		if err != nil {
+			return false, err
+		} else if otherCanView {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // claimOccasionPassed reports whether a claim's wishlist is past its date,

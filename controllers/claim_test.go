@@ -423,3 +423,80 @@ func TestSortClaimOverviewsBreaksTies(t *testing.T) {
 		t.Errorf("order = %+v", claims)
 	}
 }
+
+// showListToUser lets a user see a wishlist through a group of its owner's.
+func showListToUser(t *testing.T, wishlist models.Wishlist, userID uuid.UUID) {
+	t.Helper()
+	group := createTestGroup(t, wishlist.OwnerID)
+	addGroupMembership(t, group.ID, userID)
+	addWishlistMembership(t, wishlist.ID, group.ID)
+}
+
+// A claim is listed under the wishlist it was made through, not the wish's
+// first list, while its buyer can see that list; after that, under the
+// first they can see.
+func TestGetMyClaimsListsAClaimUnderTheListItWasMadeThrough(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	showListToUser(t, f.listB, f.memberA.ID)
+
+	w := wishTestSend(t, wishTestReq{
+		handler: RegisterWishClaim,
+		method:  "POST",
+		path:    "/",
+		body:    `{"wishlist_id":"` + f.listB.ID.String() + `"}`,
+		params:  gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}},
+	}, authHeader(t, f.memberA.ID, false))
+	if w.Code != 201 {
+		t.Fatalf("claim status = %d; body=%s", w.Code, w.Body.String())
+	}
+
+	if claims := getMyClaims(t, f.memberA.ID); len(claims) != 1 || claims[0].Wishlist.ID != f.listB.ID {
+		t.Fatalf("claims = %+v, want the wish under list B", claims)
+	}
+
+	if err := database.Instance.Where("wishlist_id = ? AND group_id IN (SELECT group_id FROM group_memberships WHERE member_id = ?)", f.listB.ID, f.memberA.ID).
+		Delete(&models.WishlistMembership{}).Error; err != nil {
+		t.Fatalf("failed to take list B from member A: %v", err)
+	}
+	if claims := getMyClaims(t, f.memberA.ID); len(claims) != 1 || claims[0].Wishlist.ID != f.listA.ID {
+		t.Errorf("claims = %+v, want the wish under list A once B is out of sight", claims)
+	}
+}
+
+// In the plan, a co-buyer is named when the viewer shares any of the wish's
+// lists with them, even if not the one the plan is shown through; the
+// wishlist page itself still masks them as before.
+func TestGetMyClaimsNamesCoBuyersWhoShareAnyList(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	showListToUser(t, f.listB, f.memberA.ID)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+	joinClaimForTest(t, f.wish.ID, f.memberB.ID)
+
+	claims := getMyClaims(t, f.memberA.ID)
+	if len(claims) != 1 || claims[0].Wishlist.ID != f.listA.ID {
+		t.Fatalf("claims = %+v, want the wish under list A", claims)
+	}
+	plan := ownClaim(t, claims[0]).Plan
+	if len(plan.Contributions) != 2 || plan.Contributions[1].User.ID != f.memberB.ID {
+		t.Errorf("contributions = %+v, want member B named", plan.Contributions)
+	}
+
+	// Member B sees only list B, which member A can see too.
+	claims = getMyClaims(t, f.memberB.ID)
+	if len(claims) != 1 || claims[0].Wishlist.ID != f.listB.ID {
+		t.Fatalf("member B's claims = %+v, want the wish under list B", claims)
+	}
+	if people := ownClaim(t, claims[0]).Plan.Contributions; people[0].User.ID != f.memberA.ID {
+		t.Errorf("member B's view = %+v, want member A named", people)
+	}
+
+	// On list A's page, member B still can't be named: they can't see it.
+	for _, raw := range wishesOnList(t, f.listA.ID, f.memberA.ID) {
+		encoded, _ := json.Marshal(raw)
+		if strings.Contains(string(encoded), f.memberB.ID.String()) {
+			t.Errorf("list A's page names member B: %s", encoded)
+		}
+	}
+}

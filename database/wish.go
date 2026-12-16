@@ -298,6 +298,8 @@ func splitClaimShare(tx *gorm.DB, wishID uuid.UUID, splitID uuid.UUID, share Cla
 	if inShare[claim.UserID] {
 		organizer = claim.UserID
 	}
+	// The copy keeps the claim's plan, so the people moved onto it keep
+	// planning the same gift.
 	moved := models.WishClaim{
 		WishID:     splitID,
 		UserID:     organizer,
@@ -305,6 +307,12 @@ func splitClaimShare(tx *gorm.DB, wishID uuid.UUID, splitID uuid.UUID, share Cla
 		Quantity:   claim.Quantity,
 		State:      models.WishClaimActive,
 		OpenToJoin: claim.OpenToJoin,
+		Progress:   claim.Progress,
+		Note:       claim.Note,
+		WishlistID: claim.WishlistID,
+	}
+	if moved.Progress == "" {
+		moved.Progress = models.WishClaimPlanned
 	}
 	moved.ID = uuid.New()
 	if err := tx.Create(&moved).Error; err != nil {
@@ -315,7 +323,7 @@ func splitClaimShare(tx *gorm.DB, wishID uuid.UUID, splitID uuid.UUID, share Cla
 			return err
 		}
 		// The same standing on the new claim as on the old one.
-		follower := models.WishClaimParticipant{ClaimID: moved.ID, UserID: participant.UserID}
+		follower := models.WishClaimParticipant{ClaimID: moved.ID, UserID: participant.UserID, Contribution: participant.Contribution}
 		follower.ID = uuid.New()
 		follower.CreatedAt = participant.CreatedAt
 		if err := tx.Create(&follower).Error; err != nil {

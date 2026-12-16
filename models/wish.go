@@ -194,6 +194,10 @@ type WishClaim struct {
 	// WishClaimPlan. Claims from before them start as planned, with no note.
 	Progress string `json:"progress" gorm:"type:varchar(20);not null;default:planned"`
 	Note     string `json:"note"`
+	// WishlistID is the wishlist the claim was made through, which the "My
+	// claims" page lists it under while its people can see it. Claims from
+	// before it was kept have none.
+	WishlistID *uuid.UUID `json:"wishlist_id" gorm:"type:varchar(100);default:null"`
 }
 
 // WishClaimParticipant puts a user on a claim. Participants are removed with

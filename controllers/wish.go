@@ -239,6 +239,7 @@ func convertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID, withPla
 		}
 	}
 	shown := map[uuid.UUID]models.UserMinimal{}
+	var wishWishlists []models.Wishlist
 	mask := func(claimer models.UserMinimal) (models.UserMinimal, error) {
 		if masked, ok := shown[claimer.ID]; ok {
 			return masked, nil
@@ -250,6 +251,24 @@ func convertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID, withPla
 				return models.UserMinimal{}, err
 			}
 			hide = !claimerCanView
+			// In the viewer's own plan, someone buying with them is named
+			// when the two share any of the wish's lists: that list's page
+			// names them to the viewer already, hidden claimers or not, as
+			// co-buyers always see each other. The plan is shown through
+			// one list, which one of them may not see.
+			if hide && withPlan && coBuyers[claimer.ID] && requestUserID != nil && claimer.ID != *requestUserID {
+				if wishWishlists == nil {
+					wishWishlists, err = database.GetWishlistsByWishID(wish.ID)
+					if err != nil {
+						return models.UserMinimal{}, err
+					}
+				}
+				shares, err := sharesWishlist(*requestUserID, claimer.ID, wishWishlists)
+				if err != nil {
+					return models.UserMinimal{}, err
+				}
+				hide = !shares
+			}
 		}
 		masked := claimer
 		if hide {
@@ -1767,6 +1786,7 @@ func RegisterWishClaim(context *gin.Context) {
 	wishClaim.UserID = userID
 	wishClaim.WishID = wishID
 	wishClaim.Quantity = max(wishClaimRequest.Quantity, 1)
+	wishClaim.WishlistID = &wishlistObject.ID
 	wishClaim.ID = uuid.New()
 
 	// Whether enough units are free is only known under the claim's lock, so
