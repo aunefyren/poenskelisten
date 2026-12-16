@@ -178,6 +178,8 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
 - **Segmented control** (`.button-grouping` of `button.button-grouping-part`):
   for picking one of a few options, e.g. Keep / Replace / Remove an image. Real
   `<button>`s with `aria-pressed`; the selected part fills `--mediumblue`.
+  It is as wide as its options and centered, also in a form, whose other
+  wrappers span it.
 - **Progress track** (`.button-grouping.claim-progress-track`): a segmented
   control for steps that come in order, such as a claim's planned → bought →
   given. Steps not yet reached are `--white` with `--darkblue` text, the steps
@@ -286,8 +288,8 @@ with steps also has a back arrow in the top-left corner, from
 `modalBackButton(action, ...args)`, put first in its content. A dialog without
 steps has none. Both are a 24px Feather icon (`x.svg`, `arrow-left.svg`) in
 a 2.5rem round target, 0.5rem from the dialog's edges, so the icons line up
-with the content's 1em edge and with each other; they stay put while the
-content scrolls. A title at the top shares their row and keeps 2.5rem clear
+with the content's 1em edge and with each other. They scroll with the
+content, so on a tall dialog they never sit on top of a field. A title at the top shares their row and keeps 2.5rem clear
 on each side (as does the admin's avatar and details of a user); anything
 else that starts a dialog starts below them.
 
