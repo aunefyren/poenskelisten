@@ -584,8 +584,15 @@ func UpdateUser(context *gin.Context) {
 	// Local accounts must confirm their current password. OIDC-only accounts have
 	// no local password; they are already authenticated via their session token.
 	if user.HasPassword() {
+		// With a stolen session, this is another place to guess the password
+		// from, so it shares the login's lock.
+		passwordKey := passwordAttemptKey(*user.Email)
+		if accountLocked(context, passwordKey, "user "+userID.String()) {
+			return
+		}
 		credentialError := user.CheckPassword(userUpdateRequest.PasswordOriginal)
 		if credentialError != nil {
+			accountAttempts.Failed(passwordKey)
 			logger.Log.Error("Invalid credentials.")
 			context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 			context.Abort()

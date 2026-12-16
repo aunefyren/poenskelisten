@@ -272,12 +272,13 @@ func APIDisableMFA(context *gin.Context) {
 		return
 	}
 
-	codeKey := codeAttemptKey(userID)
-	if accountLocked(context, codeKey, "user "+userID.String()) {
+	passwordKey, codeKey := passwordAttemptKey(*user.Email), codeAttemptKey(userID)
+	if accountLocked(context, passwordKey, "user "+userID.String()) || accountLocked(context, codeKey, "user "+userID.String()) {
 		return
 	}
 
 	if err := user.CheckPassword(request.Password); err != nil {
+		accountAttempts.Failed(passwordKey)
 		logger.Log.Error("Invalid credentials during MFA disable.")
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 		context.Abort()

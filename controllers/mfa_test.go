@@ -1278,3 +1278,21 @@ func TestDisableMFALocksAfterWrongCodes(t *testing.T) {
 		t.Errorf("statuses = %v, want [400 400 429]", got)
 	}
 }
+
+func TestDisableMFACountsWrongPasswordsAgainstTheAccount(t *testing.T) {
+	setupControllersDB(t)
+	enableTOTPEncryption(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 2)
+	user := mfaTestUserWithPassword(t, "correct horse battery staple")
+	activateTestUser(t, user.ID)
+
+	for i := 0; i < 2; i++ {
+		runJSONHandler(APIDisableMFA, "POST", "/api/mfa/disable", `{"password":"wrong","code":"000000"}`, map[string]string{
+			"Authorization": authHeader(t, user.ID, false),
+		}, nil)
+	}
+	if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"correct horse battery staple"}`); code != 429 {
+		t.Errorf("login after wrong passwords on MFA disable = %d, want 429", code)
+	}
+}

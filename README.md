@@ -373,11 +373,12 @@ reaches `rate_limit_account` (default `10/15m`), its sign-in is refused with
 Attempts refused meanwhile aren't counted, and a successful sign-in doesn't
 clear the count: failures expire on their own. Wrong passwords are counted per
 e-mail address typed, whether or not it has an account, so a lock doesn't tell
-which addresses do; wrong MFA codes are counted per user. An account only signs
-in under its own address, ignoring case: on MySQL, whose default collations
-also ignore accents, the same address spelt with other accents is refused. Up
-to 100,000 accounts are tracked at once, and past that, the others are refused
-until older ones expire.
+which addresses do. The current password asked on the account page and to turn
+MFA off counts towards the same lock. Wrong MFA codes are counted per user. An
+account only signs in under its own address, ignoring case: on MySQL, whose
+default collations also ignore accents, the same address spelt with other
+accents is refused. Up to 100,000 accounts are tracked at once, and past that,
+the others are refused until older ones expire.
 
 The lock also keeps the real user out. Anyone who knows an address can keep its
 account locked by sending `rate_limit_account` wrong passwords every window,
