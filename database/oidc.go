@@ -22,6 +22,9 @@ var (
 	ErrOIDCAccountNotConfirmed = errors.New("matching account has not confirmed its email")
 	// ErrOIDCNoEmail means the IdP returned no email, so we can't link or create.
 	ErrOIDCNoEmail = errors.New("oidc token contained no email")
+	// ErrOIDCEmailInUse means the IdP's current email belongs to another
+	// account, so SyncOIDCProfile kept the old one.
+	ErrOIDCEmailInUse = errors.New("oidc email is used by another account")
 )
 
 // GetUserByOIDCSubject looks up an enabled user previously linked to the given
@@ -169,4 +172,64 @@ func ResolveOIDCUser(issuer string, subject string, email string, firstName stri
 		return models.User{}, ErrOIDCEmailNotVerified
 	}
 	return createOIDCUser(issuer, subject, email, firstName, lastName, language)
+}
+
+// SyncOIDCProfile brings an account without a password up to date with what
+// its identity provider says now, so an email or name changed there follows
+// at the next sign-in. Such an account can't edit either here. An account with
+// a password manages its own profile and is returned unchanged.
+//
+// The email moves only when the IdP vouches for it and no other enabled
+// account uses it; otherwise the old one stays and, if it was taken,
+// ErrOIDCEmailInUse comes back with the (name-updated) user, so the caller
+// can log it without failing the sign-in. An empty firstName means the IdP
+// sent no usable name, and the stored one stays.
+func SyncOIDCProfile(user models.User, email string, emailVerified bool, firstName string, lastName string) (models.User, error) {
+	if user.HasPassword() {
+		return user, nil
+	}
+
+	updates := map[string]any{}
+	var emailErr error
+
+	email = strings.TrimSpace(email)
+	// A case-only difference isn't a change: an account stored before
+	// addresses were lowercased keeps its capitalisation.
+	if email != "" && emailVerified && (user.Email == nil || !strings.EqualFold(*user.Email, email)) {
+		unique, err := VerifyUniqueUserEmail(email)
+		if err != nil {
+			return user, err
+		}
+		if unique {
+			updates["email"] = strings.ToLower(email)
+		} else {
+			emailErr = ErrOIDCEmailInUse
+		}
+	}
+
+	if firstName != "" && (user.FirstName != firstName || user.LastName != lastName) {
+		updates["first_name"] = firstName
+		updates["last_name"] = lastName
+	}
+
+	if len(updates) == 0 {
+		return user, emailErr
+	}
+
+	record := Instance.
+		Model(&models.User{}).
+		Where("id = ? AND enabled = ?", user.ID, true).
+		Updates(updates)
+	if record.Error != nil {
+		return user, record.Error
+	}
+	if record.RowsAffected != 1 {
+		return user, errors.New("OIDC profile update not stored in database")
+	}
+
+	updated, err := GetAllUserInformation(user.ID)
+	if err != nil {
+		return user, err
+	}
+	return updated, emailErr
 }

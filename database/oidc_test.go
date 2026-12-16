@@ -345,3 +345,125 @@ func TestResolveOIDCUserLinksAccountWithoutPassword(t *testing.T) {
 		t.Errorf("linked to a different account: %v vs %v", resolved.ID, local.ID)
 	}
 }
+
+// newSSOOnlyUser provisions an account without a password, the kind
+// SyncOIDCProfile keeps in step with its identity provider.
+func newSSOOnlyUser(t *testing.T, email string) models.User {
+	t.Helper()
+	user, err := createOIDCUser(testIssuer, uuid.NewString(), email, "Ada", "Lovelace", "")
+	if err != nil {
+		t.Fatalf("createOIDCUser: %v", err)
+	}
+	return user
+}
+
+func TestSyncOIDCProfile(t *testing.T) {
+	cases := []struct {
+		name          string
+		email         string
+		emailVerified bool
+		firstName     string
+		lastName      string
+		wantEmail     string
+		wantFirst     string
+		wantLast      string
+		wantErr       error
+	}{
+		{"takes the new email and name", " New@Example.com ", true, "Grace", "Hopper", "new@example.com", "Grace", "Hopper", nil},
+		{"ignores an unverified email", "new@example.com", false, "Grace", "Hopper", "ada@example.com", "Grace", "Hopper", nil},
+		{"ignores an empty email", "", true, "Grace", "", "ada@example.com", "Grace", "", nil},
+		{"keeps an email another account uses", "taken@example.com", true, "Grace", "Hopper", "ada@example.com", "Grace", "Hopper", ErrOIDCEmailInUse},
+		{"keeps the name when the provider sends none", "new@example.com", true, "", "", "new@example.com", "Ada", "Lovelace", nil},
+		{"changes nothing when nothing changed", "ada@example.com", true, "Ada", "Lovelace", "ada@example.com", "Ada", "Lovelace", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+			createTestUserWithEmail(t, "taken@example.com")
+			user := newSSOOnlyUser(t, "ada@example.com")
+
+			synced, err := SyncOIDCProfile(user, tc.email, tc.emailVerified, tc.firstName, tc.lastName)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			stored, getErr := GetAllUserInformation(user.ID)
+			if getErr != nil {
+				t.Fatalf("GetAllUserInformation: %v", getErr)
+			}
+			for _, got := range []models.User{synced, stored} {
+				if *got.Email != tc.wantEmail || got.FirstName != tc.wantFirst || got.LastName != tc.wantLast {
+					t.Errorf("profile = %q %q %q, want %q %q %q", *got.Email, got.FirstName, got.LastName, tc.wantEmail, tc.wantFirst, tc.wantLast)
+				}
+			}
+		})
+	}
+}
+
+// An address stored before emails were lowercased keeps its capitalisation
+// when the provider sends the same address in another case.
+func TestSyncOIDCProfileIgnoresCaseOnlyChange(t *testing.T) {
+	setupTestDB(t)
+	user := newSSOOnlyUser(t, "ada@example.com")
+	if err := Instance.Model(&models.User{}).Where("id = ?", user.ID).Update("email", "Ada@Example.com").Error; err != nil {
+		t.Fatalf("set legacy email: %v", err)
+	}
+	user, _ = GetAllUserInformation(user.ID)
+	injectFault(t, "update", "users", 0)
+
+	synced, err := SyncOIDCProfile(user, "ada@example.com", true, "Ada", "Lovelace")
+	if err != nil {
+		t.Fatalf("SyncOIDCProfile wrote to the database: %v", err)
+	}
+	if *synced.Email != "Ada@Example.com" {
+		t.Errorf("email = %q, want the stored capitalisation kept", *synced.Email)
+	}
+}
+
+// An account with a password manages its own email and name.
+func TestSyncOIDCProfileLeavesPasswordAccountAlone(t *testing.T) {
+	setupTestDB(t)
+	user := createTestUserWithEmail(t, "local@example.com")
+
+	if _, err := SyncOIDCProfile(user, "new@example.com", true, "Grace", "Hopper"); err != nil {
+		t.Fatalf("SyncOIDCProfile: %v", err)
+	}
+	stored, _ := GetAllUserInformation(user.ID)
+	if *stored.Email != "local@example.com" || stored.FirstName != "Test" {
+		t.Errorf("profile = %q %q, want it unchanged", *stored.Email, stored.FirstName)
+	}
+}
+
+func TestSyncOIDCProfileFailures(t *testing.T) {
+	t.Run("email check fails", func(t *testing.T) {
+		setupTestDB(t)
+		user := newSSOOnlyUser(t, "ada@example.com")
+		injectFault(t, "query", "users", 0)
+		if synced, err := SyncOIDCProfile(user, "new@example.com", true, "Grace", "Hopper"); err == nil || synced.ID != user.ID {
+			t.Errorf("SyncOIDCProfile = (%v, %v), want the user back with an error", synced.ID, err)
+		}
+	})
+	t.Run("update fails", func(t *testing.T) {
+		setupTestDB(t)
+		user := newSSOOnlyUser(t, "ada@example.com")
+		injectFault(t, "update", "users", 0)
+		if _, err := SyncOIDCProfile(user, "new@example.com", true, "Grace", "Hopper"); err == nil {
+			t.Error("SyncOIDCProfile returned nil error for a failed update")
+		}
+	})
+	t.Run("update not stored", func(t *testing.T) {
+		setupTestDB(t)
+		user := newSSOOnlyUser(t, "ada@example.com")
+		forceRowsAffected(t, "update", "users", 0)
+		if _, err := SyncOIDCProfile(user, "new@example.com", true, "Grace", "Hopper"); err == nil {
+			t.Error("SyncOIDCProfile returned nil error for an update that changed no row")
+		}
+	})
+	t.Run("reread fails", func(t *testing.T) {
+		setupTestDB(t)
+		user := newSSOOnlyUser(t, "ada@example.com")
+		injectFault(t, "query", "users", 1)
+		if _, err := SyncOIDCProfile(user, "new@example.com", true, "Grace", "Hopper"); err == nil {
+			t.Error("SyncOIDCProfile returned nil error for a failed reread")
+		}
+	})
+}

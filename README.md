@@ -181,6 +181,12 @@ works the same afterwards.
 3. Otherwise a new account is created **only if** `oidc_auto_create_users` is on
    (default off); the account is created pre-verified with no local password.
 
+An account without a password can't change its e-mail address or name in
+Pønskelisten; the IdP manages them. Each SSO login updates them to what the IdP
+sends then: a **verified** e-mail address, unless another account already uses
+it (the old one is kept), and the name, when the IdP sends one. An account with
+a password keeps the e-mail address and name it manages itself.
+
 Deleting an account frees its e-mail address and unlinks its IdP identity. The
 person can then register again with that address, or, with
 `oidc_auto_create_users` on, get a fresh account at their next SSO login. With
