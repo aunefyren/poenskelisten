@@ -20,6 +20,21 @@ func ParseLanguage(tag string) (string, error) {
 	return matched, nil
 }
 
+// AppDescription is the instance's description as a reader of lang sees it:
+// the default one is translated, one the operator wrote is shown as written.
+func AppDescription(lang string, description string) string {
+	if IsDefaultAppDescription(description) {
+		return i18n.T(lang, defaultAppDescription)
+	}
+	return description
+}
+
+// IsDefaultAppDescription reports whether description is the default one,
+// which pages show translated.
+func IsDefaultAppDescription(description string) bool {
+	return description == defaultAppDescription
+}
+
 // DefaultLanguage is the language pages, e-mails and messages use for anyone
 // who hasn't chosen one: poenskelisten_language, or English when it is unset
 // or names a language there is no catalog for (a hand-edited config.json;

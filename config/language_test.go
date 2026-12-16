@@ -100,3 +100,24 @@ func TestRequestLanguage(t *testing.T) {
 		})
 	}
 }
+
+// The default description is translated; one the operator wrote isn't, even
+// when it is the text of another message.
+func TestAppDescription(t *testing.T) {
+	cases := []struct {
+		lang, description, want string
+	}{
+		{"en", defaultAppDescription, "Share wishlists in a meaningful way."},
+		{"en-GB", defaultAppDescription, "SHARE WISHLISTS IN A MEANINGFUL WAY."},
+		{"en-GB", "Our family's wishlists", "Our family's wishlists"},
+		{"en-GB", "Log in", "Log in"},
+	}
+	for _, c := range cases {
+		if got := AppDescription(c.lang, c.description); got != c.want {
+			t.Errorf("AppDescription(%q, %q) = %q, want %q", c.lang, c.description, got, c.want)
+		}
+	}
+	if !IsDefaultAppDescription(defaultAppDescription) || IsDefaultAppDescription("Log in") {
+		t.Error("IsDefaultAppDescription should hold for the default description only")
+	}
+}

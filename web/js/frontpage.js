@@ -50,7 +50,7 @@ function load_page(result) {
                         </div>
 
                         <div class="text-body" id="main-text" style="text-align: center;">
-                            {{.appDescription}}
+                            {{if .appDescriptionIsDefault}}${t("Share wishlists in a meaningful way.")}{{else}}{{.appDescription}}{{end}}
 
                             <p class="front-welcome">${t("Make wishlists, share them with your groups, and plan the gifts you're buying for others.")}</p>
 

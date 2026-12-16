@@ -581,6 +581,41 @@ func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
 	}
 }
 
+// The default description is shown translated, in the page's meta tag and
+// on the front page; one the operator wrote is shown as written.
+func TestInitRouterTranslatesTheDefaultDescription(t *testing.T) {
+	origConfig := config.ConfigFile
+	t.Cleanup(func() { config.ConfigFile = origConfig })
+
+	get := func(router *gin.Engine, path string) string {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.AddCookie(&http.Cookie{Name: "poenskelisten_language", Value: "en-GB"})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, w.Code)
+		}
+		return w.Body.String()
+	}
+
+	router := initRouter(models.ConfigStruct{PoenskelistenDescription: "Share wishlists in a meaningful way."})
+	if page := get(router, "/"); !strings.Contains(page, `<meta name="description" content="SHARE WISHLISTS IN A MEANINGFUL WAY.">`) {
+		t.Error("the front page's meta description isn't translated")
+	}
+	if script := get(router, "/js/frontpage.js"); !strings.Contains(script, `${t("Share wishlists in a meaningful way.")}`) {
+		t.Error("frontpage.js doesn't translate the default description")
+	}
+
+	router = initRouter(models.ConfigStruct{PoenskelistenDescription: "Our wishlists"})
+	if page := get(router, "/"); !strings.Contains(page, `<meta name="description" content="Our wishlists">`) {
+		t.Error("the operator's description isn't shown as written")
+	}
+	if script := get(router, "/js/frontpage.js"); !strings.Contains(script, "Our wishlists") || strings.Contains(script, "meaningful") {
+		t.Error("frontpage.js doesn't show the operator's description as written")
+	}
+}
+
 func TestInitRouterServesLocaleScripts(t *testing.T) {
 	router := initRouter(models.ConfigStruct{})
 
