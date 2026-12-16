@@ -50,6 +50,31 @@ func TestDeriveNames(t *testing.T) {
 	}
 }
 
+func TestProviderNames(t *testing.T) {
+	cases := []struct {
+		given, family, name string
+		wantFirst, wantLast string
+		wantOK              bool
+	}{
+		{"Ada", "Lovelace", "ignored", "Ada", "Lovelace", true},
+		{"", "", "Grace Hopper", "Grace", "Hopper", true},
+		{"", "Hopper", "Grace", "Grace", "", true},
+		{"<b>Ada</b>", "", "", "Ada", "", true},
+		// No first name from the claims: never a fallback.
+		{"", "", "", "", "", false},
+		{"", "Hopper", "", "", "Hopper", false},
+		{"<img src=x>", "", "<>", "", "", false},
+	}
+
+	for _, c := range cases {
+		gotFirst, gotLast, gotOK := providerNames(c.given, c.family, c.name)
+		if gotFirst != c.wantFirst || gotLast != c.wantLast || gotOK != c.wantOK {
+			t.Errorf("providerNames(%q,%q,%q) = (%q,%q,%v), want (%q,%q,%v)",
+				c.given, c.family, c.name, gotFirst, gotLast, gotOK, c.wantFirst, c.wantLast, c.wantOK)
+		}
+	}
+}
+
 func TestOIDCResolveErrorMessage(t *testing.T) {
 	// Sentinel errors map to specific messages; anything else is generic.
 	if msg := oidcResolveErrorMessage(database.ErrOIDCEmailNotVerified); msg == "Single sign-on failed." {

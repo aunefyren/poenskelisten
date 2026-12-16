@@ -857,3 +857,98 @@ func TestMergeUserInfoClaims(t *testing.T) {
 		})
 	}
 }
+
+// oidcSignIn completes one callback for the fixture's current ID token and
+// fails the test unless it lands on the app.
+func oidcSignIn(t *testing.T) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	ctxTestHelper(w, callbackRequest("matching-state"), OIDCCallback)
+	if loc := w.Header().Get("Location"); w.Code != http.StatusFound || loc != "/" {
+		t.Fatalf("status = %d, Location = %q; want 302 to /", w.Code, loc)
+	}
+}
+
+// Issue #159: an email or name changed at the identity provider follows at
+// the next sign-in, for an account that can't change them here.
+func TestOIDCCallbackUpdatesChangedEmailAndName(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	config.ConfigFile.OIDCAutoCreateUsers = true
+	enablePrivateKey(t)
+
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "Ada", "Lovelace", "")
+	oidcSignIn(t)
+	created, err := database.GetUserInformationByEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("account not provisioned: %v", err)
+	}
+
+	fixture.sign(t, "user-1", "matching-nonce", "Ada.King@example.com", true, "ada", "king", "")
+	oidcSignIn(t)
+
+	user, err := database.GetUserInformationByEmail("ada.king@example.com")
+	if err != nil {
+		t.Fatalf("the new email doesn't resolve: %v", err)
+	}
+	if user.ID != created.ID {
+		t.Errorf("new email resolves to %v, want the same account %v", user.ID, created.ID)
+	}
+	if user.FirstName != "Ada" || user.LastName != "King" {
+		t.Errorf("name = %q %q, want Ada King", user.FirstName, user.LastName)
+	}
+	if _, err := database.GetUserInformationByEmail("ada@example.com"); err == nil {
+		t.Error("the old email still resolves to an account")
+	}
+}
+
+// An address another account uses isn't taken over, and doesn't stop the
+// sign-in.
+func TestOIDCCallbackKeepsEmailUsedByAnotherAccount(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	config.ConfigFile.OIDCAutoCreateUsers = true
+	enablePrivateKey(t)
+	other := createTestUser(t)
+
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "Ada", "Lovelace", "")
+	oidcSignIn(t)
+	fixture.sign(t, "user-1", "matching-nonce", *other.Email, true, "Ada", "Lovelace", "")
+	oidcSignIn(t)
+
+	user, err := database.GetUserInformationByEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("the account lost its email: %v", err)
+	}
+	if owner, _ := database.GetUserInformationByEmail(*other.Email); owner.ID != other.ID || user.ID == other.ID {
+		t.Error("the other account's email moved")
+	}
+}
+
+// A sign-in without name claims keeps the stored name rather than replacing
+// it with one made from the email.
+func TestOIDCCallbackDoesNotOverwriteNameWithoutNameClaims(t *testing.T) {
+	restoreConfig(t)
+	setupControllersDB(t)
+	fixture := enableFakeOIDCWithSigning(t)
+	defer disableOIDC()
+	config.ConfigFile.OIDCAutoCreateUsers = true
+	enablePrivateKey(t)
+
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "Ada", "Lovelace", "")
+	oidcSignIn(t)
+	fixture.sign(t, "user-1", "matching-nonce", "ada@example.com", true, "", "", "")
+	oidcSignIn(t)
+
+	user, err := database.GetUserInformationByEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("GetUserInformationByEmail: %v", err)
+	}
+	if user.FirstName != "Ada" || user.LastName != "Lovelace" {
+		t.Errorf("name = %q %q, want Ada Lovelace kept", user.FirstName, user.LastName)
+	}
+}

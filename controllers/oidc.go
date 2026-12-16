@@ -168,6 +168,19 @@ func OIDCCallback(ctx *gin.Context) {
 		return
 	}
 
+	// An account without a password can't change its email or name here, so
+	// it follows the IdP. A failure here mustn't lock the person out: they
+	// sign in with the profile as it was.
+	syncFirstName, syncLastName, hasName := providerNames(claims.GivenName, claims.FamilyName, claims.Name)
+	if hasName {
+		syncFirstName, syncLastName = utilities.CapitalizeFirst(syncFirstName), utilities.CapitalizeFirst(syncLastName)
+	}
+	synced, err := database.SyncOIDCProfile(user, claims.Email, claims.EmailVerified, syncFirstName, syncLastName)
+	if err != nil {
+		logger.Log.Warn("Failed to update the account from OIDC claims. Error: " + err.Error())
+	}
+	user = synced
+
 	// OIDC login establishes the SSO session; the frontend then continues the OAuth
 	// authorization flow (on load) to obtain tokens.
 	if err := issueSSOSession(ctx, user); err != nil {
@@ -237,19 +250,8 @@ func mergeUserInfoClaims(provider *oidc.Provider, token *oauth2.Token, subject s
 // something readable. Characters a local registration rejects are dropped rather
 // than failing the sign-in, since the user can't fix them from here.
 func deriveNames(given string, family string, name string, email string) (firstName string, lastName string) {
-	given = cleanProviderName(given)
-	family = cleanProviderName(family)
-	name = cleanProviderName(name)
-	// The given name decides, not the pair: a family name alone would leave the
-	// account with an empty first name.
-	if given != "" {
-		return given, family
-	}
-
-	// strings.Fields collapses runs of whitespace, so "Ada  Lovelace" splits
-	// cleanly and a middle name folds into the last name.
-	if fields := strings.Fields(name); len(fields) > 0 {
-		return fields[0], strings.Join(fields[1:], " ")
+	if firstName, lastName, ok := providerNames(given, family, name); ok {
+		return firstName, lastName
 	}
 
 	firstName = "User"
@@ -258,7 +260,28 @@ func deriveNames(given string, family string, name string, email string) (firstN
 			firstName = local
 		}
 	}
-	return firstName, family
+	return firstName, cleanProviderName(family)
+}
+
+// providerNames is the first/last name the IdP's name claims give, cleaned as
+// deriveNames cleans them, with ok false when they give no first name. Unlike
+// deriveNames it never falls back to the email, so a sign-in that sends no
+// name can't overwrite a stored one with it.
+func providerNames(given string, family string, name string) (firstName string, lastName string, ok bool) {
+	given = cleanProviderName(given)
+	family = cleanProviderName(family)
+	// The given name decides, not the pair: a family name alone would leave the
+	// account with an empty first name.
+	if given != "" {
+		return given, family, true
+	}
+
+	// strings.Fields collapses runs of whitespace, so "Ada  Lovelace" splits
+	// cleanly and a middle name folds into the last name.
+	if fields := strings.Fields(cleanProviderName(name)); len(fields) > 0 {
+		return fields[0], strings.Join(fields[1:], " "), true
+	}
+	return "", family, false
 }
 
 // cleanProviderName removes tag-like spans and then any stray character that
