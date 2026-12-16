@@ -286,7 +286,7 @@ function openClaimDialog(entry, userID, options) {
     var recipient = wish.owner_id.first_name + " " + wish.owner_id.last_name;
 
     var html = `<form action="" class="claim-dialog" ${onSubmit('saveClaimDialog')}>`;
-    html += `<div class="title-two wish-form-title">${t("Your claim")}</div>`;
+    html += `<div class="title-two">${t("Your claim")}</div>`;
     html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish.name, recipient: recipient}) + " " + claimSentence(claim, quantity, userID))}</p>`;
 
     if(settings) {

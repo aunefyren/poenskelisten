@@ -179,7 +179,7 @@ function load_page(result) {
             mfaEnroll();
         } else {
             GetUserData(user_id);
-            GetProfileImage(user_id);
+            GetAccountProfileImage(user_id);
             getConnectedApps();
         }
     } else {
@@ -505,7 +505,7 @@ function change_password_toggle() {
     var password_box = document.getElementById("change-password-box")
 
     if(check_box) {
-        password_box.style.display = "inline-block"
+        password_box.style.display = "block"
     } else {
         password_box.style.display = "none"
     }
@@ -606,7 +606,7 @@ function send_update_two(form_data) {
 
 }
 
-function GetProfileImage(userID) {
+function GetAccountProfileImage(userID) {
 
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -626,7 +626,7 @@ function GetProfileImage(userID) {
 
             } else {
 
-                PlaceProfileImage(result.image)
+                PlaceAccountProfileImage(result.image)
                 
             }
 
@@ -644,7 +644,7 @@ function GetProfileImage(userID) {
 
 }
 
-function PlaceProfileImage(imageBase64) {
+function PlaceAccountProfileImage(imageBase64) {
 
     document.getElementById("user-active-profile-photo-img").src = imageBase64
 

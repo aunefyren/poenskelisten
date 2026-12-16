@@ -33,13 +33,7 @@ function load_page(result) {
     }
 
     var html = `
-                <!-- The Modal -->
-                <div id="myModal" class="modal closed">
-                    <button type="button" class="close" aria-label="${t("Close")}" data-on-click="toggleModal">&times;</button>
-                    <div class="modalContent" id="modalContent">
-                    </div>
-                    <div id="caption"></div>
-                </div>
+                ${modalMarkup()}
 
                 <div class="" id="front-page">
                     

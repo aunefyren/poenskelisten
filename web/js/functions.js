@@ -820,6 +820,27 @@ function padNumber(num, size) {
 var modalOpener = null;
 var modalInertElements = [];
 
+// The page's one dialog, which toggleModal fills and opens. The × sits in
+// the dialog's own corner, inside the frame around its content.
+function modalMarkup() {
+    return `
+        <div id="myModal" class="modal modal-dialog closed">
+            <div class="modal-frame">
+                <button type="button" class="close" title="${t("Close")}" aria-label="${t("Close")}" data-on-click="toggleModal"><img class="icon-img" src="/assets/x.svg" alt=""></button>
+                <div class="modalContent" id="modalContent"></div>
+            </div>
+            <div id="caption"></div>
+        </div>
+    `;
+}
+
+// The back arrow of a dialog with several steps, in its top-left corner
+// opposite the ×: put it first in the dialog's content. action and args are
+// the step to go back to, as for onClick.
+function modalBackButton(action, ...args) {
+    return `<button type="button" class="modal-back" ${onClick(action, ...args)} title="${t("Go back")}" aria-label="${t("Go back")}"><img class="icon-img" src="/assets/arrow-left.svg" alt=""></button>`;
+}
+
 function toggleModal(modalHTML) {
     var x = document.getElementById("myModal");
     if(x) {
@@ -1324,3 +1345,47 @@ registerActions({
     addUserToSelection,
     removeUserFromSelection,
 });
+
+// Loads a user's picture into an avatar circle (a .profile-icon), replacing
+// its default icon. A user without a picture keeps the icon.
+function GetProfileImage(userID, divID) {
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState != 4) {
+            return;
+        }
+
+        var result;
+        try {
+            result = JSON.parse(this.responseText);
+        } catch(e) {
+            console.log(e + ' - Response: ' + this.responseText);
+            error(t("Could not reach API."));
+            return;
+        }
+
+        if(result.error) {
+            error(translateAPIMessage(result.error));
+        } else if(!result.default) {
+            PlaceProfileImage(result.image, divID);
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("get", api_url + "auth/users/" + userID + "/image?thumbnail=true");
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send();
+}
+
+// Shows a picture in the avatar circle with the given ID, if it's still on
+// the page.
+function PlaceProfileImage(imageBase64, divID) {
+    var image = document.getElementById(divID);
+    if(!image) {
+        return;
+    }
+    image.style.backgroundSize = "cover";
+    image.innerHTML = "";
+    image.style.backgroundImage = `url('${imageBase64}')`;
+    image.style.backgroundPosition = "center center";
+}

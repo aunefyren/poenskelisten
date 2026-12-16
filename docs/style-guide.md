@@ -162,6 +162,11 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   one comes last.
 - **Icon button** (`.profile-icon` holding an `.icon-img`): a 2em circle with a
   24px icon. Always give it a `title` (the tooltip) and an accessible name.
+- **Avatar** (`.profile-icon.icon-border` holding `user.svg` until the picture loads): a
+  circle the user's picture fills, through `GetProfileImage(userID, id)` in
+  `functions.js`. Without a picture the icon fills the circle to its border
+  at any size, as a picture would. The large one at the top of a person's
+  details is `.profile-icon-large` (5em).
 - **Card button** (`button.claim-plan-button`): a compact primary button,
   sized to its text, for the one action a card exists for, such as "Plan this
   gift" on a claim. It sits in the card's action column, before its icons.
@@ -232,13 +237,28 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   is a single `button.invitation-object` with a `title`, laid out as avatar,
   then the name in body text with secondary text (0.85rem `--mediumblue`)
   under it, then its chips; `button.admin-user` undoes the full-width,
-  600-weight button look. An empty list shows one row with a centered
+  600-weight button look. A row that has an action of its own (deleting an
+  invite, revoking an app) is a `div.invitation-object.admin-row` with the
+  same layout: an icon where the avatar goes (`user-plus.svg` for an invite,
+  `link.svg` for an app), the text, then the action as a card action
+  (`button.icon-button.admin-row-action`) at its right end; a link in its
+  secondary text (who used an invite) opens that item. The list spans its
+  module and every row fills the list, so all rows are one width with their
+  text on one line, lined up with the module's fields and button; never size
+  a row to its text. An empty list shows one row with a centered
   0.85rem note saying so ("No one has signed in with single sign-on yet.").
 
 ### Forms
 
 - `<form>` is an `--eggshell` column. Inputs are 3em tall, `--white`, the
   outline, `0.5em` radius, 1rem text; textareas resize vertically.
+- A form's buttons share one left and right edge with its fields (up to the
+  buttons' 25em). A form drawn with the outline (`form.icon-border`, the login
+  and account forms) is padded so that edge is 1em inside the outline, and the
+  last control sits as far from the bottom as the first from the top. Never
+  let a control touch the outline.
+- A wrapper `<div>` inside a form (a section that's shown or hidden) spans the
+  form, so the fields in it are as wide as the others.
 - **Labels** (`.form-label`) sit above their field, left-aligned. Mark
   optional fields with `<span class="form-label-optional">(optional)</span>`
   rather than marking required ones.
@@ -257,10 +277,31 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 ### Modals
 
 `toggleModal(html)` shows content in `.modalContent`: `--eggshell`, `0.5em`
-radius, up to 700px wide, scrolling inside when tall, full screen on small or
-short screens, where it keeps 4em above it for the ×. It opens with the zoom animation and closes with the × in the
-corner (a `<button class="close">` with an `aria-label`), Cancel, a click on the backdrop or Escape. While it is open the page
-behind it is `inert`: focus starts on the dialog's first field (or its title,
+radius, up to 700px wide, scrolling inside when tall, full screen (less 0.5em)
+on small or short screens. A page gets the dialog's markup from
+`modalMarkup()` in `functions.js`; don't copy it.
+
+**Corner controls.** The × sits in the dialog's top-right corner. A dialog
+with steps also has a back arrow in the top-left corner, from
+`modalBackButton(action, ...args)`, put first in its content. A dialog without
+steps has none. Both are a 24px Feather icon (`x.svg`, `arrow-left.svg`) in
+a 2.5rem round target, 0.5rem from the dialog's edges, so the icons line up
+with the content's 1em edge and with each other; they stay put while the
+content scrolls. A title at the top shares their row and keeps 2.5rem clear
+on each side (as does the admin's avatar and details of a user); anything
+else that starts a dialog starts below them.
+
+The frame sets the space at its edges: 1em on every side (sideways, 0.5em of
+padding plus the 0.5em margin fields, labels and buttons bring), with the top
+margin of the first thing in it and the bottom margin of the last trimmed off,
+one level into a `<form>` too. So a dialog is its content and nothing more:
+a `.title-two` title first (sentence case, spaced from what follows by the
+frame), then the fields, the primary button, and "Cancel" last. Don't pad or
+space a dialog's edges by hand.
+
+It opens with the zoom animation (none under reduced motion) and closes with
+the × (a `<button class="close">` with an `aria-label`), Cancel, a click on
+the backdrop or Escape. While it is open the page behind it is `inert`: focus starts on the dialog's first field (or its title,
 when it has none), Tab and Shift+Tab stay inside it, and closing it returns
 focus to the control that opened it. `toggleModal` does all of this, so a new
 dialog only needs to go through it. Use `confirm()` only to confirm a
@@ -366,7 +407,8 @@ you're already working on that code, or in a PR of its own.
 | `button:hover`, `.clickable:hover`, `.hoverable-*`, `.nav-item:hover` | Hover outside `(hover: hover)`; `.hoverable-*` transition over 1–2s | Move into the query; 0.3s at most |
 | `.btn`, `.form-control`, `.container` breakpoints, `.chat_modul_right`, `table` | Bootstrap leftovers and unused rules | Delete when unused |
 | `.modal-content` rule (`max-width: 700px`) | Targets a class that doesn't exist | Use the modal breakpoint above |
-| `.close` and modal zoom | 40px/15px sizes; zoom runs under reduced motion | `em` sizes; disable the zoom under `prefers-reduced-motion` |
+| Public wishlist's image viewer (`public.js`) | Its own modal markup, a `<span class="close">` at 40px/15px over the backdrop | Use `modalMarkup()` and the dialog's × |
+| Wishlist and group dialog steps | Centered checkbox rows whose long labels wrap left-aligned on phones | Move to the form rules above (labels above fields, `.form-check`) |
 | `.profile-icon`, `.clickable`, wishlist and group card actions (a wish card's claim icons are buttons) | Clickable `<div>`s and `<img>`s, named only by `title` | `<button type="button">` with an accessible name |
 | Whole app | No `:focus-visible` styles | Add the focus rule above |
 | Wish (until #197), login and account forms | Placeholder-only, centered, several steps, errors close the modal | Move to the form rules above |

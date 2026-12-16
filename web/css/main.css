@@ -574,6 +574,19 @@ button.icon-button:focus-visible {
   box-sizing: border-box;
 }
 
+/* An avatar (an outlined .profile-icon) shows the default icon filling its
+   circle at any size, as a picture does. Action icons keep their 24px. */
+.profile-icon.icon-border > .icon-img {
+  width: 100%;
+  height: 100%;
+}
+
+/* The avatar at the top of a person's details, e.g. the admin's user modal. */
+.profile-icon.profile-icon-large {
+  width: 5em;
+  height: 5em;
+}
+
 /* A .profile-icon that is a real <button> (button.icon-button) keeps the 2em
    circle of the clickable icons beside it. Before the touch rule below, which
    makes it larger on touch screens. */
@@ -643,6 +656,34 @@ button.icon-button:focus-visible {
 .icon-border {
   border: 0.15em solid var(--black);
   box-sizing: border-box;
+}
+
+/* A form's buttons line up with its fields, which keep 0.5em of margin on
+   each side; up to the buttons' 25em they would otherwise run 0.5em wider. */
+form > button:not(.icon-button) {
+  width: calc(100% - 1em);
+}
+
+/* An outlined form keeps its fields and button off the outline: the padding
+   plus their own 0.5em margin puts everything 1em inside it, and the last
+   control as far from the bottom edge. */
+form.icon-border {
+  padding: 0.5em;
+}
+
+form.icon-border > :last-child {
+  margin-bottom: 0.5em;
+}
+
+/* A wrapper inside a form spans it, so the fields in it are as wide as the
+   form's other fields rather than shrinking to their content. */
+form > div {
+  align-self: stretch;
+}
+
+/* The account form's password toggle stays centered under its email field. */
+#credential-section {
+  text-align: center;
 }
 
 .icon-background {
@@ -986,8 +1027,48 @@ hr {
   text-align: center;
 }
 
+/* A button directly in an admin module (Generate) lines up with the list
+   rows and fields beside it, which keep 0.5em of margin on each side. */
+#admin-page > div > button {
+  width: calc(100% - 1em);
+}
+
+/* An admin list spans its module, so every row in it (they fill the list)
+   is the same width as the others and as the module's button. */
+.invite-list, .oauth-client-list {
+  align-self: stretch;
+}
+
 .invite-list {
   overflow-y: scroll;
+}
+
+/* A list row that isn't one button (its action is a button of its own):
+   the same left-aligned layout as a user's row. */
+.invitation-object.admin-row {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  text-align: left;
+}
+
+/* The text takes the row; the action sits at its right end. */
+.admin-row .admin-user-text {
+  flex: 1 1 auto;
+}
+
+.admin-row .admin-user-email a {
+  color: inherit;
+}
+
+button.admin-row-action {
+  flex-shrink: 0;
+}
+
+/* An empty list: one row with a centered note. */
+.admin-list-empty {
+  margin: 0.5em;
+  font-size: 0.85rem;
+  text-align: center;
 }
 
 /* As wide as the buttons around it (1rem text, max-width: 25em). */
@@ -1424,14 +1505,27 @@ button.claim-plan-button:focus-visible {
   box-sizing: border-box;
 }
 
-/* Modal Content (image) */
-.modalContent {
-  margin: auto;
-  padding: 0.5em;
-  display: block;
+/* The dialog's frame: its size and place on the backdrop, and the corner its
+   × sits in. The content inside it scrolls when tall. */
+.modal-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 80%;
   max-width: 700px;
   max-height: calc(100% - 2em);
+  margin: auto;
+  box-sizing: border-box;
+}
+
+.modalContent {
+  margin: auto;
+  /* 1em on every side: fields, labels and buttons bring their own 0.5em
+     margin sideways. */
+  padding: 1em 0.5em;
+  width: 100%;
+  min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   /* nowrap: tall content scrolls vertically instead of wrapping into a second
@@ -1444,6 +1538,23 @@ button.claim-plan-button:focus-visible {
   border-radius: 0.5em;
   background-color: var(--eggshell);
   overflow: auto;
+}
+
+/* The modal's frame decides the space at its top and bottom edges, not the
+   margins of whatever content happens to come first or last. */
+.modalContent > :first-child,
+.modalContent > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.modalContent > :last-child,
+.modalContent > :last-child > :last-child {
+  margin-bottom: 0;
+}
+
+/* Every modal's title, spaced the same from what follows it. */
+.modalContent .title-two {
+  margin-bottom: 0.25em;
 }
 
 /* Caption of Modal Image */
@@ -1459,7 +1570,7 @@ button.claim-plan-button:focus-visible {
 }
 
 /* Add Animation */
-.modalContent, #caption {  
+.modal-frame, #caption {
   -webkit-animation-name: zoom;
   -webkit-animation-duration: 0.6s;
   animation-name: zoom;
@@ -1522,14 +1633,93 @@ button.close:focus-visible {
   outline-offset: 0.15em;
 }
 
+/* A dialog's corner controls: the × top right, and the back arrow top left
+   in a dialog with steps. Both are a 24px icon centered in a 2.5rem round
+   target, so the icon's edges line up with the content's 1em padding. They
+   stay put while the content scrolls under them. */
+.modal-frame > button.close,
+.modalContent > button.modal-back {
+  position: absolute;
+  top: 0.5rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  max-width: none;
+  height: 2.5rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 100%;
+  background: none;
+}
+
+.modal-frame > button.close {
+  right: 0.5rem;
+}
+
+.modalContent > button.modal-back {
+  left: 0.5rem;
+}
+
+@media (hover: hover) {
+  .modal-frame > button.close:hover,
+  .modalContent > button.modal-back:hover {
+    background: none;
+    opacity: 0.5;
+  }
+}
+
+.modalContent > button.modal-back:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+/* The back arrow is out of the flow, so what follows it starts the dialog. */
+.modalContent > .modal-back:first-child + *,
+.modalContent > .modal-back:first-child + * > :first-child {
+  margin-top: 0;
+}
+
+/* A title at the top of a dialog shares the row with the corner controls:
+   it keeps clear of them on both sides and stays centered. So does a
+   person's avatar and details. */
+.modalContent > .title-two:first-child,
+.modalContent > :first-child > .title-two:first-child,
+.modalContent > .modal-back:first-child + .title-two,
+.modalContent > .modal-back:first-child + * > .title-two:first-child,
+.modalContent > .user-wrapper:first-child {
+  padding: 0 2.5rem;
+}
+
+/* Anything else that starts a dialog starts below the corner controls. */
+.modalContent > :first-child:not(.title-two):not(form):not(.user-wrapper):not(.modal-back),
+.modalContent > form:first-child > :first-child:not(.title-two),
+.modalContent > .modal-back:first-child + :not(.title-two):not(form),
+.modalContent > .modal-back:first-child + form > :first-child:not(.title-two) {
+  margin-top: 2rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-frame, #caption {
+    animation: none;
+  }
+}
+
 /* Small or short screens (phones, landscape, an open on-screen keyboard): use
-   the whole screen for the modal, keeping just enough room for the close button. */
+   the whole screen for the modal, keeping room above it for the public
+   image viewer's close button. A dialog has its × inside, so it needs none. */
 @media screen and (max-width: 36em), screen and (max-height: 36em) {
   .modal {
     padding: 4em 0.5em 0.5em 0.5em;
   }
 
-  .modalContent {
+  .modal.modal-dialog {
+    padding: 0.5em;
+  }
+
+  .modal-frame {
     width: 100%;
     max-height: 100%;
   }
@@ -1763,25 +1953,31 @@ textarea {
    WebKit (every iOS browser) resolves height: 100% here while max-width clamps
    the width separately, which stretched the image. The max-height keeps it
    inside .modalContent: the modal's top padding, then the box's own 2em and
-   0.5em padding. */
+   1em top and bottom padding. */
 #modal-img {
   border-radius: 0.5em;
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: calc(100vh - 100px - 3em);
-  max-height: calc(100dvh - 100px - 3em);
+  max-height: calc(100vh - 100px - 4em);
+  max-height: calc(100dvh - 100px - 4em);
   object-fit: contain;
   flex-shrink: 0;
   box-sizing: inherit;
 }
 
 /* Matches the small-screen modal above: its 4em and 0.5em padding, then the
-   box's 0.5em padding. */
+   box's 1em top and bottom padding. */
 @media screen and (max-width: 36em), screen and (max-height: 36em) {
   #modal-img {
-    max-height: calc(100vh - 5.5em);
-    max-height: calc(100dvh - 5.5em);
+    max-height: calc(100vh - 6.5em);
+    max-height: calc(100dvh - 6.5em);
+  }
+
+  /* In a dialog: the backdrop's 0.5em padding, then the content's 1em. */
+  .modal-dialog #modal-img {
+    max-height: calc(100vh - 3em);
+    max-height: calc(100dvh - 3em);
   }
 }
 
@@ -2088,10 +2284,6 @@ button.button-secondary {
   background: transparent;
   font-weight: 300;
   text-decoration: underline;
-}
-
-.wish-form-title {
-  margin-bottom: 0.25em;
 }
 
 .server-info-title {

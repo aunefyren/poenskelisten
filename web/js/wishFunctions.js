@@ -371,7 +371,7 @@ function createWish(wishlistID, userID, currency) {
 
     var html = `
         <form action="" ${onSubmit('submitCreateWish', String(wishlistID), String(userID))}>
-            <div class="title-two wish-form-title">${t("Create wish")}</div>
+            <div class="title-two">${t("Create wish")}</div>
 
             ${wishFormFieldsHTML(wishObject, currency, "", false)}
 
@@ -492,7 +492,7 @@ function showEditWishForm(wishID, wishlistID, userID, wishObject) {
 
     var html = `
         <form action="" ${onSubmit('submitEditWish', String(wishID), String(wishlistID), String(userID))}>
-            <div class="title-two wish-form-title">${t("Edit wish")}</div>
+            <div class="title-two">${t("Edit wish")}</div>
 
             ${sharedFieldsLockedNotice(wishObject)}
 
