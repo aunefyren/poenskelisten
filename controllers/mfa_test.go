@@ -1236,3 +1236,63 @@ func TestActivateMFARecordStepFails(t *testing.T) {
 		t.Errorf("status = %d body=%v, want 500 'Failed to verify code.'", code, parsed)
 	}
 }
+
+// Wrong codes are counted per user, so a fresh challenge doesn't bring a
+// fresh budget, and the right code is refused once the user is locked.
+func TestValidateMFALocksAfterWrongCodes(t *testing.T) {
+	setupControllersDB(t)
+	enableTOTPEncryption(t)
+	limitAccountAttempts(t, 2)
+	user := mfaTestUserWithPassword(t, "correct horse battery staple")
+	secret, _ := activateTestUser(t, user.ID)
+
+	validate := func(code string) int {
+		challenge, err := mfaTestChallenge(user.ID)
+		if err != nil {
+			t.Fatalf("failed to generate challenge token: %v", err)
+		}
+		status, _ := runJSONHandler(APIValidateMFA, "POST", "/api/mfa/validate", `{"mfa_token":"`+challenge+`","code":"`+code+`"}`, nil, nil)
+		return status
+	}
+	got := []int{validate("000000"), validate("000000"), validate(totpCodeFor(t, secret))}
+	if got[0] != 401 || got[1] != 401 || got[2] != 429 {
+		t.Errorf("statuses = %v, want [401 401 429]", got)
+	}
+}
+
+func TestDisableMFALocksAfterWrongCodes(t *testing.T) {
+	setupControllersDB(t)
+	enableTOTPEncryption(t)
+	limitAccountAttempts(t, 2)
+	user := mfaTestUserWithPassword(t, "correct horse battery staple")
+	secret, _ := activateTestUser(t, user.ID)
+
+	disable := func(code string) int {
+		status, _ := runJSONHandler(APIDisableMFA, "POST", "/api/mfa/disable", `{"password":"correct horse battery staple","code":"`+code+`"}`, map[string]string{
+			"Authorization": authHeader(t, user.ID, false),
+		}, nil)
+		return status
+	}
+	got := []int{disable("000000"), disable("000000"), disable(totpCodeFor(t, secret))}
+	if got[0] != 400 || got[1] != 400 || got[2] != 429 {
+		t.Errorf("statuses = %v, want [400 400 429]", got)
+	}
+}
+
+func TestDisableMFACountsWrongPasswordsAgainstTheAccount(t *testing.T) {
+	setupControllersDB(t)
+	enableTOTPEncryption(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 2)
+	user := mfaTestUserWithPassword(t, "correct horse battery staple")
+	activateTestUser(t, user.ID)
+
+	for i := 0; i < 2; i++ {
+		runJSONHandler(APIDisableMFA, "POST", "/api/mfa/disable", `{"password":"wrong","code":"000000"}`, map[string]string{
+			"Authorization": authHeader(t, user.ID, false),
+		}, nil)
+	}
+	if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"correct horse battery staple"}`); code != 429 {
+		t.Errorf("login after wrong passwords on MFA disable = %d, want 429", code)
+	}
+}

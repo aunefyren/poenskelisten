@@ -272,7 +272,19 @@ func APIDisableMFA(context *gin.Context) {
 		return
 	}
 
+	passwordAttempt := beginAttempt(context, passwordAttemptKey(*user.Email), "user "+userID.String())
+	if passwordAttempt == nil {
+		return
+	}
+	defer passwordAttempt.Done()
+	codeAttempt := beginAttempt(context, codeAttemptKey(userID), "user "+userID.String())
+	if codeAttempt == nil {
+		return
+	}
+	defer codeAttempt.Done()
+
 	if err := user.CheckPassword(request.Password); err != nil {
+		passwordAttempt.Failed()
 		logger.Log.Error("Invalid credentials during MFA disable.")
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 		context.Abort()
@@ -287,6 +299,7 @@ func APIDisableMFA(context *gin.Context) {
 		return
 	}
 	if !verified {
+		codeAttempt.Failed()
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Invalid code. Please try again."})
 		context.Abort()
 		return
@@ -318,6 +331,14 @@ func APIValidateMFA(context *gin.Context) {
 		context.Abort()
 		return
 	}
+
+	// A new challenge only costs a password login, so wrong codes are counted
+	// per user, across challenges and client IPs.
+	attempt := beginAttempt(context, codeAttemptKey(userID), "user "+userID.String())
+	if attempt == nil {
+		return
+	}
+	defer attempt.Done()
 
 	user, err := database.GetAllUserInformation(userID)
 	if err != nil {
@@ -352,6 +373,7 @@ func APIValidateMFA(context *gin.Context) {
 		return
 	}
 	if !verified {
+		attempt.Failed()
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid code. Please try again."})
 		context.Abort()
 		return

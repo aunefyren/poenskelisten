@@ -2985,3 +2985,27 @@ func TestRegisterUserStoresTheBrowserLanguage(t *testing.T) {
 		}
 	}
 }
+
+// With a stolen session, the account page is another place to guess the
+// password from, so its wrong passwords share the login's lock.
+func TestUpdateUserCountsWrongPasswordsAgainstTheAccount(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 3)
+	user := newUserWithPassword(t, "CorrectHorse1!")
+	header := map[string]string{"Authorization": authHeader(t, user.ID, false)}
+	update := func(password string) int {
+		code, _, _ := doRequest(UpdateUser, "PUT", "/api/auth/users", `{"email":"`+*user.Email+`","password_original":"`+password+`"}`, header, nil)
+		return code
+	}
+
+	update("WrongPassword!")
+	update("WrongPassword!")
+	postGenerateToken(`{"email":"` + *user.Email + `","password":"WrongPassword!"}`)
+	if code := update("CorrectHorse1!"); code != 429 {
+		t.Errorf("update once locked = %d, want 429", code)
+	}
+	if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"CorrectHorse1!"}`); code != 429 {
+		t.Errorf("login once locked = %d, want 429", code)
+	}
+}

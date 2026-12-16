@@ -128,6 +128,7 @@ You can configure Pønskelisten in **three different ways**:
 | rate_limit_authorize | ratelimitauthorize | ratelimitauthorize | string | Requests per visitor IP to `/oauth/authorize` and `/oauth/consent` (default: `60/1m`) |
 | rate_limit_token | ratelimittoken | ratelimittoken | string | Requests per visitor IP to `/oauth/token` and `/oauth/revoke` (default: `120/1m`). The web app calls `/oauth/token` on every page load |
 | rate_limit_register | ratelimitregister | ratelimitregister | string | App registrations (`/oauth/register`) per visitor IP (default: `10/1h`) |
+| rate_limit_account | ratelimitaccount | ratelimitaccount | string | Wrong passwords and MFA codes per account, from any IP, before its sign-in is locked for the rest of the window (default: `10/15m`). See [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | oidc_enabled | oidcenabled | oidcenabled | bool | Enable OpenID Connect single sign-on |
 | oidc_provider_name | oidcprovidername | oidcprovidername | string | Display name on the SSO login button (e.g. "Authelia") |
 | oidc_issuer_url | oidcissuerurl | oidcissuerurl | string | OIDC issuer URL used for discovery (e.g. https://auth.example.com) |
@@ -364,6 +365,31 @@ route. Each limit tracks up to 100,000 visitors at once. Past that, the limits o
 password and code checks refuse new visitors until older ones expire, while the
 OAuth limits, which every page load goes through, let new visitors through
 without counting them.
+
+Wrong passwords and MFA codes are also counted per account, whatever IP they
+come from, so guesses can't be spread over many addresses. Once an account
+reaches `rate_limit_account` (default `10/15m`), its sign-in is refused with
+`429` until the oldest failure leaves the window, even with the right password.
+An attempt holds its place while it is checked, so sending many at once gets
+no more of them checked than the limit.
+Attempts refused meanwhile aren't counted, and a successful sign-in doesn't
+clear the count: failures expire on their own. Wrong passwords are counted per
+e-mail address typed, whether or not it has an account, so a lock doesn't tell
+which addresses do. The current password asked on the account page and to turn
+MFA off counts towards the same lock. Wrong MFA codes are counted per user. An
+account only signs in under its own address, ignoring case: on MySQL, whose
+default collations also ignore accents, the same address spelt with other
+accents is refused. Up to 100,000 accounts are tracked at once. Past that, new
+ones are let through without being counted until older ones expire, and a
+warning is logged: the per-IP limits still apply to them.
+
+The lock also keeps the real user out. Anyone who knows an address can keep its
+account locked by sending `rate_limit_account` wrong passwords every window,
+though from one IP that soon runs into `rate_limit_login`. Resetting the
+password doesn't lift the lock either, like a successful sign-in doesn't clear
+the count, so a user who resets theirs while locked may still wait out the
+window before signing in. If that matters more to you than slowing down
+guessing, raise the limit or turn it `off`.
 
 Each limit can be changed with its `rate_limit_*` setting, written as
 `<requests>/<duration>` (durations like `30s`, `15m` or `1h`), or `off`. Leave

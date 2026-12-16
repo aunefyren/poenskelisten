@@ -209,6 +209,7 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		"-ratelimitauthorize", "off",
 		"-ratelimittoken", "200/1m",
 		"-ratelimitregister", "5/1h",
+		"-ratelimitaccount", "4/30m",
 		"-oidcenabled", "true",
 		"-oidcprovidername", "Authentik",
 		"-oidcissuerurl", "https://idp.example.com",
@@ -271,6 +272,7 @@ func TestParseFlagsOverridesEveryField(t *testing.T) {
 		RateLimitAuthorize:          "off",
 		RateLimitToken:              "200/1m",
 		RateLimitRegister:           "5/1h",
+		RateLimitAccount:            "4/30m",
 		OIDCEnabled:                 true,
 		OIDCProviderName:            "Authentik",
 		OIDCIssuerURL:               "https://idp.example.com",
@@ -1361,6 +1363,9 @@ func setupRouterTest(t *testing.T) (*gin.Engine, func(userID uuid.UUID, admin bo
 	config.ConfigFile.PoenskelistenExternalURL = "https://wishlist.example.com"
 	config.ConfigFile.OAuthSigningKey = keyPEM
 	config.ConfigFile.OAuthSigningKeyID = kid
+	// The per-IP limits are tested with one e-mail address; the per-account
+	// lock has tests of its own.
+	config.ConfigFile.RateLimitAccount = "off"
 
 	token := func(userID uuid.UUID, admin bool) string {
 		signed, err := auth.GenerateOAuthAccessToken(userID, models.FirstPartyClientID, config.APIResource(), "openid profile email", admin, true)
@@ -1987,6 +1992,31 @@ func TestInitRouterUsesConfiguredRateLimits(t *testing.T) {
 	}
 	if got := firstRefused("/oauth/register", 11); got != 11 {
 		t.Errorf("first refusal on /oauth/register at request %d, want 11 (the default)", got)
+	}
+}
+
+// Wrong passwords for one account add up whichever IP they come from, and
+// rate_limit_account sets how many it takes.
+func TestInitRouterLocksAnAccountAcrossClientIPs(t *testing.T) {
+	setupRouterTest(t)
+	cfg := config.ConfigFile
+	cfg.PoenskelistenTrustedProxies = "192.0.2.0/24"
+	cfg.RateLimitAccount = "3/15m"
+	router := initRouter(cfg)
+
+	limitedAt := 0
+	for i := 1; i <= 5; i++ {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/open/tokens/register", strings.NewReader(`{"email":"someone@example.com","password":"wrong"}`))
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i))
+		router.ServeHTTP(w, req)
+		if w.Code == http.StatusTooManyRequests {
+			limitedAt = i
+			break
+		}
+	}
+	if limitedAt != 4 {
+		t.Errorf("first 429 at request %d, want 4", limitedAt)
 	}
 }
 

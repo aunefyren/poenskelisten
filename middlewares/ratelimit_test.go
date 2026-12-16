@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -371,5 +372,154 @@ func ensureLogger() {
 	if logger.Log == nil {
 		logger.Log = logrus.New()
 		logger.Log.SetOutput(io.Discard)
+	}
+}
+
+// fail makes a failed attempt on key and reports whether it got through.
+func fail(accounts *AccountLimiter, key string) bool {
+	attempt, _, _ := accounts.Begin(key)
+	if attempt == nil {
+		return false
+	}
+	attempt.Failed()
+	attempt.Done()
+	return true
+}
+
+func TestAccountLimiterLocksAfterFailures(t *testing.T) {
+	ensureLogger()
+	accounts := NewAccountLimiter(3, time.Minute)
+	now := fakeClock(accounts.limiter)
+
+	for i := 0; i < 3; i++ {
+		if !fail(accounts, "k") {
+			t.Fatalf("locked after %d failures, want 3", i)
+		}
+		*now = now.Add(time.Second)
+	}
+	attempt, retryAfter, first := accounts.Begin("k")
+	if attempt != nil || retryAfter != time.Minute-3*time.Second || !first {
+		t.Errorf("Begin = %v, %v, %v; want locked until the first failure leaves the window, first refusal", attempt, retryAfter, first)
+	}
+	if !fail(accounts, "other") {
+		t.Error("another account shouldn't be locked")
+	}
+
+	// Attempts refused meanwhile aren't counted, so the lock lifts on time.
+	for i := 0; i < 50; i++ {
+		fail(accounts, "k")
+	}
+	*now = now.Add(retryAfter)
+	if !fail(accounts, "k") {
+		t.Error("the lock should lift once the first failure leaves the window")
+	}
+}
+
+// Attempts in progress hold their place, so however many start at once, no
+// more than the budget get through. One that ends without failing gives its
+// place back without clearing earlier failures.
+func TestAccountLimiterCountsAttemptsInProgress(t *testing.T) {
+	ensureLogger()
+	accounts := NewAccountLimiter(3, time.Minute)
+	fail(accounts, "k")
+
+	var started []*AccountAttempt
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if attempt, _, _ := accounts.Begin("k"); attempt != nil {
+				mu.Lock()
+				started = append(started, attempt)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(started) != 2 {
+		t.Fatalf("%d attempts started, want 2 with one failure out of 3", len(started))
+	}
+	if attempt, retryAfter, _ := accounts.Begin("k"); attempt != nil || retryAfter != time.Second {
+		t.Errorf("Begin = %v, %v; want refused for a second while attempts are in progress", attempt, retryAfter)
+	}
+
+	started[0].Done()
+	started[0].Done()
+	started[1].Failed()
+	started[1].Done()
+	if !fail(accounts, "k") {
+		t.Fatal("an attempt that succeeded should give its place back")
+	}
+	if attempt, _, _ := accounts.Begin("k"); attempt != nil {
+		t.Error("an attempt that succeeded shouldn't clear the failures")
+	}
+}
+
+// A sweep keeps an account with an attempt in progress, which would otherwise
+// lose its place.
+func TestAccountLimiterSweepKeepsAttemptsInProgress(t *testing.T) {
+	accounts := NewAccountLimiter(1, time.Minute)
+	now := fakeClock(accounts.limiter)
+	attempt, _, _ := accounts.Begin("k")
+
+	*now = now.Add(2 * time.Minute)
+	if other, _, _ := accounts.Begin("k"); other != nil {
+		t.Error("a sweep let a second attempt through")
+	}
+	attempt.Failed()
+}
+
+func TestAccountLimiterOff(t *testing.T) {
+	accounts := NewAccountLimiter(0, time.Minute)
+	for i := 0; i < 20; i++ {
+		if !fail(accounts, "k") {
+			t.Fatal("a limit of 0 should never lock")
+		}
+	}
+}
+
+// The per-IP limits in front of the login already refuse new clients when
+// full; this one, which far fewer clients can fill with made-up addresses,
+// lets new accounts through uncounted instead, and logs it.
+func TestAccountLimiterLetsUntrackedAccountsThroughWhenFull(t *testing.T) {
+	ensureLogger()
+	hook := test.NewLocal(logger.Log)
+	t.Cleanup(hook.Reset)
+	accounts := NewAccountLimiter(1, time.Minute)
+	now := fakeClock(accounts.limiter)
+	for i := 0; i < maxTrackedClients; i++ {
+		accounts.limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
+	}
+
+	*now = now.Add(2 * time.Second)
+	if !fail(accounts, "new") || !fail(accounts, "new") {
+		t.Error("an account the limiter can't count should be let through while it's full")
+	}
+	if fail(accounts, "0") {
+		t.Error("a tracked account should keep its lock while the limiter is full")
+	}
+	if len(accounts.limiter.clients) != maxTrackedClients {
+		t.Errorf("tracking %d accounts, want %d", len(accounts.limiter.clients), maxTrackedClients)
+	}
+	if entry := hook.LastEntry(); entry == nil || !strings.Contains(entry.Message, "letting new ones through untracked") {
+		t.Errorf("last log entry = %v, want a warning that new accounts go untracked", entry)
+	}
+}
+
+func TestRefuseLockedAccountAnswersLikeRateLimitAPI(t *testing.T) {
+	ctx, locked := rateLimitTestRecorder()
+	RefuseLockedAccount(ctx, 90*time.Second+time.Millisecond)
+	if locked.Code != 429 || locked.Header().Get("Retry-After") != "91" || !ctx.IsAborted() {
+		t.Errorf("got %d, Retry-After %q, aborted %v; want 429, 91, aborted", locked.Code, locked.Header().Get("Retry-After"), ctx.IsAborted())
+	}
+
+	handler := RateLimitAPI(1, time.Minute)
+	handler(rateLimitTestContext())
+	limitedCtx, limited := rateLimitTestRecorder()
+	handler(limitedCtx)
+	if limited.Code != 429 || locked.Body.String() != limited.Body.String() {
+		t.Errorf("body %q, want RateLimitAPI's %q", locked.Body.String(), limited.Body.String())
 	}
 }
