@@ -253,6 +253,10 @@ type WishClaimPlanRequest struct {
 	Note              *string  `json:"note" sanitize:"trim,text"`
 	Contribution      *float64 `json:"contribution"`
 	ClearContribution bool     `json:"clear_contribution"`
+	// Quantity and OpenToJoin change the claim itself, as only its
+	// organizer may.
+	Quantity   *int  `json:"quantity"`
+	OpenToJoin *bool `json:"open_to_join"`
 }
 
 // ClaimOverviewObject is one of the caller's claims as the "My claims" page
@@ -289,4 +293,9 @@ type WishClaimCreationRequest struct {
 	Quantity   int        `json:"quantity"`
 	ClaimID    *uuid.UUID `json:"claim_id"`
 	OpenToJoin *bool      `json:"open_to_join"`
+	// Note and Contribution start the plan of a new claim, and Contribution
+	// sets what the caller pays when joining one; the claim's note is its
+	// own.
+	Note         *string  `json:"note" sanitize:"trim,text"`
+	Contribution *float64 `json:"contribution"`
 }

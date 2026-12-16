@@ -40,7 +40,7 @@ func sharedClaimSetup(t *testing.T) (wish models.Wish, organizer, partner models
 	if err := UpdateWishClaim(wish.ID, organizer.ID, nil, &open); err != nil {
 		t.Fatalf("failed to open the claim: %v", err)
 	}
-	if err := JoinWishClaim(wish.ID, claimID, partner.ID); err != nil {
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID, nil); err != nil {
 		t.Fatalf("failed to join the claim: %v", err)
 	}
 	return
@@ -256,5 +256,71 @@ func TestGetLiveClaimOfUser(t *testing.T) {
 	}
 	if claim, err := GetLiveClaimOfUser(wish.ID, createTestUser(t).ID); err != nil || claim != nil {
 		t.Errorf("stranger's claim = (%v, %v), want none", claim, err)
+	}
+}
+
+// "Your claim" saves a claim's settings and its plan in one change: only
+// its organizer may change the settings, and a change that can't be made
+// saves nothing.
+func TestUpdateWishClaimPlanClaimSettings(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	setWishQuantity(t, wish.ID, 3)
+
+	closed := false
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Quantity: intPtr(2), OpenToJoin: &closed, Note: stringPtr("Two sets")}); err != nil {
+		t.Fatalf("UpdateWishClaimPlan: %v", err)
+	}
+	var claim models.WishClaim
+	if err := Instance.Where("id = ?", claimID).First(&claim).Error; err != nil {
+		t.Fatal(err)
+	}
+	if claim.Quantity != 2 || claim.OpenToJoin || claim.Note != "Two sets" {
+		t.Errorf("claim = %d units, open %v, note %q; want 2, closed, the note", claim.Quantity, claim.OpenToJoin, claim.Note)
+	}
+
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{OpenToJoin: &closed, Note: stringPtr("Joiner")}); !errors.Is(err, ErrNotWishClaimOrganizer) {
+		t.Errorf("joiner changing the settings = %v, want ErrNotWishClaimOrganizer", err)
+	}
+	err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Quantity: intPtr(4), Note: stringPtr("Too many")})
+	var unavailable *UnitsUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Available != 3 {
+		t.Errorf("asking for 4 of 3 = %v, want a UnitsUnavailableError with 3 available", err)
+	}
+	if plan, err := GetWishClaimPlan(claimID); err != nil || plan.Note != "Two sets" {
+		t.Errorf("note after the refused changes = %q (%v), want it unchanged", plan.Note, err)
+	}
+}
+
+// Claiming and joining can set what the caller pays, and claiming can start
+// the note and open the claim to others.
+func TestClaimAndJoinStartThePlan(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	organizer := createTestUser(t)
+	partner := createTestUser(t)
+	wishlist := createTestWishlist(t, owner.ID)
+	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Bike")
+
+	claim := models.WishClaim{WishID: wish.ID, UserID: organizer.ID, Quantity: 1, OpenToJoin: true, Note: "Red one"}
+	claim.ID = uuid.New()
+	if _, err := CreateWishClaimInDB(claim, floatPtr(300)); err != nil {
+		t.Fatalf("CreateWishClaimInDB: %v", err)
+	}
+	if err := JoinWishClaim(wish.ID, claim.ID, partner.ID, floatPtr(200)); err != nil {
+		t.Fatalf("JoinWishClaim: %v", err)
+	}
+
+	plan, err := GetWishClaimPlan(claim.ID)
+	if err != nil {
+		t.Fatalf("GetWishClaimPlan: %v", err)
+	}
+	if plan.Note != "Red one" || plan.Progress != models.WishClaimPlanned {
+		t.Errorf("plan = %+v, want planned with the note", plan)
+	}
+	for userID, want := range map[uuid.UUID]float64{organizer.ID: 300, partner.ID: 200} {
+		if amount := plan.Contributions[userID]; amount == nil || *amount != want {
+			t.Errorf("amount of %v = %v, want %v", userID, amount, want)
+		}
 	}
 }

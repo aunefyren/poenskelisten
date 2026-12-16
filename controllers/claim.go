@@ -155,6 +155,56 @@ func sharesWishlist(userID uuid.UUID, otherID uuid.UUID, wishlists []models.Wish
 	return false, nil
 }
 
+// validClaimPlan reports whether a claim's note and the caller's share, as a
+// request sets them (nil when it leaves one out), are ones a plan can hold.
+// When not, it has answered with a 400 naming the field.
+func validClaimPlan(context *gin.Context, note *string, contribution *float64) bool {
+	if note != nil && utf8.RuneCountInString(*note) > maxClaimNoteLength {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "The note can be at most 1000 characters long.", "field": "note"})
+		context.Abort()
+		return false
+	} else if contribution != nil && (math.IsNaN(*contribution) || *contribution < 0 || *contribution > maxClaimContribution) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Your share must be zero or more.", "field": "contribution"})
+		context.Abort()
+		return false
+	}
+	return true
+}
+
+// GetMyClaim returns the caller's claim of a wish with its plan, as the "My
+// claims" page lists it (GET /wishes/:wish_id/claim), for the dialog that
+// shows and changes it from any page.
+func GetMyClaim(context *gin.Context) {
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishID, err := utilities.ParseID(context.Param("wish_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wish ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wish ID."})
+		context.Abort()
+		return
+	}
+
+	overview, err := claimOverviewForWish(userID, wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get your claim."})
+		context.Abort()
+		return
+	} else if overview == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+		context.Abort()
+		return
+	}
+	context.JSON(http.StatusOK, gin.H{"message": "Claim retrieved.", "claim": overview})
+}
+
 // claimOccasionPassed reports whether a claim's wishlist is past its date,
 // so the "My claims" page lists it after the coming ones.
 func claimOccasionPassed(wishlist models.ClaimWishlistObject, now time.Time) bool {
@@ -241,7 +291,7 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		return
 	}
 
-	if request.Progress == nil && request.Note == nil && request.Contribution == nil && !request.ClearContribution {
+	if request.Progress == nil && request.Note == nil && request.Contribution == nil && !request.ClearContribution && request.Quantity == nil && request.OpenToJoin == nil {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Nothing to change on the plan."})
 		context.Abort()
 		return
@@ -249,17 +299,15 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "The progress must be planned, bought or given.", "field": "progress"})
 		context.Abort()
 		return
-	} else if request.Note != nil && utf8.RuneCountInString(*request.Note) > maxClaimNoteLength {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "The note can be at most 1000 characters long.", "field": "note"})
-		context.Abort()
-		return
 	} else if request.Contribution != nil && request.ClearContribution {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Either set or clear your share, not both.", "field": "contribution"})
 		context.Abort()
 		return
-	} else if request.Contribution != nil && (math.IsNaN(*request.Contribution) || *request.Contribution < 0 || *request.Contribution > maxClaimContribution) {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Your share must be zero or more.", "field": "contribution"})
+	} else if request.Quantity != nil && !ValidWishQuantity(*request.Quantity) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": wishQuantityError(context), "field": "quantity"})
 		context.Abort()
+		return
+	} else if !validClaimPlan(context, request.Note, request.Contribution) {
 		return
 	}
 
@@ -298,9 +346,19 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		Note:              request.Note,
 		Contribution:      request.Contribution,
 		ClearContribution: request.ClearContribution,
+		Quantity:          request.Quantity,
+		OpenToJoin:        request.OpenToJoin,
 	})
 	if errors.Is(err, database.ErrWishClaimNotFound) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrNotWishClaimOrganizer) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change it."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(context, err), "field": "quantity"})
 		context.Abort()
 		return
 	} else if err != nil {

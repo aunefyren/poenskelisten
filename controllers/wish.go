@@ -1778,7 +1778,7 @@ func IsValidWishURL(rawURL string) bool {
 // wishlist_id, the answer lists that list's wishes.
 func RegisterWishClaim(context *gin.Context) {
 	userID, wishID, wishClaimRequest, wishlistObject, ok := checkClaimRequest(context)
-	if !ok {
+	if !ok || !validClaimPlan(context, wishClaimRequest.Note, wishClaimRequest.Contribution) {
 		return
 	}
 
@@ -1787,11 +1787,15 @@ func RegisterWishClaim(context *gin.Context) {
 	wishClaim.WishID = wishID
 	wishClaim.Quantity = max(wishClaimRequest.Quantity, 1)
 	wishClaim.WishlistID = &wishlistObject.ID
+	wishClaim.OpenToJoin = wishClaimRequest.OpenToJoin != nil && *wishClaimRequest.OpenToJoin
+	if wishClaimRequest.Note != nil {
+		wishClaim.Note = *wishClaimRequest.Note
+	}
 	wishClaim.ID = uuid.New()
 
 	// Whether enough units are free is only known under the claim's lock, so
 	// the claim is simply attempted.
-	_, err := database.CreateWishClaimInDB(wishClaim)
+	_, err := database.CreateWishClaimInDB(wishClaim, wishClaimRequest.Contribution)
 	if errors.Is(err, database.ErrAlreadyOnWishClaim) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You have already claimed this wish."})
 		context.Abort()
@@ -1871,9 +1875,11 @@ func JoinWishClaim(context *gin.Context) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Choose the claim to join."})
 		context.Abort()
 		return
+	} else if !validClaimPlan(context, nil, wishClaimRequest.Contribution) {
+		return
 	}
 
-	err := database.JoinWishClaim(wishID, *wishClaimRequest.ClaimID, userID)
+	err := database.JoinWishClaim(wishID, *wishClaimRequest.ClaimID, userID, wishClaimRequest.Contribution)
 	if errors.Is(err, database.ErrAlreadyOnWishClaim) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You are already on a claim of this wish."})
 		context.Abort()

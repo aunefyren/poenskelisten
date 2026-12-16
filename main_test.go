@@ -1383,7 +1383,7 @@ func TestRoutesRefuseNilID(t *testing.T) {
 	createRouterRecord(t, &share)
 	claim := models.WishClaim{WishID: otherWish.ID, UserID: claimer.ID}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatal(err)
 	}
 	collaborator := models.WishlistCollaborator{WishlistID: otherList.ID, UserID: claimer.ID, Enabled: true}
@@ -1695,7 +1695,7 @@ func TestFrontendEscapesUserText(t *testing.T) {
 	markupAssignment := regexp.MustCompile(`\b(html\w*|\w*HTML|innerHTML)\s*\+?=[^=]`)
 	// Quoted text is markup or a translation, never a field read.
 	stringLiteral := regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
-	escapingHelpers := []string{"escapeHTML(", "pickerDatalistsHTML(", "categorySectionHTML("}
+	escapingHelpers := []string{"escapeHTML(", "pickerDatalistsHTML(", "categorySectionHTML(", "claimNoteHTML(", "claimIconButtonHTML("}
 	escaped := func(code string) bool {
 		for _, helper := range escapingHelpers {
 			if strings.Contains(code, helper) {
@@ -2255,7 +2255,7 @@ func TestResponsesShowOtherUsersOnlyByName(t *testing.T) {
 	createRouterWish(t, wish)
 	claim := models.WishClaim{WishID: wish.ID, UserID: dave.ID}
 	claim.ID = uuid.New()
-	if _, err := database.CreateWishClaimInDB(claim); err != nil {
+	if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatal(err)
 	}
 	own := models.Wishlist{Name: "Erin list", Enabled: true, OwnerID: erin.ID, Date: &now}

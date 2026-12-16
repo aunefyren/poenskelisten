@@ -1255,23 +1255,41 @@ button.claim-plan-button:focus-visible {
 }
 
 .claims-past > summary:focus-visible,
-.claim-plan-link a:focus-visible,
 .claim-occasion-title a:focus-visible {
   outline: 0.15em solid var(--mediumblue);
   outline-offset: 0.15em;
 }
 
-.claim-plan-link {
-  margin-top: 1em;
-}
-
-.claim-plan-link a {
-  color: var(--darkblue);
-}
-
-.claim-plan-intro {
+.claim-dialog-intro {
   margin: 0 0.5em 0.5em 0.5em;
   width: auto;
+}
+
+/* A checkbox and its label on one line, left-aligned like the form's other
+   labels. */
+.form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  align-self: stretch;
+  margin: 1em 0.5em 0 0.5em;
+}
+
+.form-check input[type=checkbox] {
+  margin: 0;
+}
+
+/* Unclaiming or leaving ends the claim, so it sits apart from the form that
+   changes it, under a rule. */
+.claim-dialog-leave {
+  display: flex;
+  justify-content: center;
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 1em;
+  padding-top: 0.5em;
+  border-top: 0.05em solid var(--darkblue);
 }
 
 /* Progress as a track of three ordered steps: the steps reached fill
@@ -1551,33 +1569,6 @@ label {
   width: 100%;
   width: -webkit-fill-available;
   width: -moz-available;
-}
-
-.blue-label {
-  background-color: var(--lightblue);
-  padding: 0.25em 0.75em;
-  width:min-content;
-  height: min-content;
-  border-radius: 1em;
-  color: var(--white);
-  margin: 0 1em;
-  white-space: nowrap;
-  font-size: 1.1rem;
-  border: 0.15em solid var(--mediumblue);
-}
-
-.labels {
-  width: 100%;
-  width: -webkit-fill-available;
-  width: -moz-available;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-content: center;
-  justify-content: center;
-  align-items: center;
-  box-sizing: border-box;
-  margin: 2em 0;
 }
 
 .loading-icon-wrapper {
@@ -1865,85 +1856,118 @@ textarea {
   padding: 0 0.5em;
 }
 
-.wishlist-minimal {
-  width: max-content;
-  max-width: 80%;
-  padding: 0.25em 0.75em;
-  margin: 0.25em 0.5em;
-  background-color: var(--eggshell);
+/* The front page's introduction: a short welcome, the shortcuts, and two
+   parallel lists, recently updated wishlists and gifts to buy, built from
+   one row: an icon, a name, whose it is or who it's for, and a fact pill. */
+.front-welcome {
+  max-width: 36em;
+  margin: 1em auto 0 auto;
+}
+
+.front-shortcuts {
   display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  justify-content: space-between;
-  align-items: center;
-  align-content: center;
-  border: 0.15em solid var(--darkblue);
-  border-radius: 1em;
-  box-sizing: inherit;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  margin: 2em 0;
 }
 
-/* The front page's quick links and gifts to buy are real links, set like
-   the chips they were. */
-a.blue-label, a.wishlist-minimal {
-  color: var(--white);
-  text-decoration: none;
+.front-lists {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2em;
 }
 
-a.wishlist-minimal {
-  color: var(--black);
+.front-list {
+  flex: 1 1 18em;
+  max-width: 26em;
+  min-width: 0;
 }
 
-a.blue-label:focus-visible, a.wishlist-minimal:focus-visible, .claims-minimal-more a:focus-visible {
-  outline: 0.15em solid var(--mediumblue);
-  outline-offset: 0.15em;
+.front-list[hidden] {
+  display: none;
 }
 
-/* A gift to buy on the front page: the wish, who it's for under it, and how
-   far it has got. */
-.claim-minimal {
+h2.front-list-title {
+  margin: 0 0 0.5em 0;
+  font-weight: 300;
+}
+
+.front-list-rows {
+  display: flex;
+  flex-direction: column;
   gap: 0.5em;
 }
 
-.claim-minimal-text {
+.front-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.5em 0.75em;
+  border: 0.15em solid var(--darkblue);
+  border-radius: 1em;
+  background-color: var(--eggshell);
+  color: var(--black);
+  text-align: left;
+  text-decoration: none;
+}
+
+.front-row > .icon-img {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.front-row-text {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
-  text-align: left;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
-.claim-minimal-for {
+.front-row-detail {
   color: var(--mediumblue);
   font-size: 0.85rem;
 }
 
-.claim-minimal .claim-progress {
+.front-row > .wish-price, .front-row > .claim-progress {
+  margin: 0;
   flex-shrink: 0;
 }
 
-#claims-front-page {
-  margin-top: 1em;
+/* A shortcut is the same row, compact: an icon and where it goes. */
+.front-row.front-shortcut {
+  padding: 0.35em 0.9em 0.35em 0.6em;
 }
 
-.claims-minimal-more {
+@media (hover: hover) {
+  .front-row:hover {
+    background-color: var(--white);
+  }
+}
+
+.front-row:focus-visible, .front-list-more a:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+.front-list-more {
   margin: 0.5em 0 0 0;
   font-size: 0.85rem;
 }
 
-.claims-minimal-more a {
+.front-list-more a {
   color: var(--darkblue);
 }
 
-.wishlists-minimal {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  align-content: center;
-  overflow: hidden;
-  box-sizing: content-box;
+@media (pointer: coarse) {
+  .front-row.front-shortcut {
+    min-height: 2.5em;
+    box-sizing: border-box;
+  }
 }
 
 #front-page {

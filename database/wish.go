@@ -677,7 +677,7 @@ func unclaimedUnits(tx *gorm.DB, wishID uuid.UUID) (int, error) {
 // and with ErrWishAlreadyClaimed when too few units are left. Both are
 // checked under lockWishClaims, so two claims sent at once can't both take
 // the last unit.
-func CreateWishClaimInDB(wishClaimDB models.WishClaim) (models.WishClaim, error) {
+func CreateWishClaimInDB(wishClaimDB models.WishClaim, contribution *float64) (models.WishClaim, error) {
 	wishClaimDB.Quantity = max(wishClaimDB.Quantity, 1)
 	wishClaimDB.State = models.WishClaimActive
 	wishClaimDB.Enabled = true
@@ -703,7 +703,7 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim) (models.WishClaim, error)
 		} else if record.RowsAffected != 1 {
 			return errors.New("WishClaim not added to database.")
 		}
-		participant := models.WishClaimParticipant{ClaimID: wishClaimDB.ID, UserID: wishClaimDB.UserID}
+		participant := models.WishClaimParticipant{ClaimID: wishClaimDB.ID, UserID: wishClaimDB.UserID, Contribution: contribution}
 		participant.ID = uuid.New()
 		return tx.Create(&participant).Error
 	})
@@ -736,14 +736,9 @@ func UpdateWishClaim(wishID uuid.UUID, userID uuid.UUID, quantity *int, openToJo
 
 		changes := map[string]interface{}{}
 		if quantity != nil {
-			units := max(*quantity, 1)
-			if units > claim.Quantity {
-				left, err := unclaimedUnits(tx, wishID)
-				if err != nil {
-					return err
-				} else if units-claim.Quantity > left {
-					return &UnitsUnavailableError{Available: claim.Quantity + max(left, 0)}
-				}
+			units, err := claimUnitsChange(tx, wishID, *claim, *quantity)
+			if err != nil {
+				return err
 			}
 			changes["quantity"] = units
 		}
@@ -766,7 +761,7 @@ func UpdateWishClaim(wishID uuid.UUID, userID uuid.UUID, quantity *int, openToJo
 // ErrJoinedClaimNotFound when claimID isn't a live claim of the wish, and
 // with ErrWishClaimNotOpen when it is closed. Whether the user may claim the
 // wish at all is for the caller to check.
-func JoinWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID) error {
+func JoinWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID, contribution *float64) error {
 	return Instance.Transaction(func(tx *gorm.DB) error {
 		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
 			return ErrJoinedClaimNotFound
@@ -793,7 +788,7 @@ func JoinWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID) error 
 			return ErrWishClaimNotOpen
 		}
 
-		participant := models.WishClaimParticipant{ClaimID: claim.ID, UserID: userID}
+		participant := models.WishClaimParticipant{ClaimID: claim.ID, UserID: userID, Contribution: contribution}
 		participant.ID = uuid.New()
 		return tx.Create(&participant).Error
 	})

@@ -214,6 +214,9 @@ func TestUpdateWishClaimPlanRefusesBadRequests(t *testing.T) {
 		{"negative share", `{"contribution":-1}`, "contribution"},
 		{"huge share", `{"contribution":1e12}`, "contribution"},
 		{"set and clear", `{"contribution":1,"clear_contribution":true}`, "contribution"},
+		{"no units", `{"quantity":0}`, "quantity"},
+		{"too many units", `{"quantity":1000}`, "quantity"},
+		{"more units than are left", `{"quantity":2}`, "quantity"},
 		{"bad JSON", `{`, ""},
 	}
 	for _, c := range cases {
@@ -269,6 +272,7 @@ func TestClaimEndpointsFailOnDatabaseErrors(t *testing.T) {
 		{"listing the claims", "query", "wish_claims", 0, GetMyClaims, "GET", ""},
 		{"reading a plan", "query", "wish_claim_participants", 1, GetMyClaims, "GET", ""},
 		{"saving a plan", "update", "wish_claims", 0, UpdateWishClaimPlan, "PATCH", `{"progress":"given"}`},
+		{"reading your claim", "query", "wish_claims", 0, GetMyClaim, "GET", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -371,6 +375,7 @@ func TestClaimEndpointsRefuseAMissingToken(t *testing.T) {
 		body    string
 	}{
 		{"listing", GetMyClaims, ""},
+		{"reading one", GetMyClaim, ""},
 		{"planning", UpdateWishClaimPlan, `{"progress":"bought"}`},
 	}
 	for _, c := range cases {
@@ -390,6 +395,7 @@ func TestClaimEndpointsFailWhenTheWishlistsCantBeRead(t *testing.T) {
 		body    string
 	}{
 		{"listing", GetMyClaims, ""},
+		{"reading one", GetMyClaim, ""},
 		{"planning", UpdateWishClaimPlan, `{"progress":"bought"}`},
 	}
 	for _, c := range cases {
@@ -498,5 +504,149 @@ func TestGetMyClaimsNamesCoBuyersWhoShareAnyList(t *testing.T) {
 		if strings.Contains(string(encoded), f.memberB.ID.String()) {
 			t.Errorf("list A's page names member B: %s", encoded)
 		}
+	}
+}
+
+func getMyClaim(t *testing.T, wishID, userID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishTestSend(t, wishTestReq{
+		handler: GetMyClaim,
+		method:  "GET",
+		path:    "/api/auth/wishes/" + wishID.String() + "/claim",
+		params:  gin.Params{{Key: "wish_id", Value: wishID.String()}},
+	}, authHeader(t, userID, false))
+}
+
+func TestGetMyClaim(t *testing.T) {
+	setupControllersDB(t)
+	owner, claimant, _, wish := claimSetup(t)
+
+	// Nobody has claimed it, and its owner never may: both get one answer.
+	for _, userID := range []uuid.UUID{claimant.ID, owner.ID} {
+		if w := getMyClaim(t, wish.ID, userID); w.Code != 400 {
+			t.Errorf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+		}
+	}
+
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	w := getMyClaim(t, wish.ID, claimant.ID)
+	if w.Code != 200 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Claim models.ClaimOverviewObject `json:"claim"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to parse the answer: %v", err)
+	}
+	if body.Claim.Wish.ID != wish.ID || ownClaim(t, body.Claim).Plan.Progress != models.WishClaimPlanned {
+		t.Errorf("claim = %+v, want the wish with a planned claim", body.Claim)
+	}
+
+	w, ctx := wishCtx("GET", "/", "")
+	ctx.Params = gin.Params{{Key: "wish_id", Value: "not-an-id"}}
+	ctx.Request.Header.Set("Authorization", authHeader(t, claimant.ID, false))
+	GetMyClaim(ctx)
+	if w.Code != 400 {
+		t.Errorf("bad wish ID: status = %d, want 400", w.Code)
+	}
+}
+
+// The organizer changes how many units the claim covers and whether others
+// can chip in through the plan, as "Your claim" saves them; anyone else on
+// it can't.
+func TestUpdateWishClaimPlanChangesTheClaimsSettings(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	setWishQuantityForTest(t, f.wish.ID, 3)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+	joinClaimForTest(t, f.wish.ID, f.memberB.ID)
+
+	w := patchPlan(t, f.wish.ID, f.memberA.ID, `{"quantity":2,"open_to_join":true}`)
+	if w.Code != 200 {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	claim := ownClaim(t, getMyClaims(t, f.memberA.ID)[0])
+	if claim.Quantity != 2 || !claim.OpenToJoin {
+		t.Errorf("claim = %d units, open %v; want 2 and open", claim.Quantity, claim.OpenToJoin)
+	}
+
+	w = patchPlan(t, f.wish.ID, f.memberB.ID, `{"open_to_join":false}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "organizes") {
+		t.Errorf("joiner: status = %d, want 400 naming the organizer; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// Claiming can open the claim to others and start its plan, and chipping in
+// can set what the caller pays.
+func TestClaimAndJoinStartThePlan(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	showListToUser(t, f.listA, f.memberB.ID)
+	send := func(handler gin.HandlerFunc, userID uuid.UUID, body string) *httptest.ResponseRecorder {
+		return wishTestSend(t, wishTestReq{
+			handler: handler,
+			method:  "POST",
+			path:    "/",
+			body:    body,
+			params:  gin.Params{{Key: "wish_id", Value: f.wish.ID.String()}},
+		}, authHeader(t, userID, false))
+	}
+
+	w := send(RegisterWishClaim, f.memberA.ID, `{"wishlist_id":"`+f.listA.ID.String()+`","open_to_join":true,"note":" Red one ","contribution":300}`)
+	if w.Code != 201 {
+		t.Fatalf("claim: status = %d; body=%s", w.Code, w.Body.String())
+	}
+	claim := ownClaim(t, getMyClaims(t, f.memberA.ID)[0])
+	if !claim.OpenToJoin || claim.Plan.Note != "Red one" {
+		t.Errorf("claim = open %v, note %q; want open with the trimmed note", claim.OpenToJoin, claim.Plan.Note)
+	}
+
+	w = send(JoinWishClaim, f.memberB.ID, `{"wishlist_id":"`+f.listA.ID.String()+`","claim_id":"`+claim.ID.String()+`","contribution":200}`)
+	if w.Code != 201 {
+		t.Fatalf("join: status = %d; body=%s", w.Code, w.Body.String())
+	}
+	amounts := map[uuid.UUID]float64{}
+	for _, person := range ownClaim(t, getMyClaims(t, f.memberB.ID)[0]).Plan.Contributions {
+		if person.Amount != nil {
+			amounts[person.User.ID] = *person.Amount
+		}
+	}
+	if amounts[f.memberA.ID] != 300 || amounts[f.memberB.ID] != 200 {
+		t.Errorf("amounts = %v, want 300 from member A and 200 from member B", amounts)
+	}
+}
+
+// A claim or a join whose plan can't be held is refused before anything is
+// saved.
+func TestClaimAndJoinRefuseABadPlan(t *testing.T) {
+	cases := []struct {
+		name, body, field string
+		join              bool
+	}{
+		{"claim with a negative share", `"contribution":-5}`, "contribution", false},
+		{"claim with a long note", `"note":"` + strings.Repeat("a", maxClaimNoteLength+1) + `"}`, "note", false},
+		{"join with a negative share", `"claim_id":"00000000-0000-0000-0000-00000000000a","contribution":-5}`, "contribution", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setupControllersDB(t)
+			_, claimant, wishlist, wish := claimSetup(t)
+			handler := RegisterWishClaim
+			if c.join {
+				handler = JoinWishClaim
+			}
+			body := `{"wishlist_id":"` + wishlist.ID.String() + `",` + c.body
+			w := wishTestSend(t, wishTestReq{handler: handler, method: "POST", path: "/", body: body, params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}}}, authHeader(t, claimant.ID, false))
+			if w.Code != 400 {
+				t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+			}
+			if field, _ := parseWishBody(t, w)["field"].(string); field != c.field {
+				t.Errorf("field = %q, want %q", field, c.field)
+			}
+			if claims, _ := database.GetWishClaimFromWish(wish.ID); len(claims) != 0 {
+				t.Errorf("claims = %+v, want none", claims)
+			}
+		})
 	}
 }

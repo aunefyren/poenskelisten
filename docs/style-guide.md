@@ -211,17 +211,22 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   surface, used for a page's own details above its list.
 - **Claim card** (`.wish-wrapper.claim-card`, on "My claims"): a wish card
   with the claim's progress pill in the date's place, a "Plan this gift" card
-  button among its actions, and under its row who
+  button (opening "Your claim") among its actions, and under its row who
   is buying it (0.85rem `--mediumblue`) and the shared note. Claims are grouped
   in sections, one per wishlist (the one the claim was made through, while
   you can see it), under a plain centered heading (the
   wishlist's name as a 1.25rem section title, then who it's for and its date),
   not under another outlined box, which would read as one more card. Past
   occasions fold away in a `<details>` below the coming ones.
-- **Minimal chip** (`.wishlist-minimal`, on the front page): a quick link to
-  one item, as an `<a>` with an icon, its name, and at most one line of
-  0.85rem `--mediumblue` secondary text and one pill. "Gifts to buy" lists up
-  to five claims still to buy this way, each opening its plan.
+- **Front row** (`a.front-row`, on the front page): a link to one item, the
+  same in every list there: an icon, its name in body text with one line of
+  0.85rem `--mediumblue` secondary text under it (whose it is, or who it's
+  for), and at most one pill on the right (a date, or a claim's progress). Rows
+  are left-aligned and fill their column; "Recently updated wishlists" and
+  "Gifts to buy" (up to five claims still to buy, each opening its plan) sit
+  side by side from 18em a column, stacking on phones, and a list with nothing
+  in it is hidden rather than empty. The shortcuts above them are the same row,
+  compact, with an icon and a label only.
 - **List row** (`.invitation-object`, in an `.invite-list` that scrolls inside
   its module): one item of an admin list. A row that opens the item's details
   is a single `button.invitation-object` with a `title`, laid out as avatar,
@@ -261,6 +266,17 @@ focus to the control that opened it. `toggleModal` does all of this, so a new
 dialog only needs to go through it. Use `confirm()` only to confirm a
 destructive action ("Remove the image from this wish?"), not to confirm a
 save.
+
+A dialog about one thing that can also end it (unclaiming a gift) puts that
+destructive button last, under a 0.05em `--darkblue` rule below the form's
+Cancel (`.claim-dialog-leave`), so it never reads as the form's own submit.
+
+**Claim dialogs** (`web/js/claimFunctions.js`, shared by the wishlist page and
+My claims): claiming, chipping in and "Your claim" are dialogs built from the
+same fields, in this order: how many and "Others can chip in" (only for a new
+claim or its organizer), the progress track, the shared note, then your share,
+with "Who pays what" under it. "Your claim" is the one place a claim is
+changed, from either page, and saves the claim and its plan in one request.
 
 ### Alerts
 
@@ -314,6 +330,10 @@ Keep state transitions at 0.3s or less, and disable new animations under
 - A claim's progress is **planned**, **bought** or **given**; what one person
   pays toward a shared claim is their **share**. The page that lists your
   claims is **My claims**.
+- You **claim** a gift, **chip in** on someone's open claim, and **unclaim**
+  (the organizer) or **leave this claim** (anyone else). The dialog for a claim
+  you're on is **Your claim**; a claim icon's name says what it opens ("Your
+  claim: You are buying 2 of 3.", "Chip in: …", "Claim this gift").
 
 ## Checking UI work
 
@@ -347,7 +367,7 @@ you're already working on that code, or in a PR of its own.
 | `.btn`, `.form-control`, `.container` breakpoints, `.chat_modul_right`, `table` | Bootstrap leftovers and unused rules | Delete when unused |
 | `.modal-content` rule (`max-width: 700px`) | Targets a class that doesn't exist | Use the modal breakpoint above |
 | `.close` and modal zoom | 40px/15px sizes; zoom runs under reduced motion | `em` sizes; disable the zoom under `prefers-reduced-motion` |
-| `.profile-icon`, `.clickable`, wishlist and group card actions | Clickable `<div>`s and `<img>`s, named only by `title` | `<button type="button">` with an accessible name |
+| `.profile-icon`, `.clickable`, wishlist and group card actions (a wish card's claim icons are buttons) | Clickable `<div>`s and `<img>`s, named only by `title` | `<button type="button">` with an accessible name |
 | Whole app | No `:focus-visible` styles | Add the focus rule above |
 | Wish (until #197), login and account forms | Placeholder-only, centered, several steps, errors close the modal | Move to the form rules above |
 | Wishlist and group forms (their name step until #212) | Several steps; the steps after the name have no title, field labels or Cancel, and editing a wishlist still asks `confirm()` before saving | Move to one screen with the form rules above |

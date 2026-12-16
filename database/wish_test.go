@@ -104,7 +104,7 @@ func TestGetWishesFromWishlistRequiresEnabledOwner(t *testing.T) {
 func claimWish(wishID, userID uuid.UUID, units int) error {
 	claim := models.WishClaim{WishID: wishID, UserID: userID, Quantity: units}
 	claim.ID = uuid.New()
-	_, err := CreateWishClaimInDB(claim)
+	_, err := CreateWishClaimInDB(claim, nil)
 	return err
 }
 
@@ -140,7 +140,7 @@ func TestWishClaimLifecycle(t *testing.T) {
 
 	claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID}
 	claim.ID = uuid.New()
-	created, err := CreateWishClaimInDB(claim)
+	created, err := CreateWishClaimInDB(claim, nil)
 	if err != nil {
 		t.Fatalf("failed to create wish claim: %v", err)
 	}
@@ -438,7 +438,7 @@ func TestLeaveWishClaimHandsTheClaimOver(t *testing.T) {
 	wish := createWishForOwner(t, wishlist.ID, owner.ID, "Shared")
 	claim := models.WishClaim{WishID: wish.ID, UserID: organizer.ID}
 	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err != nil {
+	if _, err := CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatal(err)
 	}
 	joined := models.WishClaimParticipant{ClaimID: claim.ID, UserID: partner.ID}
@@ -488,30 +488,30 @@ func TestJoinWishClaim(t *testing.T) {
 		claimID = claims[1].ID
 	}
 
-	if err := JoinWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrWishClaimNotOpen) {
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID, nil); !errors.Is(err, ErrWishClaimNotOpen) {
 		t.Fatalf("join a closed claim = %v, want ErrWishClaimNotOpen", err)
 	}
 	if err := UpdateWishClaim(wish.ID, organizer.ID, nil, boolPtr(true)); err != nil {
 		t.Fatal(err)
 	}
-	if err := JoinWishClaim(wish.ID, uuid.New(), partner.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+	if err := JoinWishClaim(wish.ID, uuid.New(), partner.ID, nil); !errors.Is(err, ErrJoinedClaimNotFound) {
 		t.Errorf("join an unknown claim = %v, want ErrJoinedClaimNotFound", err)
 	}
-	if err := JoinWishClaim(uuid.New(), claimID, partner.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+	if err := JoinWishClaim(uuid.New(), claimID, partner.ID, nil); !errors.Is(err, ErrJoinedClaimNotFound) {
 		t.Errorf("join through an unknown wish = %v, want ErrJoinedClaimNotFound", err)
 	}
-	if err := JoinWishClaim(wish.ID, claimID, other.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
+	if err := JoinWishClaim(wish.ID, claimID, other.ID, nil); !errors.Is(err, ErrAlreadyOnWishClaim) {
 		t.Errorf("join while on another claim = %v, want ErrAlreadyOnWishClaim", err)
 	}
 
 	// Both units are claimed; joining shares one rather than taking another.
-	if err := JoinWishClaim(wish.ID, claimID, partner.ID); err != nil {
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID, nil); err != nil {
 		t.Fatalf("join = %v", err)
 	}
 	if left, err := unclaimedUnits(Instance, wish.ID); err != nil || left != 0 {
 		t.Errorf("units left = (%d, %v), want 0", left, err)
 	}
-	if err := JoinWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
+	if err := JoinWishClaim(wish.ID, claimID, partner.ID, nil); !errors.Is(err, ErrAlreadyOnWishClaim) {
 		t.Errorf("join twice = %v, want ErrAlreadyOnWishClaim", err)
 	}
 	if err := UpdateWishClaim(wish.ID, partner.ID, nil, boolPtr(false)); !errors.Is(err, ErrNotWishClaimOrganizer) {
@@ -538,7 +538,7 @@ func TestJoinWishClaim(t *testing.T) {
 	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := JoinWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrJoinedClaimNotFound) {
+	if err := JoinWishClaim(wish.ID, claimID, organizer.ID, nil); !errors.Is(err, ErrJoinedClaimNotFound) {
 		t.Errorf("join a released claim = %v, want ErrJoinedClaimNotFound", err)
 	}
 }
@@ -720,7 +720,7 @@ func TestCreateWishClaimInDBFailure(t *testing.T) {
 
 	claim := models.WishClaim{WishID: wish.ID, UserID: owner.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err == nil {
+	if _, err := CreateWishClaimInDB(claim, nil); err == nil {
 		t.Error("expected an error when the wish_claims table is unavailable")
 	}
 }
@@ -788,7 +788,7 @@ func TestWishQueriesFailOnClosedDB(t *testing.T) {
 			return err
 		},
 		"CreateWishClaimInDB": func() error {
-			_, err := CreateWishClaimInDB(models.WishClaim{})
+			_, err := CreateWishClaimInDB(models.WishClaim{}, nil)
 			return err
 		},
 	})
@@ -865,7 +865,7 @@ func TestGetWishClaimFromWishClaimerLookupFails(t *testing.T) {
 	wish := createWishForOwner(t, wishlist.ID, owner.ID, "wish")
 	claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID, Enabled: true}
 	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err != nil {
+	if _, err := CreateWishClaimInDB(claim, nil); err != nil {
 		t.Fatalf("CreateWishClaimInDB error: %v", err)
 	}
 	// The claim query runs against wish_claims; only the follow-up user lookup
@@ -891,7 +891,7 @@ func TestWishCreatesRejectWrongRowCount(t *testing.T) {
 	}
 	claim := models.WishClaim{WishID: claimed.ID, UserID: uuid.New()}
 	claim.ID = uuid.New()
-	if _, err := CreateWishClaimInDB(claim); err == nil || err.Error() != "WishClaim not added to database." {
+	if _, err := CreateWishClaimInDB(claim, nil); err == nil || err.Error() != "WishClaim not added to database." {
 		t.Errorf("CreateWishClaimInDB error = %v, want \"WishClaim not added to database.\"", err)
 	}
 }
@@ -1343,7 +1343,7 @@ func joinOnlyClaim(f claimFaultFixture) error {
 	} else if len(claims) != 1 {
 		return errors.New("no claim to join")
 	}
-	return JoinWishClaim(f.wish.ID, claims[0].ID, f.second.ID)
+	return JoinWishClaim(f.wish.ID, claims[0].ID, f.second.ID, nil)
 }
 
 func TestWishClaimWritesReportFaults(t *testing.T) {
@@ -1658,7 +1658,7 @@ func splitFixture(t *testing.T) (wish models.Wish, list models.Wishlist, kept mo
 	for _, id := range []*uuid.UUID{&moved, &stayed} {
 		claim := models.WishClaim{WishID: wish.ID, UserID: createTestUser(t).ID, Quantity: 1}
 		claim.ID = uuid.New()
-		if _, err := CreateWishClaimInDB(claim); err != nil {
+		if _, err := CreateWishClaimInDB(claim, nil); err != nil {
 			t.Fatalf("CreateWishClaimInDB: %v", err)
 		}
 		*id = claim.ID
@@ -1842,7 +1842,7 @@ func joinTestClaim(t *testing.T, wishID uuid.UUID, claimID uuid.UUID, userID uui
 	if err := Instance.Model(&models.WishClaim{}).Where("id = ?", claimID).Update("open_to_join", true).Error; err != nil {
 		t.Fatalf("failed to open the claim: %v", err)
 	}
-	if err := JoinWishClaim(wishID, claimID, userID); err != nil {
+	if err := JoinWishClaim(wishID, claimID, userID, nil); err != nil {
 		t.Fatalf("JoinWishClaim: %v", err)
 	}
 }

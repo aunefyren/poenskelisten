@@ -35,6 +35,23 @@ func GetLiveClaimWishIDsOfUser(userID uuid.UUID) ([]uuid.UUID, error) {
 	return wishIDs, nil
 }
 
+// claimUnitsChange returns how many units claim may cover once its organizer
+// asks for quantity (at least one), or an UnitsUnavailableError naming the
+// most it could cover when the wish hasn't that many left. Call it inside a
+// transaction that holds lockWishClaims.
+func claimUnitsChange(tx *gorm.DB, wishID uuid.UUID, claim models.WishClaim, quantity int) (int, error) {
+	units := max(quantity, 1)
+	if units > claim.Quantity {
+		left, err := unclaimedUnits(tx, wishID)
+		if err != nil {
+			return 0, err
+		} else if units-claim.Quantity > left {
+			return 0, &UnitsUnavailableError{Available: claim.Quantity + max(left, 0)}
+		}
+	}
+	return units, nil
+}
+
 // GetLiveClaimOfUser returns the live claim of a wish the user is on, or nil
 // when they are on none.
 func GetLiveClaimOfUser(wishID uuid.UUID, userID uuid.UUID) (*models.WishClaim, error) {
@@ -88,20 +105,27 @@ func GetWishClaimPlan(claimID uuid.UUID) (WishClaimPlan, error) {
 	return plan, nil
 }
 
-// WishClaimPlanChange is a change to the plan of a claim: each field that
+// WishClaimPlanChange is a change to a claim and its plan: each field that
 // isn't nil is set. Contribution is the changing user's own; with
-// ClearContribution it is removed instead.
+// ClearContribution it is removed instead. Quantity and OpenToJoin are the
+// claim's own settings, which only its organizer may change.
 type WishClaimPlanChange struct {
 	Progress          *string
 	Note              *string
 	Contribution      *float64
 	ClearContribution bool
+	Quantity          *int
+	OpenToJoin        *bool
 }
 
 // UpdateWishClaimPlan changes the plan of the user's live claim of a wish.
 // Anyone on the claim may change its progress and note, since they buy it
-// together, but each person sets only what they pay themselves. It returns
-// ErrWishClaimNotFound when the user is on no live claim of the wish.
+// together, but each person sets only what they pay themselves, and only the
+// organizer may change how many units it covers or whether others can chip
+// in (ErrNotWishClaimOrganizer for anyone else). Everything is saved or
+// nothing is. It returns ErrWishClaimNotFound when the user is on no live
+// claim of the wish, and an UnitsUnavailableError when the wish hasn't the
+// units asked for left.
 func UpdateWishClaimPlan(wishID uuid.UUID, userID uuid.UUID, change WishClaimPlanChange) error {
 	return Instance.Transaction(func(tx *gorm.DB) error {
 		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
@@ -114,9 +138,21 @@ func UpdateWishClaimPlan(wishID uuid.UUID, userID uuid.UUID, change WishClaimPla
 			return err
 		} else if claim == nil {
 			return ErrWishClaimNotFound
+		} else if (change.Quantity != nil || change.OpenToJoin != nil) && claim.UserID != userID {
+			return ErrNotWishClaimOrganizer
 		}
 
 		changes := map[string]interface{}{}
+		if change.Quantity != nil {
+			units, err := claimUnitsChange(tx, wishID, *claim, *change.Quantity)
+			if err != nil {
+				return err
+			}
+			changes["quantity"] = units
+		}
+		if change.OpenToJoin != nil {
+			changes["open_to_join"] = *change.OpenToJoin
+		}
 		if change.Progress != nil {
 			changes["progress"] = *change.Progress
 		}

@@ -11,9 +11,6 @@ var currency = "";
 var currency_padding = true;
 var currency_left = false;
 
-// The progress a claim moves through, in order.
-var CLAIM_PROGRESS_STEPS = ["planned", "bought", "given"];
-
 function load_page(result) {
     var user_id = "";
     if(result !== false) {
@@ -101,27 +98,9 @@ function getMyClaims() {
     return false;
 }
 
-// The caller's own claim of a listed wish: the one the API filled the plan in
-// on.
-function ownClaimOf(entry) {
-    var claims = entry.wish.wishclaim ? entry.wish.wishclaim : [];
-    for(var i = 0; i < claims.length; i++) {
-        if(claims[i].plan) {
-            return claims[i];
-        }
-    }
-    return null;
-}
-
 // What the signed-in user pays toward a claim, or null.
 function ownContribution(claim) {
-    var contributions = claim.plan.contributions ? claim.plan.contributions : [];
-    for(var i = 0; i < contributions.length; i++) {
-        if(contributions[i].user.id === claimsUserID) {
-            return contributions[i].amount;
-        }
-    }
-    return null;
+    return claimContributionOf(claim, claimsUserID);
 }
 
 // Whether a wishlist's date has passed, as the API sorted the claims by.
@@ -239,31 +218,6 @@ function occasionHTML(occasion) {
     return html;
 }
 
-// An amount in the server's currency as plain text, for text that is
-// escaped as a whole: formatPrice returns HTML, and shows nothing for 0.
-function plainPrice(amount) {
-    var number = formatNumber(amount);
-    if(typeof currency !== "string" || currency === "") {
-        return number;
-    }
-    var space = currency_padding ? " " : "";
-    return currency_left ? currency + space + number : number + space + currency;
-}
-
-function progressLabel(progress) {
-    if(progress === "bought") {
-        return t("Bought");
-    } else if(progress === "given") {
-        return t("Given");
-    }
-    return t("Planned");
-}
-
-function progressPillHTML(progress) {
-    var known = CLAIM_PROGRESS_STEPS.indexOf(progress) >= 0 ? progress : "planned";
-    return `<span class="claim-progress claim-progress-${known}">${escapeHTML(progressLabel(known))}</span>`;
-}
-
 function claimCardHTML(entry) {
     var wish = entry.wish;
     var claim = ownClaimOf(entry);
@@ -315,8 +269,8 @@ function claimEntry(claimID) {
     return null;
 }
 
-// Opens the plan of the claim a link to /claims#claim-<id> names, as the
-// wishlist page's claim dialog links to it.
+// Opens "Your claim" for the claim a link to /claims#claim-<id> names, as the
+// front page's gifts to buy link to it.
 function openClaimFromHash() {
     var prefix = "#claim-";
     if(window.location.hash.indexOf(prefix) !== 0) {
@@ -328,201 +282,45 @@ function openClaimFromHash() {
     }
 }
 
+// Opens "Your claim" for a listed claim, redrawing the list once it changes.
 function openClaimPlan(claimID) {
     var entry = claimEntry(claimID);
     if(!entry) {
-        return;
-    }
-    useCurrencyOf(entry);
-    var wish = entry.wish;
-    var claim = ownClaimOf(entry);
-    var plan = claim.plan;
-    var quantity = wish.quantity ? wish.quantity : 1;
-    var recipient = wish.owner_id.first_name + " " + wish.owner_id.last_name;
-    var own = ownContribution(claim);
-
-    var html = `<form action="" class="claim-plan-form" ${onSubmit('saveClaimPlan', String(wish.id), String(claim.id))}>`;
-    html += `<div class="title-two wish-form-title">${t("Plan this gift")}</div>`;
-    html += `<p class="text-body claim-plan-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish.name, recipient: recipient}) + " " + claimSentence(claim, quantity, claimsUserID))}</p>`;
-
-    html += `<div class="form-label" id="claim-progress-label">${t("Progress")}</div>`;
-    html += `<div class="button-grouping claim-progress-track" role="group" aria-labelledby="claim-progress-label">`;
-    for(var i = 0; i < CLAIM_PROGRESS_STEPS.length; i++) {
-        var step = CLAIM_PROGRESS_STEPS[i];
-        var border = i < CLAIM_PROGRESS_STEPS.length - 1 ? " button-grouping-part-border" : "";
-        html += `<button type="button" class="button-grouping-part${border}" id="claim-progress-${step}" aria-pressed="false" ${onClick('chooseClaimProgress', step)}>${escapeHTML(progressLabel(step))}</button>`;
-    }
-    html += `</div>`;
-    html += `<input type="hidden" id="claim_progress" value="${escapeHTML(plan.progress)}">`;
-
-    html += `<label class="form-label" for="claim_note">${t("Note for everyone buying this")} <span class="form-label-optional">${t("(optional)")}</span></label>`;
-    html += `<textarea id="claim_note" name="claim_note" rows="3" maxlength="1000" autocomplete="off">${escapeHTML(plan.note)}</textarea>`;
-
-    html += `<label class="form-label" for="claim_share">${t("Your share")} <span class="form-label-optional">${t("(optional)")}</span></label>`;
-    html += `<input type="number" id="claim_share" name="claim_share" min="0" step="0.01" inputmode="decimal" autocomplete="off" value="${typeof own === "number" ? escapeHTML(String(own)) : ""}" aria-describedby="claim-share-hint">`;
-    html += `<p class="form-hint" id="claim-share-hint">${t("What you pay toward this gift. Everyone buying it sees it.")}</p>`;
-
-    html += claimSharesHTML(wish, claim);
-
-    html += `<div class="alert alert-danger form-error" id="claim-plan-error" role="alert" style="display: none;"></div>`;
-    html += `<button type="submit" id="claim-plan-submit">${t("Save plan")}</button>`;
-    html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>`;
-    html += `</form>`;
-
-    toggleModal(html);
-    chooseClaimProgress(plan.progress);
-    return false;
-}
-
-// Who pays what toward a claim, and how much of the gift's price that covers
-// when it has one. Only shown when there is more than the caller to list or a
-// price to cover.
-function claimSharesHTML(wish, claim) {
-    var contributions = claim.plan.contributions ? claim.plan.contributions : [];
-    var total = typeof wish.price === "number" && wish.price > 0 ? wish.price * claim.quantity : 0;
-    if(contributions.length < 2 && total === 0) {
-        return "";
-    }
-
-    var covered = 0;
-    var html = `<div class="form-label" id="claim-shares-label">${t("Who pays what")}</div>`;
-    html += `<ul class="claim-shares" aria-labelledby="claim-shares-label">`;
-    for(var i = 0; i < contributions.length; i++) {
-        var person = contributions[i];
-        var name = person.user.id === claimsUserID ? t("You") : claimPersonName(person.user);
-        html += `<li class="claim-shares-row"><span>${escapeHTML(name)}</span>`;
-        if(typeof person.amount === "number") {
-            covered += person.amount;
-            html += `<span class="wish-price">${escapeHTML(plainPrice(person.amount))}</span>`;
-        } else {
-            html += `<span class="claim-shares-unset">${t("Not set")}</span>`;
-        }
-        html += `</li>`;
-    }
-    html += `</ul>`;
-    if(total > 0) {
-        html += `<p class="form-hint">${escapeHTML(t("{covered} of {total} covered.", {covered: plainPrice(covered), total: plainPrice(total)}))}</p>`;
-    }
-    return html;
-}
-
-// A person on a claim by name, or "Someone" for one hidden from the viewer.
-function claimPersonName(user) {
-    if(user.first_name === "Hidden" && user.last_name === "User") {
-        return t("Someone");
-    }
-    return user.first_name + " " + user.last_name;
-}
-
-// Marks a step of the progress track as the claim's progress: it and the
-// steps before it read as reached, so the control reads as one track.
-function chooseClaimProgress(progress) {
-    var chosen = CLAIM_PROGRESS_STEPS.indexOf(progress);
-    if(chosen < 0) {
-        chosen = 0;
-    }
-    for(var i = 0; i < CLAIM_PROGRESS_STEPS.length; i++) {
-        var button = document.getElementById("claim-progress-" + CLAIM_PROGRESS_STEPS[i]);
-        if(!button) {
-            continue;
-        }
-        button.classList.toggle("claim-progress-reached", i < chosen);
-        button.classList.toggle("claim-progress-current", i == chosen);
-        button.setAttribute("aria-pressed", i == chosen ? "true" : "false");
-    }
-    document.getElementById("claim_progress").value = CLAIM_PROGRESS_STEPS[chosen];
-}
-
-function showClaimPlanError(message) {
-    var errorBox = document.getElementById("claim-plan-error");
-    errorBox.textContent = message;
-    errorBox.style.display = "block";
-    errorBox.scrollIntoView({ block: "nearest" });
-}
-
-function saveClaimPlan(wishID, claimID) {
-    var submit = document.getElementById("claim-plan-submit");
-    if(submit.disabled) {
         return false;
     }
-    document.getElementById("claim-plan-error").style.display = "none";
+    return openClaimDialog(entry, claimsUserID, {
+        onSaved: function(claim) {
+            for(var i = 0; i < myClaims.length; i++) {
+                if(myClaims[i].wish.id === claim.wish.id) {
+                    myClaims[i] = claim;
+                }
+            }
+            placeClaims();
+            focusClaimCard(claimID);
+        },
+        onLeft: function() {
+            for(var i = 0; i < myClaims.length; i++) {
+                if(myClaims[i].wish.id === entry.wish.id) {
+                    myClaims.splice(i, 1);
+                    break;
+                }
+            }
+            placeClaims();
+        }
+    });
+}
 
-    var entry = claimEntry(claimID);
-    var own = entry ? ownContribution(ownClaimOf(entry)) : null;
-    var body = {
-        "progress": document.getElementById("claim_progress").value,
-        "note": document.getElementById("claim_note").value
-    };
-    var shareInput = document.getElementById("claim_share");
-    var shareText = shareInput.value.trim();
-    if(shareText === "") {
-        if(!shareInput.validity.valid) {
-            showClaimPlanError(t("Write your share as a number, such as 250."));
-            shareInput.focus();
-            return false;
-        } else if(typeof own === "number") {
-            body.clear_contribution = true;
-        }
-    } else {
-        var share = parseFloat(shareText);
-        if(isNaN(share) || share < 0) {
-            showClaimPlanError(t("Your share must be zero or more."));
-            shareInput.focus();
-            return false;
-        }
-        body.contribution = share;
+// Puts the focus back on a claim card's plan button, as the dialog it opened
+// closes.
+function focusClaimCard(claimID) {
+    var card = document.getElementById("claim-" + claimID);
+    var planButton = card ? card.querySelector("button.claim-plan-button") : null;
+    if(planButton) {
+        planButton.focus();
     }
-
-    submit.disabled = true;
-    var xhttp = new XMLHttpRequest();
-    xhttp.onreadystatechange = function() {
-        if (this.readyState == 4) {
-            var result;
-            try {
-                result = JSON.parse(this.responseText);
-            } catch(e) {
-                console.log(e +' - Response: ' + this.responseText);
-                showClaimPlanError(t("Could not reach API."));
-                submit.disabled = false;
-                return;
-            }
-
-            if(result.error) {
-                showClaimPlanError(translateAPIMessage(result.error));
-                submit.disabled = false;
-                if(result.field === "note") {
-                    document.getElementById("claim_note").focus();
-                } else if(result.field === "contribution") {
-                    shareInput.focus();
-                }
-            } else {
-                for(var i = 0; i < myClaims.length; i++) {
-                    if(myClaims[i].wish.id === result.claim.wish.id) {
-                        myClaims[i] = result.claim;
-                    }
-                }
-                toggleModal(false);
-                placeClaims();
-                success(translateAPIMessage(result.message));
-                var card = document.getElementById("claim-" + claimID);
-                var planButton = card ? card.querySelector("button.claim-plan-button") : null;
-                if(planButton) {
-                    planButton.focus();
-                }
-            }
-        }
-    };
-    xhttp.withCredentials = true;
-    xhttp.open("PATCH", api_url + "auth/wishes/" + wishID + "/claim/plan");
-    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
-    xhttp.setRequestHeader("Authorization", jwt);
-    xhttp.send(JSON.stringify(body));
-    return false;
 }
 
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
-    openClaimPlan,
-    chooseClaimProgress,
-    saveClaimPlan
+    openClaimPlan
 });
