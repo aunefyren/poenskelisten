@@ -40,6 +40,8 @@ type rateLimitClient struct {
 	// warned is when a refusal was last logged, so a client hammering a limit
 	// is logged once per window rather than once per request.
 	warned time.Time
+	// pending counts the attempts reserve let through that haven't ended.
+	pending int
 }
 
 func newRateLimiter(max int, window time.Duration) *rateLimiter {
@@ -56,11 +58,33 @@ func newRateLimiter(max int, window time.Duration) *rateLimiter {
 // it is not, retryAfter is how long until the oldest hit leaves the window,
 // and firstRefusal whether this is key's first refusal in a window.
 func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration, firstRefusal bool) {
-	return r.check(key, true)
+	allowed, retryAfter, firstRefusal, _ = r.take(key, false)
+	return allowed, retryAfter, firstRefusal
 }
 
-// check is allow, but only records the hit when record is set.
-func (r *rateLimiter) check(key string, record bool) (allowed bool, retryAfter time.Duration, firstRefusal bool) {
+// reserve is allow for limits that count failures rather than requests: it
+// counts a pending attempt instead of a hit, and refuses once hits and pending
+// attempts reach the max. reserved reports whether it counted one, which end
+// must then release.
+func (r *rateLimiter) reserve(key string) (allowed bool, retryAfter time.Duration, firstRefusal bool, reserved bool) {
+	return r.take(key, true)
+}
+
+// end releases an attempt counted by reserve, recording a hit if it failed.
+func (r *rateLimiter) end(key string, failed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	client, ok := r.clients[key]
+	if !ok || client.pending == 0 {
+		return
+	}
+	client.pending--
+	if failed {
+		client.hits = append(client.hits, r.now())
+	}
+}
+
+func (r *rateLimiter) take(key string, pending bool) (allowed bool, retryAfter time.Duration, firstRefusal bool, reserved bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -87,12 +111,9 @@ func (r *rateLimiter) check(key string, record bool) (allowed bool, retryAfter t
 				}
 			}
 			if r.letThroughWhenFull {
-				return true, 0, false
+				return true, 0, false, false
 			}
-			return false, r.window, false
-		}
-		if !record {
-			return true, 0, false
+			return false, r.window, false, false
 		}
 		client = &rateLimitClient{}
 		r.clients[key] = client
@@ -106,27 +127,36 @@ func (r *rateLimiter) check(key string, record bool) (allowed bool, retryAfter t
 	}
 	client.hits = kept
 
-	if len(kept) >= r.max {
+	if len(kept)+client.pending >= r.max {
 		firstRefusal = now.Sub(client.warned) >= r.window
 		if firstRefusal {
 			client.warned = now
 		}
-		return false, kept[0].Add(r.window).Sub(now), firstRefusal
+		// Refused only for attempts still pending, it may get through as
+		// soon as they end.
+		retryAfter = time.Second
+		if len(kept) >= r.max {
+			retryAfter = kept[0].Add(r.window).Sub(now)
+		}
+		return false, retryAfter, firstRefusal, false
 	}
 
-	if record {
-		client.hits = append(kept, now)
+	if pending {
+		client.pending++
+		return true, 0, false, true
 	}
-	return true, 0, false
+	client.hits = append(kept, now)
+	return true, 0, false, false
 }
 
-// sweep drops keys with no hit inside the window. Without it every client IP
-// ever seen would stay in the map for the life of the process. Running about
-// once per window keeps the full scan amortized. Callers hold r.mu.
+// sweep drops keys with no hit inside the window and no pending attempt.
+// Without it every client IP ever seen would stay in the map for the life of
+// the process. Running about once per window keeps the full scan amortized.
+// Callers hold r.mu.
 func (r *rateLimiter) sweep(now, cutoff time.Time) {
 	r.lastSweep = now
 	for key, client := range r.clients {
-		if len(client.hits) == 0 || !client.hits[len(client.hits)-1].After(cutoff) {
+		if client.pending == 0 && (len(client.hits) == 0 || !client.hits[len(client.hits)-1].After(cutoff)) {
 			delete(r.clients, key)
 		}
 	}
@@ -204,7 +234,9 @@ func refuse(ctx *gin.Context, retryAfter time.Duration, body gin.H) {
 // client, so guesses spread over many addresses still add up. An account that
 // has used up its budget is locked until its oldest failure leaves the window:
 // its attempts are refused before anything is checked, and aren't counted, so
-// keeping it locked takes a full budget of failures every window. Like
+// keeping it locked takes a full budget of failures every window. An attempt
+// holds a place in the budget from Begin until it ends, so attempts sent at
+// once can't all get past the lock before their failures are counted. Like
 // RateLimitAPI, it refuses accounts it has no room to track while it's full.
 type AccountLimiter struct {
 	limiter *rateLimiter
@@ -216,20 +248,41 @@ func NewAccountLimiter(max int, window time.Duration) *AccountLimiter {
 	return &AccountLimiter{limiter: newRateLimiter(max, window)}
 }
 
-// Locked reports whether key's attempts are refused for now, for how long, and
-// whether this is its first refusal in a window.
-func (a *AccountLimiter) Locked(key string) (locked bool, retryAfter time.Duration, firstRefusal bool) {
-	if a.limiter.max <= 0 {
-		return false, 0, false
-	}
-	allowed, retryAfter, firstRefusal := a.limiter.check(key, false)
-	return !allowed, retryAfter, firstRefusal
+// AccountAttempt is an attempt on an account, holding a place in its budget
+// until Failed or Done. Defer Done, so the place is released whatever happens.
+type AccountAttempt struct {
+	limiter  *rateLimiter
+	key      string
+	reserved bool
 }
 
-// Failed counts a failed attempt for key.
-func (a *AccountLimiter) Failed(key string) {
-	if a.limiter.max > 0 {
-		a.limiter.allow(key)
+// Begin starts an attempt on key. It returns nil when key is locked, with for
+// how long and whether this is its first refusal in a window.
+func (a *AccountLimiter) Begin(key string) (attempt *AccountAttempt, retryAfter time.Duration, firstRefusal bool) {
+	if a.limiter.max <= 0 {
+		return &AccountAttempt{}, 0, false
+	}
+	allowed, retryAfter, firstRefusal, reserved := a.limiter.reserve(key)
+	if !allowed {
+		return nil, retryAfter, firstRefusal
+	}
+	return &AccountAttempt{limiter: a.limiter, key: key, reserved: reserved}, 0, false
+}
+
+// Failed ends the attempt as a failure, which counts against the account.
+func (t *AccountAttempt) Failed() {
+	t.end(true)
+}
+
+// Done ends the attempt without counting it, unless it already failed.
+func (t *AccountAttempt) Done() {
+	t.end(false)
+}
+
+func (t *AccountAttempt) end(failed bool) {
+	if t.reserved {
+		t.reserved = false
+		t.limiter.end(t.key, failed)
 	}
 }
 

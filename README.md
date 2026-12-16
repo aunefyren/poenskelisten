@@ -370,6 +370,8 @@ Wrong passwords and MFA codes are also counted per account, whatever IP they
 come from, so guesses can't be spread over many addresses. Once an account
 reaches `rate_limit_account` (default `10/15m`), its sign-in is refused with
 `429` until the oldest failure leaves the window, even with the right password.
+An attempt holds its place while it is checked, so sending many at once gets
+no more of them checked than the limit.
 Attempts refused meanwhile aren't counted, and a successful sign-in doesn't
 clear the count: failures expire on their own. Wrong passwords are counted per
 e-mail address typed, whether or not it has an account, so a lock doesn't tell

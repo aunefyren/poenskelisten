@@ -56,18 +56,19 @@ func codeAttemptKey(userID uuid.UUID) string {
 	return "code:" + userID.String()
 }
 
-// accountLocked refuses the request when key has had too many failed attempts,
-// and reports whether it did. subject names the account in the log.
-func accountLocked(context *gin.Context, key string, subject string) bool {
-	locked, retryAfter, firstRefusal := accountAttempts.Locked(key)
-	if !locked {
-		return false
+// beginAttempt starts an attempt on key, to be deferred Done. When key has had
+// too many failed attempts, it refuses the request and returns nil. subject
+// names the account in the log.
+func beginAttempt(context *gin.Context, key string, subject string) *middlewares.AccountAttempt {
+	attempt, retryAfter, firstRefusal := accountAttempts.Begin(key)
+	if attempt != nil {
+		return attempt
 	}
 	if firstRefusal {
 		logger.Log.Warn("too many failed attempts for " + subject + ", refusing its sign-in for up to " + retryAfter.Round(time.Second).String() + ".")
 	}
 	middlewares.RefuseLockedAccount(context, retryAfter)
-	return true
+	return nil
 }
 
 // dummyPasswordHash is checked against when there's no password to compare
@@ -132,14 +133,16 @@ func GenerateToken(context *gin.Context) {
 	if found {
 		subject = "user " + user.ID.String()
 	}
-	if accountLocked(context, attemptKey, subject) {
+	attempt := beginAttempt(context, attemptKey, subject)
+	if attempt == nil {
 		return
 	}
+	defer attempt.Done()
 
 	// An unknown e-mail gets the same answer as a wrong password: the same
 	// status, the same message and, through passwordMatches, the same delay.
 	if !passwordMatches(user, found, request.Password) {
-		accountAttempts.Failed(attemptKey)
+		attempt.Failed()
 		logger.Log.Info("Failed login attempt: invalid credentials.")
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 		context.Abort()

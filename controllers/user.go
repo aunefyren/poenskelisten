@@ -586,13 +586,14 @@ func UpdateUser(context *gin.Context) {
 	if user.HasPassword() {
 		// With a stolen session, this is another place to guess the password
 		// from, so it shares the login's lock.
-		passwordKey := passwordAttemptKey(*user.Email)
-		if accountLocked(context, passwordKey, "user "+userID.String()) {
+		attempt := beginAttempt(context, passwordAttemptKey(*user.Email), "user "+userID.String())
+		if attempt == nil {
 			return
 		}
+		defer attempt.Done()
 		credentialError := user.CheckPassword(userUpdateRequest.PasswordOriginal)
 		if credentialError != nil {
-			accountAttempts.Failed(passwordKey)
+			attempt.Failed()
 			logger.Log.Error("Invalid credentials.")
 			context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 			context.Abort()

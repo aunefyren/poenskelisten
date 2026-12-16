@@ -369,3 +369,31 @@ func TestGenerateTokenOnlyUnderTheAccountsOwnAddress(t *testing.T) {
 		t.Error("another spelling signed in to a locked account")
 	}
 }
+
+// Attempts sent at once each take their place in the budget before the
+// password is checked, so no more than the budget get checked.
+func TestGenerateTokenParallelAttemptsStayWithinTheBudget(t *testing.T) {
+	setupControllersDB(t)
+	limitAccountAttempts(t, 3)
+	// A real cost, so the checks overlap.
+	cost := models.BcryptCost
+	models.BcryptCost = bcrypt.DefaultCost
+	user := createTestUserWithPassword(t, "Correct-Passw0rd")
+	models.BcryptCost = cost
+
+	var checked atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"wrong"}`); code == 401 {
+				checked.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := checked.Load(); n > 3 {
+		t.Errorf("%d attempts had their password checked, want at most 3", n)
+	}
+}
