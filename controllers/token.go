@@ -2,14 +2,21 @@ package controllers
 
 import (
 	"aunefyren/poenskelisten/auth"
+	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
 	"aunefyren/poenskelisten/logger"
+	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -18,6 +25,49 @@ import (
 type TokenRequest struct {
 	Email    string `json:"email" sanitize:"trim"`
 	Password string `json:"password" sanitize:"none"`
+}
+
+// accountAttempts counts wrong passwords and MFA codes per account, from any
+// client IP. initRouter sizes it from rate_limit_account.
+var accountAttempts = newAccountLimiter(config.AccountRateLimit.Get(models.ConfigStruct{}))
+
+func newAccountLimiter(limit config.RateLimit) *middlewares.AccountLimiter {
+	return middlewares.NewAccountLimiter(limit.Max, limit.Window)
+}
+
+// SetAccountRateLimit replaces the per-account limit. Call it before serving
+// requests.
+func SetAccountRateLimit(limit config.RateLimit) {
+	accountAttempts = newAccountLimiter(limit)
+}
+
+// passwordAttemptKey is what wrong passwords are counted under: the e-mail
+// address as typed, ignoring case and surrounding space, whether or not it has
+// an account, so a lock tells nothing about which addresses do. It's hashed so
+// every key has the same size, however long the address typed.
+func passwordAttemptKey(email string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
+	return "password:" + hex.EncodeToString(sum[:])
+}
+
+// codeAttemptKey is what wrong MFA codes are counted under. It's separate from
+// the password's, which whoever is guessing the code already knows.
+func codeAttemptKey(userID uuid.UUID) string {
+	return "code:" + userID.String()
+}
+
+// accountLocked refuses the request when key has had too many failed attempts,
+// and reports whether it did. subject names the account in the log.
+func accountLocked(context *gin.Context, key string, subject string) bool {
+	locked, retryAfter, firstRefusal := accountAttempts.Locked(key)
+	if !locked {
+		return false
+	}
+	if firstRefusal {
+		logger.Log.Warn("too many failed attempts for " + subject + ", refusing its sign-in for up to " + retryAfter.Round(time.Second).String() + ".")
+	}
+	middlewares.RefuseLockedAccount(context, retryAfter)
+	return true
 }
 
 // dummyPasswordHash is checked against when there's no password to compare
@@ -68,9 +118,21 @@ func GenerateToken(context *gin.Context) {
 		return
 	}
 
+	// A locked account is refused before the password is checked, so guesses
+	// made meanwhile can't be told right from wrong.
+	attemptKey := passwordAttemptKey(request.Email)
+	subject := "an e-mail address without an account"
+	if found {
+		subject = "user " + user.ID.String()
+	}
+	if accountLocked(context, attemptKey, subject) {
+		return
+	}
+
 	// An unknown e-mail gets the same answer as a wrong password: the same
 	// status, the same message and, through passwordMatches, the same delay.
 	if !passwordMatches(user, found, request.Password) {
+		accountAttempts.Failed(attemptKey)
 		logger.Log.Info("Failed login attempt: invalid credentials.")
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
 		context.Abort()

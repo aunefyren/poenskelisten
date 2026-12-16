@@ -56,6 +56,11 @@ func newRateLimiter(max int, window time.Duration) *rateLimiter {
 // it is not, retryAfter is how long until the oldest hit leaves the window,
 // and firstRefusal whether this is key's first refusal in a window.
 func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration, firstRefusal bool) {
+	return r.check(key, true)
+}
+
+// check is allow, but only records the hit when record is set.
+func (r *rateLimiter) check(key string, record bool) (allowed bool, retryAfter time.Duration, firstRefusal bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -86,6 +91,9 @@ func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration,
 			}
 			return false, r.window, false
 		}
+		if !record {
+			return true, 0, false
+		}
 		client = &rateLimitClient{}
 		r.clients[key] = client
 	}
@@ -106,7 +114,9 @@ func (r *rateLimiter) allow(key string) (allowed bool, retryAfter time.Duration,
 		return false, kept[0].Add(r.window).Sub(now), firstRefusal
 	}
 
-	client.hits = append(kept, now)
+	if record {
+		client.hits = append(kept, now)
+	}
 	return true, 0, false
 }
 
@@ -149,12 +159,13 @@ func RateLimit(max int, window time.Duration) gin.HandlerFunc {
 	})
 }
 
-// RateLimitAPI is RateLimit for /api routes: the 429 body carries a readable
-// message under "error", since the frontend shows that field to the user as is.
+// apiRateLimitBody is the 429 body on /api routes: a readable message under
+// "error", since the frontend shows that field to the user as is.
+var apiRateLimitBody = gin.H{"error": "Too many attempts. Please wait a while and try again."}
+
+// RateLimitAPI is RateLimit for /api routes.
 func RateLimitAPI(max int, window time.Duration) gin.HandlerFunc {
-	return rateLimit(newRateLimiter(max, window), gin.H{
-		"error": "Too many attempts. Please wait a while and try again.",
-	})
+	return rateLimit(newRateLimiter(max, window), apiRateLimitBody)
 }
 
 // Every route sharing one returned handler shares its budget, so register a
@@ -172,15 +183,58 @@ func rateLimit(limiter *rateLimiter, body gin.H) gin.HandlerFunc {
 			if firstRefusal {
 				logger.Log.Warn("rate limit reached for " + key + " on " + ctx.Request.Method + " " + ctx.FullPath() + ", refusing its requests for up to " + window.String() + ".")
 			}
-			seconds := int(math.Ceil(retryAfter.Seconds()))
-			if seconds < 1 {
-				seconds = 1
-			}
-			ctx.Header("Retry-After", strconv.Itoa(seconds))
-			ctx.JSON(http.StatusTooManyRequests, body)
-			ctx.Abort()
+			refuse(ctx, retryAfter, body)
 			return
 		}
 		ctx.Next()
 	}
+}
+
+func refuse(ctx *gin.Context, retryAfter time.Duration, body gin.H) {
+	seconds := int(math.Ceil(retryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	ctx.Header("Retry-After", strconv.Itoa(seconds))
+	ctx.JSON(http.StatusTooManyRequests, body)
+	ctx.Abort()
+}
+
+// AccountLimiter counts failed sign-in attempts per account instead of per
+// client, so guesses spread over many addresses still add up. An account that
+// has used up its budget is locked until its oldest failure leaves the window:
+// its attempts are refused before anything is checked, and aren't counted, so
+// keeping it locked takes a full budget of failures every window. Like
+// RateLimitAPI, it refuses accounts it has no room to track while it's full.
+type AccountLimiter struct {
+	limiter *rateLimiter
+}
+
+// NewAccountLimiter allows max failures per account within window. A max of 0
+// turns it off.
+func NewAccountLimiter(max int, window time.Duration) *AccountLimiter {
+	return &AccountLimiter{limiter: newRateLimiter(max, window)}
+}
+
+// Locked reports whether key's attempts are refused for now, for how long, and
+// whether this is its first refusal in a window.
+func (a *AccountLimiter) Locked(key string) (locked bool, retryAfter time.Duration, firstRefusal bool) {
+	if a.limiter.max <= 0 {
+		return false, 0, false
+	}
+	allowed, retryAfter, firstRefusal := a.limiter.check(key, false)
+	return !allowed, retryAfter, firstRefusal
+}
+
+// Failed counts a failed attempt for key.
+func (a *AccountLimiter) Failed(key string) {
+	if a.limiter.max > 0 {
+		a.limiter.allow(key)
+	}
+}
+
+// RefuseLockedAccount answers an attempt on a locked account the way
+// RateLimitAPI refuses a client, so neither tells which limit was hit.
+func RefuseLockedAccount(ctx *gin.Context, retryAfter time.Duration) {
+	refuse(ctx, retryAfter, apiRateLimitBody)
 }

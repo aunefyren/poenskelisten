@@ -6,8 +6,10 @@ import (
 	"aunefyren/poenskelisten/models"
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -195,5 +197,111 @@ func TestDummyPasswordHashUsesTheRealCost(t *testing.T) {
 	}
 	if passwordMatches(models.User{}, false, "no account has this password") {
 		t.Error("passwordMatches must never accept a login without an account")
+	}
+}
+
+// limitAccountAttempts gives one test its own per-account budget.
+func limitAccountAttempts(t *testing.T, max int) {
+	t.Helper()
+	SetAccountRateLimit(config.RateLimit{Max: max, Window: time.Minute})
+	t.Cleanup(func() { SetAccountRateLimit(config.AccountRateLimit.Get(models.ConfigStruct{})) })
+}
+
+func postGenerateTokenRecorder(body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+	ctx.Request = httptest.NewRequest("POST", "/api/open/tokens/register", strings.NewReader(body))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	GenerateToken(ctx)
+	return w
+}
+
+func TestGenerateTokenLocksAccountAfterFailures(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 3)
+	user := createTestUserWithPassword(t, "Correct-Passw0rd")
+	other := createTestUserWithPassword(t, "Other-Passw0rd")
+
+	for i := 0; i < 3; i++ {
+		if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"wrong"}`); code != 401 {
+			t.Fatalf("attempt %d = %d, want 401", i+1, code)
+		}
+	}
+
+	// Locked whatever the case of the address, even with the right password.
+	w := postGenerateTokenRecorder(`{"email":" ` + strings.ToUpper(*user.Email) + `","password":"Correct-Passw0rd"}`)
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Errorf("locked attempt = %d (Retry-After %q), want 429 with Retry-After", w.Code, w.Header().Get("Retry-After"))
+	}
+	if code, _ := postGenerateToken(`{"email":"` + *other.Email + `","password":"Other-Passw0rd"}`); code != 200 {
+		t.Errorf("other account = %d, want 200", code)
+	}
+}
+
+// An address without an account locks the same way as one with, so the lock
+// doesn't tell which addresses have an account.
+func TestGenerateTokenLockLooksTheSameWithoutAnAccount(t *testing.T) {
+	setupControllersDB(t)
+	limitAccountAttempts(t, 2)
+	user := createTestUserWithPassword(t, "Correct-Passw0rd")
+
+	answers := func(email string) []string {
+		var got []string
+		for i := 0; i < 3; i++ {
+			w := postGenerateTokenRecorder(`{"email":"` + email + `","password":"wrong"}`)
+			got = append(got, strconv.Itoa(w.Code)+" "+w.Body.String())
+		}
+		return got
+	}
+	known, unknown := answers(*user.Email), answers("nobody@example.com")
+	if !strings.HasPrefix(known[2], "429 ") {
+		t.Fatalf("third attempt = %q, want 429", known[2])
+	}
+	if strings.Join(known, "\n") != strings.Join(unknown, "\n") {
+		t.Errorf("answers differ:\n with an account    %q\n without an account %q", known, unknown)
+	}
+}
+
+func TestPasswordAttemptKeyHasAFixedSize(t *testing.T) {
+	short := passwordAttemptKey("a@example.com")
+	long := passwordAttemptKey(strings.Repeat("a", 1<<20) + "@example.com")
+	if len(short) != len(long) || len(long) > 80 {
+		t.Errorf("key sizes %d and %d, want the same small size", len(short), len(long))
+	}
+	if passwordAttemptKey(" A@Example.com ") != short {
+		t.Error("the key should ignore case and surrounding space")
+	}
+}
+
+func TestAccountRateLimitOff(t *testing.T) {
+	setupControllersDB(t)
+	SetAccountRateLimit(config.RateLimit{})
+	t.Cleanup(func() { SetAccountRateLimit(config.AccountRateLimit.Get(models.ConfigStruct{})) })
+
+	for i := 0; i < 15; i++ {
+		if code, _ := postGenerateToken(`{"email":"nobody@example.com","password":"wrong"}`); code != 401 {
+			t.Fatalf("attempt %d = %d, want 401 with the limit off", i+1, code)
+		}
+	}
+}
+
+// A sign-in doesn't clear earlier failures: they expire on their own, so a
+// stream of guesses gets no fresh budget whenever the real user signs in.
+func TestGenerateTokenSuccessKeepsFailures(t *testing.T) {
+	setupControllersDB(t)
+	enablePrivateKey(t)
+	limitAccountAttempts(t, 3)
+	user := createTestUserWithPassword(t, "Correct-Passw0rd")
+	wrong := `{"email":"` + *user.Email + `","password":"wrong"}`
+
+	postGenerateToken(wrong)
+	postGenerateToken(wrong)
+	if code, _ := postGenerateToken(`{"email":"` + *user.Email + `","password":"Correct-Passw0rd"}`); code != 200 {
+		t.Fatalf("sign-in = %d, want 200", code)
+	}
+	postGenerateToken(wrong)
+	if code, _ := postGenerateToken(wrong); code != 429 {
+		t.Errorf("attempt after a third failure = %d, want 429", code)
 	}
 }

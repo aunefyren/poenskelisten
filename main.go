@@ -242,6 +242,9 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	// answer, so without a limit one client could flood an inbox or the relay.
 	// Resending a verification code shares it.
 	passwordResetLimit := rateLimitAPI(config.ResetRateLimit)
+	// Wrong passwords and codes are also counted per account, from any IP, so
+	// guesses spread over many addresses still add up.
+	controllers.SetAccountRateLimit(config.AccountRateLimit.Get(configFile))
 	// What turns a password, a code or the sign-in cookie into a session or
 	// a consent only takes requests from Pønskelisten's own pages. It runs
 	// before the limits, so another site can't spend a visitor's budget.
@@ -609,7 +612,7 @@ func parseFlags(configFile models.ConfigStruct) (models.ConfigStruct, startupAct
 	var maxImagePixels = flag.Int("maximagepixels", configFile.MaxImagePixels, "The most pixels (width x height) an uploaded image may have (1000000-50000000, default 24000000).")
 	rateLimits := map[string]*string{}
 	for _, setting := range config.RateLimitSettings {
-		rateLimits[setting.Flag] = flag.String(setting.Flag, *setting.Value(&configFile), "Requests per client IP to "+setting.Usage+", like 20/15m, or off (default "+setting.Default+").")
+		rateLimits[setting.Flag] = flag.String(setting.Flag, *setting.Value(&configFile), setting.Usage+", like 20/15m, or off (default "+setting.Default+").")
 	}
 
 	// OIDC values

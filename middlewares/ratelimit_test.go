@@ -373,3 +373,84 @@ func ensureLogger() {
 		logger.Log.SetOutput(io.Discard)
 	}
 }
+
+func TestAccountLimiterLocksAfterFailures(t *testing.T) {
+	ensureLogger()
+	accounts := NewAccountLimiter(3, time.Minute)
+	now := fakeClock(accounts.limiter)
+
+	for i := 0; i < 3; i++ {
+		if locked, _, _ := accounts.Locked("k"); locked {
+			t.Fatalf("locked after %d failures, want 3", i)
+		}
+		accounts.Failed("k")
+		*now = now.Add(time.Second)
+	}
+	locked, retryAfter, first := accounts.Locked("k")
+	if !locked || retryAfter != time.Minute-3*time.Second || !first {
+		t.Errorf("Locked = %v, %v, %v; want locked until the first failure leaves the window, first refusal", locked, retryAfter, first)
+	}
+	if locked, _, _ := accounts.Locked("other"); locked {
+		t.Error("another account shouldn't be locked")
+	}
+
+	// Attempts refused meanwhile aren't counted, so the lock lifts on time.
+	for i := 0; i < 50; i++ {
+		accounts.Locked("k")
+	}
+	*now = now.Add(retryAfter)
+	if locked, _, _ := accounts.Locked("k"); locked {
+		t.Error("the lock should lift once the first failure leaves the window")
+	}
+}
+
+func TestAccountLimiterOff(t *testing.T) {
+	accounts := NewAccountLimiter(0, time.Minute)
+	for i := 0; i < 20; i++ {
+		accounts.Failed("k")
+	}
+	if locked, _, _ := accounts.Locked("k"); locked {
+		t.Error("a limit of 0 should never lock")
+	}
+}
+
+func TestAccountLimiterRefusesUntrackedAccountsWhenFull(t *testing.T) {
+	ensureLogger()
+	accounts := NewAccountLimiter(5, time.Minute)
+	now := fakeClock(accounts.limiter)
+	for i := 0; i < maxTrackedClients; i++ {
+		accounts.limiter.clients[strconv.Itoa(i)] = &rateLimitClient{hits: []time.Time{*now}}
+	}
+
+	*now = now.Add(2 * time.Second)
+	if locked, _, _ := accounts.Locked("new"); !locked {
+		t.Error("an account the limiter can't count should be refused while it's full")
+	}
+	if locked, _, _ := accounts.Locked("0"); locked {
+		t.Error("a tracked account below its budget should still be let through")
+	}
+
+	*now = now.Add(time.Minute)
+	if locked, _, _ := accounts.Locked("new"); locked {
+		t.Error("the account should be let through once expired ones are swept")
+	}
+	if len(accounts.limiter.clients) != 0 {
+		t.Errorf("tracking %d accounts, want none: checking one shouldn't track it", len(accounts.limiter.clients))
+	}
+}
+
+func TestRefuseLockedAccountAnswersLikeRateLimitAPI(t *testing.T) {
+	ctx, locked := rateLimitTestRecorder()
+	RefuseLockedAccount(ctx, 90*time.Second+time.Millisecond)
+	if locked.Code != 429 || locked.Header().Get("Retry-After") != "91" || !ctx.IsAborted() {
+		t.Errorf("got %d, Retry-After %q, aborted %v; want 429, 91, aborted", locked.Code, locked.Header().Get("Retry-After"), ctx.IsAborted())
+	}
+
+	handler := RateLimitAPI(1, time.Minute)
+	handler(rateLimitTestContext())
+	limitedCtx, limited := rateLimitTestRecorder()
+	handler(limitedCtx)
+	if limited.Code != 429 || locked.Body.String() != limited.Body.String() {
+		t.Errorf("body %q, want RateLimitAPI's %q", locked.Body.String(), limited.Body.String())
+	}
+}

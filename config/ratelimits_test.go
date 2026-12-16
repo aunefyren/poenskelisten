@@ -43,6 +43,7 @@ func TestRateLimitDefaults(t *testing.T) {
 		"rate_limit_authorize": {60, time.Minute},
 		"rate_limit_token":     {120, time.Minute},
 		"rate_limit_register":  {10, time.Hour},
+		"rate_limit_account":   {10, 15 * time.Minute},
 	}
 	if len(RateLimitSettings) != len(want) {
 		t.Fatalf("%d rate limit settings, want %d", len(RateLimitSettings), len(want))

@@ -15,9 +15,9 @@ type RateLimit struct {
 	Window time.Duration
 }
 
-// RateLimitSetting is one configurable per-IP limit. An empty value in
-// config.json means the default, which keeps following the default if it ever
-// changes rather than freezing today's value.
+// RateLimitSetting is one configurable limit. An empty value in config.json
+// means the default, which keeps following the default if it ever changes
+// rather than freezing today's value.
 type RateLimitSetting struct {
 	Key     string // in config.json
 	Flag    string // also the environment variable
@@ -28,25 +28,28 @@ type RateLimitSetting struct {
 
 var (
 	LoginRateLimit = RateLimitSetting{"rate_limit_login", "ratelimitlogin", "20/15m",
-		"login, registration, e-mail verification, the reset code checks and the account update",
+		"Requests per client IP to login, registration, e-mail verification, the reset code checks and the account update",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitLogin }}
 	MFARateLimit = RateLimitSetting{"rate_limit_mfa", "ratelimitmfa", "10/15m",
-		"MFA code checks",
+		"Requests per client IP to the MFA code checks",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitMFA }}
 	ResetRateLimit = RateLimitSetting{"rate_limit_reset", "ratelimitreset", "5/15m",
-		"password reset requests and verification e-mails",
+		"Requests per client IP for password resets and verification e-mails",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitReset }}
 	AuthorizeRateLimit = RateLimitSetting{"rate_limit_authorize", "ratelimitauthorize", "60/1m",
-		"/oauth/authorize and /oauth/consent",
+		"Requests per client IP to /oauth/authorize and /oauth/consent",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitAuthorize }}
 	TokenRateLimit = RateLimitSetting{"rate_limit_token", "ratelimittoken", "120/1m",
-		"/oauth/token and /oauth/revoke",
+		"Requests per client IP to /oauth/token and /oauth/revoke",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitToken }}
 	RegisterRateLimit = RateLimitSetting{"rate_limit_register", "ratelimitregister", "10/1h",
-		"OAuth client registrations",
+		"Requests per client IP to register OAuth clients",
 		func(c *models.ConfigStruct) *string { return &c.RateLimitRegister }}
+	AccountRateLimit = RateLimitSetting{"rate_limit_account", "ratelimitaccount", "10/15m",
+		"Wrong passwords and MFA codes per account, from any client IP, before its sign-in is locked",
+		func(c *models.ConfigStruct) *string { return &c.RateLimitAccount }}
 
-	RateLimitSettings = []RateLimitSetting{LoginRateLimit, MFARateLimit, ResetRateLimit, AuthorizeRateLimit, TokenRateLimit, RegisterRateLimit}
+	RateLimitSettings = []RateLimitSetting{LoginRateLimit, MFARateLimit, ResetRateLimit, AuthorizeRateLimit, TokenRateLimit, RegisterRateLimit, AccountRateLimit}
 )
 
 // Value is where configFile stores this setting.

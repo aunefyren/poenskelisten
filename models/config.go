@@ -36,6 +36,7 @@ type ConfigStruct struct {
 	RateLimitAuthorize          string `json:"rate_limit_authorize"`
 	RateLimitToken              string `json:"rate_limit_token"`
 	RateLimitRegister           string `json:"rate_limit_register"`
+	RateLimitAccount            string `json:"rate_limit_account"`
 	OIDCEnabled                 bool   `json:"oidc_enabled"`
 	OIDCProviderName            string `json:"oidc_provider_name"`
 	OIDCIssuerURL               string `json:"oidc_issuer_url"`

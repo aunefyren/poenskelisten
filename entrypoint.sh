@@ -50,6 +50,7 @@ argCount=$#
 [ -n "$ratelimitauthorize" ] && set -- "$@" --ratelimitauthorize "$ratelimitauthorize"
 [ -n "$ratelimittoken" ] && set -- "$@" --ratelimittoken "$ratelimittoken"
 [ -n "$ratelimitregister" ] && set -- "$@" --ratelimitregister "$ratelimitregister"
+[ -n "$ratelimitaccount" ] && set -- "$@" --ratelimitaccount "$ratelimitaccount"
 
 # Add OIDC single sign-on flags if those environment variables are set
 [ -n "$oidcenabled" ] && set -- "$@" --oidcenabled "$oidcenabled"

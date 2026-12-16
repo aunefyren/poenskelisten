@@ -272,6 +272,11 @@ func APIDisableMFA(context *gin.Context) {
 		return
 	}
 
+	codeKey := codeAttemptKey(userID)
+	if accountLocked(context, codeKey, "user "+userID.String()) {
+		return
+	}
+
 	if err := user.CheckPassword(request.Password); err != nil {
 		logger.Log.Error("Invalid credentials during MFA disable.")
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials."})
@@ -287,6 +292,7 @@ func APIDisableMFA(context *gin.Context) {
 		return
 	}
 	if !verified {
+		accountAttempts.Failed(codeKey)
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Invalid code. Please try again."})
 		context.Abort()
 		return
@@ -316,6 +322,13 @@ func APIValidateMFA(context *gin.Context) {
 		logger.Log.Error("Failed to validate MFA challenge token. Error: " + err.Error())
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Your login attempt expired. Please log in again."})
 		context.Abort()
+		return
+	}
+
+	// A new challenge only costs a password login, so wrong codes are counted
+	// per user, across challenges and client IPs.
+	codeKey := codeAttemptKey(userID)
+	if accountLocked(context, codeKey, "user "+userID.String()) {
 		return
 	}
 
@@ -352,6 +365,7 @@ func APIValidateMFA(context *gin.Context) {
 		return
 	}
 	if !verified {
+		accountAttempts.Failed(codeKey)
 		context.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid code. Please try again."})
 		context.Abort()
 		return
