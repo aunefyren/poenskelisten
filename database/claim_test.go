@@ -324,3 +324,265 @@ func TestClaimAndJoinStartThePlan(t *testing.T) {
 		}
 	}
 }
+
+// Anyone on a claim sets its price, as they do its note; clearing it goes
+// back to the wish's price.
+func TestUpdateWishClaimPlanPrice(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{Price: floatPtr(899)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Price == nil || *plan.Price != 899 {
+		t.Errorf("price = %v, want 899", plan.Price)
+	}
+
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{ClearPrice: true}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan, err := GetWishClaimPlan(claimID); err != nil || plan.Price != nil {
+		t.Errorf("plan = (%+v, %v), want the price cleared", plan, err)
+	}
+}
+
+// The organizer sets what everyone pays; anyone else only what they pay.
+func TestUpdateWishClaimPlanContributionsOfOthers(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Contributions: map[uuid.UUID]*float64{
+		organizer.ID: floatPtr(600),
+		partner.ID:   floatPtr(400),
+	}}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := plan.Contributions[partner.ID]; got == nil || *got != 400 {
+		t.Errorf("partner's amount = %v, want 400", got)
+	}
+	if got := plan.Contributions[organizer.ID]; got == nil || *got != 600 {
+		t.Errorf("organizer's amount = %v, want 600", got)
+	}
+
+	// The partner may clear their own amount through the list, not the
+	// organizer's.
+	if err := UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{Contributions: map[uuid.UUID]*float64{partner.ID: nil}}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	err = UpdateWishClaimPlan(wish.ID, partner.ID, WishClaimPlanChange{Note: stringPtr("Mine"), Contributions: map[uuid.UUID]*float64{organizer.ID: floatPtr(1)}})
+	if !errors.Is(err, ErrNotWishClaimOrganizer) {
+		t.Errorf("err = %v, want ErrNotWishClaimOrganizer", err)
+	}
+	plan, err = GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Contributions[partner.ID] != nil || plan.Note != "" {
+		t.Errorf("plan = %+v, want the partner's amount cleared and nothing else changed", plan)
+	}
+	if got := plan.Contributions[organizer.ID]; got == nil || *got != 600 {
+		t.Errorf("organizer's amount = %v, want it kept", got)
+	}
+}
+
+// An amount for someone not on the claim saves nothing.
+func TestUpdateWishClaimPlanRefusesAnAmountForSomeoneOffTheClaim(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, _, claimID := sharedClaimSetup(t)
+	stranger := createTestUser(t)
+
+	err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{
+		Note:          stringPtr("Changed"),
+		Contributions: map[uuid.UUID]*float64{stranger.ID: floatPtr(10)},
+	})
+	if !errors.Is(err, ErrNotOnWishClaim) {
+		t.Errorf("err = %v, want ErrNotOnWishClaim", err)
+	}
+	if plan, err := GetWishClaimPlan(claimID); err != nil || plan.Note != "" {
+		t.Errorf("plan = (%+v, %v), want it untouched", plan, err)
+	}
+}
+
+// The organizer puts someone on the claim and gives them an amount in one
+// change, and takes someone off it.
+func TestUpdateWishClaimPlanAddsAndRemovesPeople(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	friend := createTestUser(t)
+
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{
+		AddParticipants:    []uuid.UUID{friend.ID},
+		RemoveParticipants: []uuid.UUID{partner.ID},
+		Contributions:      map[uuid.UUID]*float64{friend.ID: floatPtr(150)},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, on := plan.Contributions[partner.ID]; on || len(plan.Contributions) != 2 {
+		t.Errorf("contributions = %v, want the organizer and the friend", plan.Contributions)
+	}
+	if got := plan.Contributions[friend.ID]; got == nil || *got != 150 {
+		t.Errorf("friend's amount = %v, want 150", got)
+	}
+	if claim, err := GetLiveClaimOfUser(wish.ID, friend.ID); err != nil || claim == nil || claim.ID != claimID {
+		t.Errorf("friend's claim = (%v, %v), want the organizer's", claim, err)
+	}
+
+	// The partner, now off it, can be added back.
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{AddParticipants: []uuid.UUID{partner.ID}}); err != nil {
+		t.Fatalf("adding the partner back: unexpected error: %v", err)
+	}
+}
+
+func TestUpdateWishClaimPlanRefusesBadChangesOfPeople(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	other := createTestUser(t)
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Quantity: intPtr(1)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Someone with their own claim of the wish, which wants two.
+	if err := Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 2).Error; err != nil {
+		t.Fatalf("failed to raise the quantity: %v", err)
+	}
+	if err := claimWish(wish.ID, other.ID, 1); err != nil {
+		t.Fatalf("failed to claim: %v", err)
+	}
+	stranger := createTestUser(t)
+
+	cases := []struct {
+		name   string
+		userID uuid.UUID
+		change WishClaimPlanChange
+		want   error
+	}{
+		{"someone on another claim", organizer.ID, WishClaimPlanChange{AddParticipants: []uuid.UUID{other.ID}}, ErrAlreadyOnWishClaim},
+		{"someone on this claim", organizer.ID, WishClaimPlanChange{AddParticipants: []uuid.UUID{partner.ID}}, ErrAlreadyOnWishClaim},
+		{"taking off someone not on it", organizer.ID, WishClaimPlanChange{RemoveParticipants: []uuid.UUID{stranger.ID}}, ErrNotOnWishClaim},
+		{"taking off the organizer", organizer.ID, WishClaimPlanChange{RemoveParticipants: []uuid.UUID{organizer.ID}}, ErrRemovingWishClaimOrganizer},
+		{"a co-buyer adding", partner.ID, WishClaimPlanChange{AddParticipants: []uuid.UUID{stranger.ID}}, ErrNotWishClaimOrganizer},
+		{"a co-buyer removing", partner.ID, WishClaimPlanChange{RemoveParticipants: []uuid.UUID{organizer.ID}}, ErrNotWishClaimOrganizer},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.change.Note = stringPtr("Changed")
+			if err := UpdateWishClaimPlan(wish.ID, c.userID, c.change); !errors.Is(err, c.want) {
+				t.Errorf("err = %v, want %v", err, c.want)
+			}
+		})
+	}
+
+	plan, err := GetWishClaimPlan(claimID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.Note != "" || len(plan.Contributions) != 2 {
+		t.Errorf("plan = %+v, want it untouched", plan)
+	}
+}
+
+func TestGetMemberIDsOfWishlistGroups(t *testing.T) {
+	setupTestDB(t)
+	owner := createTestUser(t)
+	listA := createTestWishlist(t, owner.ID)
+	listB := createTestWishlist(t, owner.ID)
+	unshared := createTestWishlist(t, owner.ID)
+	both, onlyA, left, outsider := createTestUser(t), createTestUser(t), createTestUser(t), createTestUser(t)
+
+	join := func(groupID uuid.UUID, member models.User, enabled bool) {
+		t.Helper()
+		membership := models.GroupMembership{GormModel: models.GormModel{ID: uuid.New()}, GroupID: groupID, MemberID: member.ID, Enabled: true}
+		if _, err := CreateGroupMembershipInDB(membership); err != nil {
+			t.Fatalf("failed to join the group: %v", err)
+		}
+		if !enabled {
+			if err := Instance.Model(&models.GroupMembership{}).Where("group_memberships.id = ?", membership.ID).Update("enabled", false).Error; err != nil {
+				t.Fatalf("failed to leave the group: %v", err)
+			}
+		}
+	}
+	groupA := createTestGroup(t, owner.ID)
+	groupB := createTestGroup(t, owner.ID)
+	groupOther := createTestGroup(t, owner.ID)
+	join(groupA.ID, both, true)
+	join(groupA.ID, onlyA, true)
+	join(groupA.ID, left, false)
+	join(groupB.ID, both, true)
+	join(groupOther.ID, outsider, true)
+	addWishlistMembership(t, listA.ID, groupA.ID)
+	addWishlistMembership(t, listB.ID, groupB.ID)
+	addWishlistMembership(t, unshared.ID, groupOther.ID)
+
+	got, err := GetMemberIDsOfWishlistGroups([]uuid.UUID{listA.ID, listB.ID})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	seen := map[uuid.UUID]int{}
+	for _, id := range got {
+		seen[id]++
+	}
+	if len(got) != 2 || seen[both.ID] != 1 || seen[onlyA.ID] != 1 {
+		t.Errorf("members = %v, want %v and %v once each", got, both.ID, onlyA.ID)
+	}
+
+	if got, err := GetMemberIDsOfWishlistGroups(nil); err != nil || len(got) != 0 {
+		t.Errorf("no lists = (%v, %v), want none", got, err)
+	}
+}
+
+// With RefuseIfOtherClaims, nobody is added while the wish has another live
+// claim, and nothing else in the change is saved; without another claim the
+// add goes through.
+func TestUpdateWishClaimPlanRefuseIfOtherClaims(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, _, claimID := sharedClaimSetup(t)
+	friend, other := createTestUser(t), createTestUser(t)
+
+	if others, err := WishHasOtherLiveClaims(wish.ID, claimID); err != nil || others {
+		t.Fatalf("other claims = (%v, %v), want none", others, err)
+	}
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Quantity: intPtr(1)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 2).Error; err != nil {
+		t.Fatalf("failed to raise the quantity: %v", err)
+	}
+	if err := claimWish(wish.ID, other.ID, 1); err != nil {
+		t.Fatalf("failed to claim: %v", err)
+	}
+	if others, err := WishHasOtherLiveClaims(wish.ID, claimID); err != nil || !others {
+		t.Fatalf("other claims = (%v, %v), want one", others, err)
+	}
+
+	err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{
+		Note:                stringPtr("Changed"),
+		AddParticipants:     []uuid.UUID{friend.ID},
+		RefuseIfOtherClaims: true,
+	})
+	if !errors.Is(err, ErrWishClaimAddingClosed) {
+		t.Errorf("err = %v, want ErrWishClaimAddingClosed", err)
+	}
+	if plan, err := GetWishClaimPlan(claimID); err != nil || plan.Note != "" || len(plan.Contributions) != 2 {
+		t.Errorf("plan = (%+v, %v), want it untouched", plan, err)
+	}
+
+	// The flag only stops adding; other changes go through.
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Note: stringPtr("Changed"), RefuseIfOtherClaims: true}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	// Without it, the add goes through.
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{AddParticipants: []uuid.UUID{friend.ID}}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

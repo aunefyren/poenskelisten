@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"aunefyren/poenskelisten/config"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -273,6 +274,10 @@ func TestClaimEndpointsFailOnDatabaseErrors(t *testing.T) {
 		{"reading a plan", "query", "wish_claim_participants", 1, GetMyClaims, "GET", ""},
 		{"saving a plan", "update", "wish_claims", 0, UpdateWishClaimPlan, "PATCH", `{"progress":"given"}`},
 		{"reading your claim", "query", "wish_claims", 0, GetMyClaim, "GET", ""},
+		// The last query of wishlist_memberships each makes is the one that
+		// lists the members of the lists' groups.
+		{"listing who can be added", "query", "wishlist_memberships", 3, GetClaimCoBuyerCandidates, "GET", ""},
+		{"checking who is added", "query", "wishlist_memberships", 3, UpdateWishClaimPlan, "PATCH", `{"add_participants":["` + uuid.NewString() + `"]}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -377,6 +382,7 @@ func TestClaimEndpointsRefuseAMissingToken(t *testing.T) {
 		{"listing", GetMyClaims, ""},
 		{"reading one", GetMyClaim, ""},
 		{"planning", UpdateWishClaimPlan, `{"progress":"bought"}`},
+		{"listing who can be added", GetClaimCoBuyerCandidates, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -397,6 +403,7 @@ func TestClaimEndpointsFailWhenTheWishlistsCantBeRead(t *testing.T) {
 		{"listing", GetMyClaims, ""},
 		{"reading one", GetMyClaim, ""},
 		{"planning", UpdateWishClaimPlan, `{"progress":"bought"}`},
+		{"listing who can be added", GetClaimCoBuyerCandidates, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -648,5 +655,439 @@ func TestClaimAndJoinRefuseABadPlan(t *testing.T) {
 				t.Errorf("claims = %+v, want none", claims)
 			}
 		})
+	}
+}
+
+// planOf reads the plan of the caller's claim from an answer to PATCH
+// /wishes/:id/claim/plan.
+func planOf(t *testing.T, w *httptest.ResponseRecorder) models.WishClaimPlan {
+	t.Helper()
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Claim models.ClaimOverviewObject `json:"claim"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to parse the answer: %v", err)
+	}
+	return *ownClaim(t, body.Claim).Plan
+}
+
+// amountOf returns what a user pays in a plan, or nil.
+func amountOf(t *testing.T, plan models.WishClaimPlan, userID uuid.UUID) *float64 {
+	t.Helper()
+	for _, contribution := range plan.Contributions {
+		if contribution.User.ID == userID {
+			return contribution.Amount
+		}
+	}
+	t.Fatalf("%v isn't in the plan %+v", userID, plan.Contributions)
+	return nil
+}
+
+// silenceAddedMail keeps the e-mail to someone added to a claim from being
+// sent, and returns a channel that gets who it would have gone to.
+func silenceAddedMail(t *testing.T) chan uuid.UUID {
+	t.Helper()
+	original := addedToClaimNotifier
+	t.Cleanup(func() { addedToClaimNotifier = original })
+	added := make(chan uuid.UUID, 10)
+	addedToClaimNotifier = func(_ uuid.UUID, _ uuid.UUID, addedID uuid.UUID) { added <- addedID }
+	return added
+}
+
+// silenceRemovedMail keeps the e-mail to someone taken off a claim from
+// being sent, and returns a channel that gets who it would have gone to.
+func silenceRemovedMail(t *testing.T) chan uuid.UUID {
+	t.Helper()
+	original := removedFromClaimNotifier
+	t.Cleanup(func() { removedFromClaimNotifier = original })
+	removed := make(chan uuid.UUID, 10)
+	removedFromClaimNotifier = func(_ uuid.UUID, _ uuid.UUID, removedID uuid.UUID) { removed <- removedID }
+	return removed
+}
+
+// getCandidates runs GET /wishes/:id/claim/candidates as userID.
+func getCandidates(t *testing.T, wishID, userID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishTestSend(t, wishTestReq{
+		handler: GetClaimCoBuyerCandidates,
+		method:  "GET",
+		path:    "/api/auth/wishes/" + wishID.String() + "/claim/candidates",
+		params:  gin.Params{{Key: "wish_id", Value: wishID.String()}},
+	}, authHeader(t, userID, false))
+}
+
+func candidateIDs(t *testing.T, w *httptest.ResponseRecorder) []uuid.UUID {
+	t.Helper()
+	if w.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Users []models.UserMinimal `json:"users"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to parse the answer: %v", err)
+	}
+	ids := []uuid.UUID{}
+	for _, user := range body.Users {
+		ids = append(ids, user.ID)
+	}
+	return ids
+}
+
+func TestUpdateWishClaimPlanSetsThePrice(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, _, wish := claimSetup(t)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+
+	if plan := planOf(t, patchPlan(t, wish.ID, claimant.ID, `{"price":1299.5}`)); plan.Price == nil || *plan.Price != 1299.5 {
+		t.Errorf("price = %v, want 1299.5", plan.Price)
+	}
+	if plan := planOf(t, patchPlan(t, wish.ID, claimant.ID, `{"clear_price":true}`)); plan.Price != nil {
+		t.Errorf("price = %v, want it cleared", *plan.Price)
+	}
+}
+
+// The organizer sets what each person on the claim pays; a co-buyer only
+// what they pay themselves.
+func TestUpdateWishClaimPlanSetsEveryonesShare(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	partner := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	joinClaimForTest(t, wish.ID, partner.ID)
+
+	body := `{"contributions":[{"user_id":"` + claimant.ID.String() + `","amount":300},{"user_id":"` + partner.ID.String() + `","amount":200}]}`
+	plan := planOf(t, patchPlan(t, wish.ID, claimant.ID, body))
+	if got := amountOf(t, plan, claimant.ID); got == nil || *got != 300 {
+		t.Errorf("organizer's share = %v, want 300", got)
+	}
+	if got := amountOf(t, plan, partner.ID); got == nil || *got != 200 {
+		t.Errorf("partner's share = %v, want 200", got)
+	}
+
+	// The partner clears their own share through the list ...
+	plan = planOf(t, patchPlan(t, wish.ID, partner.ID, `{"contributions":[{"user_id":"`+partner.ID.String()+`","amount":null}]}`))
+	if got := amountOf(t, plan, partner.ID); got != nil {
+		t.Errorf("partner's share = %v, want it cleared", *got)
+	}
+	// ... but can't set the organizer's.
+	w := patchPlan(t, wish.ID, partner.ID, `{"contributions":[{"user_id":"`+claimant.ID.String()+`","amount":1}]}`)
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "Only the person who organizes this claim can change it." {
+		t.Errorf("status = %d, want 400 for a co-buyer; body=%s", w.Code, w.Body.String())
+	}
+	// Nor can the organizer give someone off the claim a share.
+	w = patchPlan(t, wish.ID, claimant.ID, `{"contributions":[{"user_id":"`+uuid.NewString()+`","amount":1}]}`)
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "That person isn't on this claim." {
+		t.Errorf("status = %d, want 400 for a stranger; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateWishClaimPlanRefusesBadBudgets(t *testing.T) {
+	setupControllersDB(t)
+	_, claimant, _, wish := claimSetup(t)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	self := claimant.ID.String()
+	other := uuid.NewString()
+
+	cases := []struct {
+		name, body, field string
+	}{
+		{"zero price", `{"price":0}`, "price"},
+		{"negative price", `{"price":-5}`, "price"},
+		{"huge price", `{"price":1e12}`, "price"},
+		{"set and clear the price", `{"price":5,"clear_price":true}`, "price"},
+		{"a share without a person", `{"contributions":[{"user_id":"00000000-0000-0000-0000-000000000000","amount":1}]}`, "contributions"},
+		{"two shares for one person", `{"contributions":[{"user_id":"` + other + `","amount":1},{"user_id":"` + other + `","amount":2}]}`, "contributions"},
+		{"a negative share", `{"contributions":[{"user_id":"` + other + `","amount":-1}]}`, "contributions"},
+		{"your share twice", `{"contribution":1,"contributions":[{"user_id":"` + self + `","amount":2}]}`, "contribution"},
+		{"adding yourself", `{"add_participants":["` + self + `"]}`, "participants"},
+		{"adding someone twice", `{"add_participants":["` + other + `","` + other + `"]}`, "participants"},
+		{"adding no one", `{"add_participants":["00000000-0000-0000-0000-000000000000"]}`, "participants"},
+		{"removing yourself", `{"remove_participants":["` + self + `"]}`, "participants"},
+		{"adding and removing someone", `{"add_participants":["` + other + `"],"remove_participants":["` + other + `"]}`, "participants"},
+		{"removing someone twice", `{"remove_participants":["` + other + `","` + other + `"]}`, "participants"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := patchPlan(t, wish.ID, claimant.ID, c.body)
+			if w.Code != 400 {
+				t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+			}
+			if field, _ := parseWishBody(t, w)["field"].(string); field != c.field {
+				t.Errorf("field = %q, want %q", field, c.field)
+			}
+		})
+	}
+}
+
+// The organizer can add anyone who could claim the wish through a list they
+// see too: not the wish's owner, its lists' collaborators, people only on
+// lists the organizer doesn't see, or people on the claim already.
+func TestGetClaimCoBuyerCandidates(t *testing.T) {
+	setupControllersDB(t)
+	f := sharedWishSetup(t)
+	friend, partner := createTestUser(t), createTestUser(t)
+	groupA := createTestGroup(t, f.owner.ID)
+	addGroupMembership(t, groupA.ID, friend.ID)
+	addGroupMembership(t, groupA.ID, partner.ID)
+	addGroupMembership(t, groupA.ID, f.collaborator.ID)
+	addGroupMembership(t, groupA.ID, f.owner.ID)
+	addWishlistMembership(t, f.listA.ID, groupA.ID)
+	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
+	joinClaimForTest(t, f.wish.ID, partner.ID)
+
+	got := candidateIDs(t, getCandidates(t, f.wish.ID, f.memberA.ID))
+	if len(got) != 1 || got[0] != friend.ID {
+		t.Errorf("candidates = %v, want only the friend %v", got, friend.ID)
+	}
+
+	// Only the organizer may ask, and only while they see their claim.
+	if w := getCandidates(t, f.wish.ID, partner.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "Only the person who organizes this claim can change it." {
+		t.Errorf("co-buyer: status = %d; body=%s", w.Code, w.Body.String())
+	}
+	if w := getCandidates(t, f.wish.ID, friend.ID); w.Code != 400 || parseWishBody(t, w)["error"] != "You haven't claimed this wish." {
+		t.Errorf("someone off the claim: status = %d; body=%s", w.Code, w.Body.String())
+	}
+	w, ctx := wishCtx("GET", "/", "")
+	ctx.Params = gin.Params{{Key: "wish_id", Value: "not-an-id"}}
+	ctx.Request.Header.Set("Authorization", authHeader(t, f.memberA.ID, false))
+	GetClaimCoBuyerCandidates(ctx)
+	if w.Code != 400 {
+		t.Errorf("bad wish ID: status = %d, want 400", w.Code)
+	}
+}
+
+// The organizer adds a co-buyer with their share in one save, and they are
+// told; taking them off again works the same way.
+func TestUpdateWishClaimPlanAddsAndRemovesCoBuyers(t *testing.T) {
+	setupControllersDB(t)
+	added := silenceAddedMail(t)
+	removed := silenceRemovedMail(t)
+	restoreConfig(t)
+	config.ConfigFile.SMTPEnabled = true
+	_, claimant, wishlist, wish := claimSetup(t)
+	friend := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+
+	body := `{"add_participants":["` + friend.ID.String() + `"],"contributions":[{"user_id":"` + friend.ID.String() + `","amount":75}]}`
+	plan := planOf(t, patchPlan(t, wish.ID, claimant.ID, body))
+	if got := amountOf(t, plan, friend.ID); got == nil || *got != 75 {
+		t.Errorf("friend's share = %v, want 75", got)
+	}
+	// The e-mail goes in the background.
+	select {
+	case told := <-added:
+		if told != friend.ID {
+			t.Errorf("told %v, want the friend %v", told, friend.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("nobody was told")
+	}
+
+	plan = planOf(t, patchPlan(t, wish.ID, claimant.ID, `{"remove_participants":["`+friend.ID.String()+`"]}`))
+	if len(plan.Contributions) != 1 || isOnClaim(t, wish.ID, friend.ID) {
+		t.Errorf("contributions = %+v, want only the organizer", plan.Contributions)
+	}
+	select {
+	case told := <-removed:
+		if told != friend.ID {
+			t.Errorf("told %v of the removal, want the friend %v", told, friend.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("nobody was told of the removal")
+	}
+	w := patchPlan(t, wish.ID, claimant.ID, `{"remove_participants":["`+friend.ID.String()+`"]}`)
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "That person isn't on this claim." {
+		t.Errorf("removing them again: status = %d; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// Someone the organizer couldn't find among the candidates, and someone
+// buying the wish on another claim, get one answer, so it doesn't say who is
+// buying on a list that hides its claimers.
+func TestUpdateWishClaimPlanRefusesToAddWhoCant(t *testing.T) {
+	setupControllersDB(t)
+	silenceAddedMail(t)
+	owner, claimant, wishlist, wish := claimSetup(t)
+	wish.Quantity = 2
+	if _, err := database.UpdateWishInDB(wish); err != nil {
+		t.Fatalf("failed to raise the quantity: %v", err)
+	}
+	buyer := secondClaimant(t, wishlist)
+	partner := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+	wishTestSeedClaim(t, wish.ID, buyer.ID)
+	stranger := createTestUser(t)
+
+	var answers []string
+	for _, personID := range []uuid.UUID{buyer.ID, stranger.ID, owner.ID} {
+		w := patchPlan(t, wish.ID, claimant.ID, `{"add_participants":["`+personID.String()+`"]}`)
+		if w.Code != 400 {
+			t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+		}
+		answers = append(answers, w.Body.String())
+	}
+	if answers[0] != answers[1] || answers[1] != answers[2] {
+		t.Errorf("answers differ: %q", answers)
+	}
+
+	// A co-buyer may not add anyone.
+	claim, err := database.GetLiveClaimOfUser(wish.ID, claimant.ID)
+	if err != nil || claim == nil {
+		t.Fatalf("claim = (%v, %v), want the claimant's", claim, err)
+	}
+	participant := models.WishClaimParticipant{ClaimID: claim.ID, UserID: partner.ID}
+	participant.ID = uuid.New()
+	if err := database.Instance.Create(&participant).Error; err != nil {
+		t.Fatalf("failed to join the claim: %v", err)
+	}
+	friend := secondClaimant(t, wishlist)
+	w := patchPlan(t, wish.ID, partner.ID, `{"add_participants":["`+friend.ID.String()+`"]}`)
+	if w.Code != 400 || parseWishBody(t, w)["error"] != "Only the person who organizes this claim can change it." {
+		t.Errorf("co-buyer adding: status = %d; body=%s", w.Code, w.Body.String())
+	}
+	if isOnClaim(t, wish.ID, friend.ID) || isOnClaim(t, wish.ID, stranger.ID) {
+		t.Errorf("someone was added")
+	}
+}
+
+// On a list that hides its claimers, a refused add would tell the organizer
+// who else is buying the wish, so nobody can be added while anyone else is.
+// Once the list shows its claimers, or nobody else is buying, adding opens.
+func TestClaimAddingClosesWhileHiddenClaimersBuy(t *testing.T) {
+	setupControllersDB(t)
+	silenceAddedMail(t)
+	_, claimant, wishlist, wish := claimSetup(t)
+	wish.Quantity = 2
+	if _, err := database.UpdateWishInDB(wish); err != nil {
+		t.Fatalf("failed to raise the quantity: %v", err)
+	}
+	wishlist.HideClaimers = boolPtr(true)
+	wishlist, err := database.UpdateWishlistInDB(wishlist)
+	if err != nil {
+		t.Fatalf("failed to hide claimers: %v", err)
+	}
+	friend := secondClaimant(t, wishlist)
+	buyer := secondClaimant(t, wishlist)
+	wishTestSeedClaim(t, wish.ID, claimant.ID)
+
+	closed := func() bool {
+		t.Helper()
+		w := getCandidates(t, wish.ID, claimant.ID)
+		if w.Code != 200 {
+			t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+		}
+		value, _ := parseWishBody(t, w)["adding_closed"].(bool)
+		return value
+	}
+
+	// Nobody else is buying it: open, though claimers are hidden.
+	if closed() {
+		t.Errorf("adding closed with nobody else buying")
+	}
+
+	wishTestSeedClaim(t, wish.ID, buyer.ID)
+	if !closed() {
+		t.Errorf("adding open while a hidden claimer buys")
+	}
+	if got := candidateIDs(t, getCandidates(t, wish.ID, claimant.ID)); len(got) != 0 {
+		t.Errorf("candidates = %v, want none while adding is closed", got)
+	}
+	for _, personID := range []uuid.UUID{friend.ID, buyer.ID} {
+		w := patchPlan(t, wish.ID, claimant.ID, `{"add_participants":["`+personID.String()+`"]}`)
+		if w.Code != 400 || parseWishBody(t, w)["error"] != cantAddToClaimMessage {
+			t.Errorf("adding %v: status = %d; body=%s", personID, w.Code, w.Body.String())
+		}
+	}
+	if isOnClaim(t, wish.ID, friend.ID) {
+		t.Errorf("the friend was added")
+	}
+
+	// The list shows its claimers again: open.
+	wishlist.HideClaimers = boolPtr(false)
+	if _, err := database.UpdateWishlistInDB(wishlist); err != nil {
+		t.Fatalf("failed to show claimers: %v", err)
+	}
+	if closed() {
+		t.Errorf("adding closed on a list that shows its claimers")
+	}
+	if w := patchPlan(t, wish.ID, claimant.ID, `{"add_participants":["`+friend.ID.String()+`"]}`); w.Code != 200 {
+		t.Errorf("adding the friend: status = %d; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// The e-mail names the organizer and a list both of them see.
+func TestNotifyAddedToClaim(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	type sent struct {
+		to, organizer string
+		wishlist      uuid.UUID
+	}
+	var mails []sent
+	original := sendAddedToClaimMail
+	t.Cleanup(func() { sendAddedToClaimMail = original })
+	sendAddedToClaimMail = func(user models.User, wish models.WishObject, wishlist models.WishlistUser, organizerName string) error {
+		mails = append(mails, sent{user.ID.String(), organizerName, wishlist.ID})
+		return original(user, wish, wishlist, organizerName)
+	}
+
+	_, claimant, wishlist, wish := claimSetup(t)
+	friend := secondClaimant(t, wishlist)
+	notifyAddedToClaim(wish.ID, claimant.ID, friend.ID)
+	want := sent{friend.ID.String(), claimant.FirstName + " " + claimant.LastName, wishlist.ID}
+	if len(mails) != 1 || mails[0] != want {
+		t.Errorf("mails = %+v, want %+v", mails, want)
+	}
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("sent %d e-mails, want one", got)
+	}
+
+	// Nothing for a wish that's gone, or someone sharing no list with the
+	// organizer.
+	notifyAddedToClaim(uuid.New(), claimant.ID, friend.ID)
+	notifyAddedToClaim(wish.ID, claimant.ID, createTestUser(t).ID)
+	if len(mails) != 1 {
+		t.Errorf("mails = %+v, want no more", mails)
+	}
+}
+
+// The e-mail to someone taken off a claim names the organizer and a list
+// both of them see.
+func TestNotifyRemovedFromClaim(t *testing.T) {
+	setupControllersDB(t)
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+	type sent struct {
+		to, organizer string
+		wishlist      uuid.UUID
+	}
+	var mails []sent
+	original := sendRemovedFromClaimMail
+	t.Cleanup(func() { sendRemovedFromClaimMail = original })
+	sendRemovedFromClaimMail = func(user models.User, wish models.WishObject, wishlist models.WishlistUser, organizerName string) error {
+		mails = append(mails, sent{user.ID.String(), organizerName, wishlist.ID})
+		return original(user, wish, wishlist, organizerName)
+	}
+
+	_, claimant, wishlist, wish := claimSetup(t)
+	friend := secondClaimant(t, wishlist)
+	notifyRemovedFromClaim(wish.ID, claimant.ID, friend.ID)
+	want := sent{friend.ID.String(), claimant.FirstName + " " + claimant.LastName, wishlist.ID}
+	if len(mails) != 1 || mails[0] != want {
+		t.Errorf("mails = %+v, want %+v", mails, want)
+	}
+	if got := srv.messageCount(); got != 1 {
+		t.Errorf("sent %d e-mails, want one", got)
+	}
+
+	notifyRemovedFromClaim(uuid.New(), claimant.ID, friend.ID)
+	notifyRemovedFromClaim(wish.ID, claimant.ID, createTestUser(t).ID)
+	if len(mails) != 1 {
+		t.Errorf("mails = %+v, want no more", mails)
 	}
 }

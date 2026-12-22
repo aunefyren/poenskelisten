@@ -29,8 +29,8 @@ Share gift ideas, see which ones are already taken, and avoid the awkward “oh�
 - Create groups to share wishlists with multiple people
 - Claim wishes anonymously (others see it's taken - owner does not)
 - Ask for more than one of a wish ("3 × Set of four socks"), and let several people each claim some of them
-- Buy a gift together: open your claim so others can chip in, and see who you're buying it with (even when the list hides claimers from each other)
-- Plan the gifts you're buying on one page, "My claims": every claim from every list, by occasion, with how far each has got (planned, bought, given), a note for everyone buying it, and what each person pays
+- Buy a gift together: open your claim so others can chip in, or add the people you're buying it with yourself (unless the list hides claimers and someone else is buying it too), and see who you're buying it with (even when the list hides claimers from each other)
+- Plan the gifts you're buying on one page, "My claims": every claim from every list, by occasion, with how far each has got (planned, bought, given), a note for everyone buying it, what it really costs when the wishlist's price is wrong or missing, and what each person pays, as an amount or a percentage that fill each other in
 - A claim is released when its claimer can no longer see the wish (it was taken off their lists, or they left the group), so it never blocks a wish they can't buy
 - Organise wishes into categories, and sort or group them on a wishlist
 - Show one wish on several of your wishlists, or on shared ones you collaborate on, with one claim that holds on all of them

@@ -179,14 +179,23 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   for picking one of a few options, e.g. Keep / Replace / Remove an image. Real
   `<button>`s with `aria-pressed`; the selected part fills `--mediumblue`.
   It is as wide as its options and centered, also in a form, whose other
-  wrappers span it.
+  wrappers span it, but never wider than its container. Labels are as long
+  as the reader's language makes them ("Planlagt", "Remplacer"), so never
+  size a part to fit its English label (no fixed widths, no `flex-basis: 0`
+  with `min-width: 0`). When the parts don't fit side by side, they narrow
+  and their labels wrap: on phones a part's side padding drops to `0.5em`
+  first, and a word breaks (hyphenated where the browser can, by the page's
+  `lang`) only as a last resort. A label is never cut off by the control's
+  rounded edge.
 - **Progress track** (`.button-grouping.claim-progress-track`): a segmented
   control for steps that come in order, such as a claim's planned → bought →
   given. Steps not yet reached are `--white` with `--darkblue` text, the steps
   passed fill `--mediumblue` with `--white` text, and the current one fills
   `--darkblue` with `--eggshell` text at 600, so it reads as how far something
-  has got. Use it only where the options really are a sequence; for a plain
-  choice, use the segmented control above.
+  has got. The steps are equal columns (a grid of `1fr` columns) as wide as
+  the longest label, so the track looks the same whichever step is longest
+  in the reader's language. Use it only where the options really are a
+  sequence; for a plain choice, use the segmented control above.
 
 Interactive elements are `<button>`, `<a>`, `<input>` or `<select>`, never a
 clickable `<div>`, so they can be reached and used from the keyboard.
@@ -217,7 +226,9 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
 - **Info box** (`.wishlist-info`, `.group-info`, `.server-info`): the same
   surface, used for a page's own details above its list.
 - **Claim card** (`.wish-wrapper.claim-card`, on "My claims"): a wish card
-  with the claim's progress pill in the date's place, a "Plan this gift" card
+  with the claim's progress pill in the date's place, its price pill showing
+  what the claim costs in all (the price its buyers set, else the wishlist's
+  price × the units claimed), a "Plan this gift" card
   button (opening "Your claim") among its actions, and under its row who
   is buying it (0.85rem `--mediumblue`) and the shared note. Claims are grouped
   in sections, one per wishlist (the one the claim was made through, while
@@ -317,9 +328,45 @@ Cancel (`.claim-dialog-leave`), so it never reads as the form's own submit.
 **Claim dialogs** (`web/js/claimFunctions.js`, shared by the wishlist page and
 My claims): claiming, chipping in and "Your claim" are dialogs built from the
 same fields, in this order: how many and "Others can chip in" (only for a new
-claim or its organizer), the progress track, the shared note, then your share,
-with "Who pays what" under it. "Your claim" is the one place a claim is
-changed, from either page, and saves the claim and its plan in one request.
+claim or its organizer), the progress track, the shared note, then your share.
+"Your claim" is the one place a claim is changed, from either page, and saves
+the claim and its plan in one request. In it, your share gives way to the
+claim's budget:
+
+- **What it costs** (`#claim_price`), optional, with the wishlist's price for
+  the units claimed as its placeholder and named in its hint. It is for the
+  whole claim, so a price written in it doesn't follow a change to how many;
+  the hint says so once the units change.
+- **Who pays what** (`.claim-shares`): a row per person, their name on the
+  left. A share you may change (your own; everyone's you can see, as
+  organizer) is an amount field and a percentage field
+  (`.claim-share-percent`, with a `%` after it) that fill each other in;
+  anyone else's is their amount as a price pill and its percentage in
+  0.85rem `--mediumblue`. On phones the name takes its own line, with the
+  fields under it. The organizer's rows end in a `user-minus.svg` card action
+  that takes that person off; their own row keeps the same room empty, so
+  the fields line up.
+- **Autofill.** Once something changes, the shares nobody chose an amount for
+  are filled in with what's left of the cost; a share someone typed, even
+  emptied, stays as they left it. Someone whose share you can't change and
+  who hasn't set one still counts for an equal part of what's left, which
+  stays theirs to fill, so it isn't all handed to you. Someone buying alone counts as paying all
+  of it without that being saved, shown as the fields' placeholders. The
+  percentage fields are disabled until the cost is known.
+- **The coverage bar** (`.claim-coverage`): one outlined bar, a 1em pill
+  0.75em tall, `--white` where nothing covers it, each share a part of it,
+  the parts alternating `--mediumblue` and `--darkblue` with a 1px `--white`
+  line between them. It is `aria-hidden`: the sentence under it ("$850 of
+  $1200 covered.") says the same and is announced as it changes. Use the bar
+  only for parts of one known whole.
+- **Split evenly** (`button.button-secondary`), for the organizer when the
+  cost is known and two or more shares can change.
+- **Add someone buying it with you**, for the organizer when anyone can be
+  added: a `<select>` and a `user-plus.svg` card action beside it. People
+  added or taken off show at once and are saved with the rest. When every
+  list the organizer could add someone through hides who claims and someone
+  else is buying the wish, a refusal would name that buyer, so the picker
+  gives way to a `form-hint` pointing to chipping in instead.
 
 ### Alerts
 
@@ -371,8 +418,9 @@ Keep state transitions at 0.3s or less, and disable new animations under
 - Name things the way users see them: wishlists, wishes, claims, groups, not
   placements, records or objects.
 - A claim's progress is **planned**, **bought** or **given**; what one person
-  pays toward a shared claim is their **share**. The page that lists your
-  claims is **My claims**.
+  pays toward a shared claim is their **share**, and what the gift costs the
+  people buying it is **what it costs** (the wishlist's is its **price**). The
+  page that lists your claims is **My claims**.
 - You **claim** a gift, **chip in** on someone's open claim, and **unclaim**
   (the organizer) or **leave this claim** (anyone else). The dialog for a claim
   you're on is **Your claim**; a claim icon's name says what it opens ("Your
@@ -385,10 +433,14 @@ Before calling a UI change done:
 1. Run it in headless Chromium (see `CLAUDE.md`) at **320, 375 and 1440px**
    wide and in landscape (812×375), with touch emulation for the phone sizes.
 2. No horizontal scrolling on any page you touched; no JavaScript errors.
-3. Desktop pages you didn't mean to change are pixel-identical to `main`.
-4. Keyboard: every new control can be reached with Tab, shows focus, and works
+3. In every language in `i18n/locales`, not only English: no text runs
+   outside the control or pill that holds it. Set the test account's language
+   (`POST /api/auth/users/language`); the language cookie alone is overridden
+   by the account's at sign-in.
+4. Desktop pages you didn't mean to change are pixel-identical to `main`.
+5. Keyboard: every new control can be reached with Tab, shows focus, and works
    with Enter or Space.
-5. The change follows this guide, or updates it in the same PR when it
+6. The change follows this guide, or updates it in the same PR when it
    deliberately sets a new rule.
 
 ## Known deviations

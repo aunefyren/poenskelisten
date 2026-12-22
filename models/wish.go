@@ -198,6 +198,11 @@ type WishClaim struct {
 	// claims" page lists it under while its people can see it. Claims from
 	// before it was kept have none.
 	WishlistID *uuid.UUID `json:"wishlist_id" gorm:"type:varchar(100);default:null"`
+	// Price is what the gift costs the people on the claim in all, for all
+	// the units it covers together, when they've said: the wish's own price
+	// may be wrong, out of date or missing (#254). It is part of the plan, so the wish's
+	// owner never sees it.
+	Price *float64 `json:"price" gorm:"default:null"`
 }
 
 // WishClaimParticipant puts a user on a claim. Participants are removed with
@@ -229,10 +234,12 @@ type WishClaimObject struct {
 }
 
 // WishClaimPlan is how the people on a claim plan the gift: how far they've
-// got, a note they all see and change, and how much each of them pays.
+// got, a note they all see and change, what it costs them in all (nil when
+// they go by the wish's price), and how much each of them pays.
 type WishClaimPlan struct {
 	Progress      string                        `json:"progress"`
 	Note          string                        `json:"note"`
+	Price         *float64                      `json:"price"`
 	Contributions []WishClaimContributionObject `json:"contributions"`
 }
 
@@ -247,16 +254,33 @@ type WishClaimContributionObject struct {
 // WishClaimPlanRequest changes the plan of the caller's claim of a wish
 // (PATCH /wishes/:id/claim/plan). Each field is changed only when given, and
 // at least one must be. Contribution is the caller's own amount;
-// ClearContribution removes it instead.
+// ClearContribution removes it instead. Price is what the gift costs the
+// people on the claim; ClearPrice goes back to the wish's price.
 type WishClaimPlanRequest struct {
 	Progress          *string  `json:"progress" sanitize:"trim"`
 	Note              *string  `json:"note" sanitize:"trim,text"`
 	Contribution      *float64 `json:"contribution"`
 	ClearContribution bool     `json:"clear_contribution"`
-	// Quantity and OpenToJoin change the claim itself, as only its
-	// organizer may.
-	Quantity   *int  `json:"quantity"`
-	OpenToJoin *bool `json:"open_to_join"`
+	Price             *float64 `json:"price"`
+	ClearPrice        bool     `json:"clear_price"`
+	// Contributions sets what each person listed pays, a nil amount
+	// clearing it. Anyone may list themselves; only the organizer may list
+	// others.
+	Contributions []WishClaimContributionChange `json:"contributions"`
+	// Quantity, OpenToJoin, AddParticipants and RemoveParticipants change
+	// the claim itself, as only its organizer may. Someone added can be
+	// given an amount in Contributions in the same request.
+	Quantity           *int        `json:"quantity"`
+	OpenToJoin         *bool       `json:"open_to_join"`
+	AddParticipants    []uuid.UUID `json:"add_participants"`
+	RemoveParticipants []uuid.UUID `json:"remove_participants"`
+}
+
+// WishClaimContributionChange sets what one person on a claim pays: Amount,
+// or nothing when it is nil.
+type WishClaimContributionChange struct {
+	UserID uuid.UUID `json:"user_id"`
+	Amount *float64  `json:"amount"`
 }
 
 // ClaimOverviewObject is one of the caller's claims as the "My claims" page
