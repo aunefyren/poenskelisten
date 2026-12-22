@@ -172,6 +172,58 @@ func SendSMTPJoinedClaim(user models.User, wish models.WishObject, wishlist mode
 	return d.DialAndSend(m)
 }
 
+// SendSMTPAddedToClaim tells user that organizerName put them on their claim
+// of the wish, so they are buying it together.
+func SendSMTPAddedToClaim(user models.User, wish models.WishObject, wishlist models.WishlistUser, organizerName string) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/claims"
+	lang := config.LanguageFor(user.Language)
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", i18n.T(lang, "You're buying a gift together with someone on {appName}", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "{name} has added you to their claim on the wish '{wish}' on the wishlist '{wishlist}', so you are buying it together.", "name", "<b>"+html.EscapeString(organizerName)+"</b>", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name)),
+		i18n.HTML(lang, "To see the gift and what each of you pays, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
+// SendSMTPRemovedFromClaim tells user that organizerName took them off their
+// claim of the wish, so they are no longer buying it together.
+func SendSMTPRemovedFromClaim(user models.User, wish models.WishObject, wishlist models.WishlistUser, organizerName string) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/wishlists/" + wishlist.ID.String()
+	lang := config.LanguageFor(user.Language)
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", i18n.T(lang, "You're no longer buying a gift together with someone on {appName}", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "{name} has taken you off their claim on the wish '{wish}' on the wishlist '{wishlist}', so you are no longer buying it together.", "name", "<b>"+html.EscapeString(organizerName)+"</b>", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name)),
+		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
 // SendSMTPWishlistTransferred tells user that fromName handed them the
 // wishlist, which is now theirs.
 func SendSMTPWishlistTransferred(user models.User, wishlist models.Wishlist, fromName string) error {

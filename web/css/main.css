@@ -1384,15 +1384,18 @@ button.claim-plan-button:focus-visible {
    --mediumblue and the current one --darkblue, so it reads as how far the
    gift has got rather than as three equal choices. The steps not yet reached
    stay white, as --lightblue can't carry text. */
-.claim-progress-track {
-  align-self: stretch;
+/* The steps are equal columns as wide as the longest label in the reader's
+   language, so no label is cut off by the track's rounded edge. Both classes,
+   so it wins over .button-grouping's flex, which comes later. */
+.button-grouping.claim-progress-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   margin: 0.5em;
 }
 
 .claim-progress-track button.button-grouping-part {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 0.5em 0.25em;
+  padding: 0.5em 0.75em;
   color: var(--darkblue);
   background-color: var(--white);
 }
@@ -1445,6 +1448,151 @@ button.claim-plan-button:focus-visible {
   color: var(--mediumblue);
   font-size: 0.85rem;
   font-style: italic;
+}
+
+/* The claim dialog shows and hides parts of itself with [hidden], which
+   button's display: flex would otherwise outrank. */
+.claim-dialog [hidden] {
+  display: none;
+}
+
+.claim-shares-name {
+  flex: 1 1 6em;
+  min-width: 0;
+}
+
+.claim-shares-fields {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5em;
+}
+
+.claim-shares-percent {
+  min-width: 3.5em;
+  color: var(--mediumblue);
+  font-size: 0.85rem;
+  text-align: right;
+}
+
+/* A share you can change: its amount and the same as a percentage of the
+   cost, which follow each other as you type. */
+.claim-shares-row-edit {
+  flex-wrap: wrap;
+}
+
+.claim-shares-fields input[type=number] {
+  margin: 0;
+}
+
+.claim-shares-fields .claim-share-amount {
+  width: 8em;
+}
+
+.claim-share-percent {
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+}
+
+.claim-shares-fields .claim-share-percent-input {
+  width: 4.5em;
+}
+
+.claim-share-percent-sign {
+  color: var(--mediumblue);
+}
+
+/* The organizer's own row keeps the room of the icon that takes others off,
+   so every row's fields line up. */
+.claim-share-remove-spacer {
+  flex-shrink: 0;
+  width: 2em;
+}
+
+.claim-shares-fields button.icon-button,
+.claim-add-row button.icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2em;
+  height: 2em;
+  margin: 0;
+  border-radius: 100%;
+}
+
+/* How the cost is split, drawn as one outlined bar: each share is a part of
+   it, the parts alternating ink so neighbours stay apart, and what nobody
+   covers yet stays white. */
+.claim-coverage {
+  display: flex;
+  align-self: stretch;
+  height: 0.75em;
+  margin: 0.5em 0.5em 0 0.5em;
+  overflow: hidden;
+  border: 0.15em solid var(--darkblue);
+  border-radius: 1em;
+  background-color: var(--white);
+}
+
+.claim-coverage-part {
+  flex: 0 0 auto;
+  height: 100%;
+  box-sizing: border-box;
+  background-color: var(--mediumblue);
+}
+
+.claim-coverage-part:nth-child(even) {
+  background-color: var(--darkblue);
+}
+
+.claim-coverage-part + .claim-coverage-part {
+  border-left: 1px solid var(--white);
+}
+
+form > button.claim-split-button {
+  margin: 0 auto 0.5em auto;
+}
+
+.claim-add-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0.5em;
+}
+
+.claim-add-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .claim-share-remove-spacer,
+  .claim-shares-fields button.icon-button,
+  .claim-add-row button.icon-button {
+    width: 2.5em;
+    height: 2.5em;
+  }
+}
+
+/* On phones a share's name takes its own line, with its fields under it. */
+@media (max-width: 36em) {
+  .claim-shares-row-edit .claim-shares-name {
+    flex-basis: 100%;
+  }
+
+  .claim-shares-row-edit .claim-shares-fields {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .claim-shares-fields .claim-share-amount {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
 }
 
 .user-active-profile-photo-img, .wish-image-thumbnail-img {
@@ -2226,6 +2374,7 @@ h2.front-list-title {
   border: 0.15em solid var(--darkblue);
   background-color: var(--darkblue);
   border-radius: 1em;
+  max-width: 100%;
 }
 
 .button-grouping-part {
@@ -2243,6 +2392,24 @@ button.button-grouping-part {
   border: none;
   border-radius: 0;
   font-weight: 300;
+}
+
+/* Labels are as long as the reader's language makes them. When the parts
+   don't fit side by side, a part narrows and its label wraps, breaking a
+   word only when it must, rather than running under the control's edge. */
+.button-grouping-part {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/* On phones the parts give up padding before their labels give up whole
+   words. After the progress track's own padding, so it narrows too. */
+@media (max-width: 36em) {
+  .button-grouping button.button-grouping-part {
+    padding-left: 0.5em;
+    padding-right: 0.5em;
+  }
 }
 
 @media (hover: hover) {

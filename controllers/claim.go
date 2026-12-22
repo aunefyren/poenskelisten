@@ -1,7 +1,9 @@
 package controllers
 
 import (
+	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/database"
+	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
@@ -10,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -46,6 +49,7 @@ func maskedClaimPlan(claim models.WishClaimObject, mask func(models.UserMinimal)
 	plan := models.WishClaimPlan{
 		Progress:      stored.Progress,
 		Note:          stored.Note,
+		Price:         stored.Price,
 		Contributions: make([]models.WishClaimContributionObject, 0, len(claim.Participants)),
 	}
 	for _, participant := range claim.Participants {
@@ -155,6 +159,12 @@ func sharesWishlist(userID uuid.UUID, otherID uuid.UUID, wishlists []models.Wish
 	return false, nil
 }
 
+// validClaimAmount reports whether amount is one a person may pay toward a
+// claim.
+func validClaimAmount(amount float64) bool {
+	return !math.IsNaN(amount) && amount >= 0 && amount <= maxClaimContribution
+}
+
 // validClaimPlan reports whether a claim's note and the caller's share, as a
 // request sets them (nil when it leaves one out), are ones a plan can hold.
 // When not, it has answered with a 400 naming the field.
@@ -163,12 +173,225 @@ func validClaimPlan(context *gin.Context, note *string, contribution *float64) b
 		context.JSON(http.StatusBadRequest, gin.H{"error": "The note can be at most 1000 characters long.", "field": "note"})
 		context.Abort()
 		return false
-	} else if contribution != nil && (math.IsNaN(*contribution) || *contribution < 0 || *contribution > maxClaimContribution) {
+	} else if contribution != nil && !validClaimAmount(*contribution) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Your share must be zero or more.", "field": "contribution"})
 		context.Abort()
 		return false
 	}
 	return true
+}
+
+// claimPlanRequestError checks the parts of a plan change that
+// validClaimPlan doesn't: the claim's price, the amounts it sets for each
+// person, and the people it adds and takes off. It returns the answer's
+// error and field when the request can't be saved, for the caller userID;
+// an empty error when it can.
+func claimPlanRequestError(request models.WishClaimPlanRequest, userID uuid.UUID) (message string, field string) {
+	if request.Price != nil && request.ClearPrice {
+		return i18n.N("Either set or clear the price, not both."), "price"
+	} else if request.Price != nil && (!validClaimAmount(*request.Price) || *request.Price == 0) {
+		return i18n.N("The price must be more than zero."), "price"
+	}
+
+	listed := map[uuid.UUID]bool{}
+	for _, change := range request.Contributions {
+		if utilities.HasNilID(change.UserID) {
+			return i18n.N("Failed to parse request."), "contributions"
+		} else if listed[change.UserID] {
+			return i18n.N("Each person can only be given one share."), "contributions"
+		} else if change.Amount != nil && !validClaimAmount(*change.Amount) {
+			return i18n.N("Each share must be zero or more."), "contributions"
+		}
+		listed[change.UserID] = true
+	}
+	if listed[userID] && (request.Contribution != nil || request.ClearContribution) {
+		return i18n.N("Either set or clear your share, not both."), "contribution"
+	}
+
+	added := map[uuid.UUID]bool{}
+	for _, personID := range request.AddParticipants {
+		if utilities.HasNilID(personID) || added[personID] {
+			return i18n.N("Failed to parse request."), "participants"
+		} else if personID == userID {
+			return i18n.N("You are on this claim already."), "participants"
+		}
+		added[personID] = true
+	}
+	removed := map[uuid.UUID]bool{}
+	for _, personID := range request.RemoveParticipants {
+		if utilities.HasNilID(personID) || removed[personID] || added[personID] {
+			return i18n.N("Failed to parse request."), "participants"
+		} else if personID == userID {
+			return i18n.N("To leave your own claim, unclaim it."), "participants"
+		}
+		removed[personID] = true
+	}
+	return "", ""
+}
+
+// claimCoBuyerCandidates returns the people the organizer of a claim of a
+// wish may put on it, by name: everyone who could claim the wish themselves
+// through one of its claimable lists that the organizer sees too, leaving
+// out the organizer and those in onClaim. Someone buying the wish on another
+// claim is listed like anyone else, and adding them is refused, which tells
+// the organizer they're buying it. That is only safe when the organizer can
+// see who is buying it anyway, so when every such list hides its claimers
+// and the wish has a claim besides claimID, adding is closed and nobody is
+// listed.
+func claimCoBuyerCandidates(organizerID uuid.UUID, wishID uuid.UUID, claimID uuid.UUID, onClaim map[uuid.UUID]bool) (claimCandidates, error) {
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		return claimCandidates{}, err
+	}
+	owners := map[uuid.UUID]bool{}
+	shared := []uuid.UUID{}
+	showsClaimers := false
+	for _, wishlist := range wishlists {
+		owners[wishlist.OwnerID] = true
+		if wishlist.Claimable == nil || !*wishlist.Claimable {
+			continue
+		}
+		canView, err := userCanViewWishlist(organizerID, wishlist.ID)
+		if err != nil {
+			return claimCandidates{}, err
+		} else if canView {
+			shared = append(shared, wishlist.ID)
+			showsClaimers = showsClaimers || wishlist.HideClaimers == nil || !*wishlist.HideClaimers
+		}
+	}
+	if !showsClaimers {
+		others, err := database.WishHasOtherLiveClaims(wishID, claimID)
+		if err != nil {
+			return claimCandidates{}, err
+		} else if others {
+			return claimCandidates{Users: []models.UserMinimal{}, ClaimersHidden: true, Closed: true}, nil
+		}
+	}
+
+	memberIDs, err := database.GetMemberIDsOfWishlistGroups(shared)
+	if err != nil {
+		return claimCandidates{}, err
+	}
+	candidates := []models.UserMinimal{}
+	for _, memberID := range memberIDs {
+		if memberID == organizerID || onClaim[memberID] || owners[memberID] {
+			continue
+		}
+		// The rule checkClaimRequest refuses a claim by: whoever helps
+		// manage any of the wish's lists never sees its claims.
+		manages, err := database.UserManagesAnyWishlistOfWish(memberID, wishID)
+		if err != nil {
+			return claimCandidates{}, err
+		} else if manages {
+			continue
+		}
+		profile, err := database.GetUserProfile(memberID)
+		if err != nil {
+			return claimCandidates{}, err
+		}
+		candidates = append(candidates, models.UserMinimal{GormModel: profile.GormModel, FirstName: profile.FirstName, LastName: profile.LastName})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a := strings.ToLower(candidates[i].FirstName + " " + candidates[i].LastName)
+		b := strings.ToLower(candidates[j].FirstName + " " + candidates[j].LastName)
+		if a != b {
+			return a < b
+		}
+		return candidates[i].ID.String() < candidates[j].ID.String()
+	})
+	return claimCandidates{Users: candidates, ClaimersHidden: !showsClaimers}, nil
+}
+
+// claimCandidates is who the organizer of a claim may put on it. With
+// ClaimersHidden, every list they could add someone through hides who claims
+// the wish, so nobody may be added while someone else is buying it; Closed
+// says that is so now.
+type claimCandidates struct {
+	Users          []models.UserMinimal
+	ClaimersHidden bool
+	Closed         bool
+}
+
+// organizedClaim returns the caller's live claim of a wish and who is on it,
+// by ID, when the caller organizes it. A nil claim means they are on no live
+// claim of it; organizes is false when someone else organizes the one they
+// are on.
+func organizedClaim(userID uuid.UUID, wishID uuid.UUID) (claim *models.WishClaim, onClaim map[uuid.UUID]bool, organizes bool, err error) {
+	claim, err = database.GetLiveClaimOfUser(wishID, userID)
+	if err != nil || claim == nil {
+		return nil, nil, false, err
+	} else if claim.UserID != userID {
+		return claim, nil, false, nil
+	}
+	plan, err := database.GetWishClaimPlan(claim.ID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	onClaim = make(map[uuid.UUID]bool, len(plan.Contributions))
+	for personID := range plan.Contributions {
+		onClaim[personID] = true
+	}
+	return claim, onClaim, true, nil
+}
+
+// GetClaimCoBuyerCandidates lists the people the caller may put on the claim
+// of a wish they organize (GET /wishes/:wish_id/claim/candidates), by name,
+// as claimCoBuyerCandidates picks them.
+func GetClaimCoBuyerCandidates(context *gin.Context) {
+	userID, err := middlewares.GetAuthUsername(context.GetHeader("Authorization"))
+	if err != nil {
+		logger.Log.Error("Failed to get user ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get user ID."})
+		context.Abort()
+		return
+	}
+
+	wishID, err := utilities.ParseID(context.Param("wish_id"))
+	if err != nil {
+		logger.Log.Error("Failed to parse wish ID. Error: " + err.Error())
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to parse wish ID."})
+		context.Abort()
+		return
+	}
+
+	// The same answer as everywhere else for someone who can't see their
+	// claim, so the list says nothing about it to them.
+	overview, err := claimOverviewForWish(userID, wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the people you can add."})
+		context.Abort()
+		return
+	} else if overview == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+		context.Abort()
+		return
+	}
+
+	claim, onClaim, organizes, err := organizedClaim(userID, wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the people you can add."})
+		context.Abort()
+		return
+	} else if claim == nil {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+		context.Abort()
+		return
+	} else if !organizes {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change it."})
+		context.Abort()
+		return
+	}
+
+	candidates, err := claimCoBuyerCandidates(userID, wishID, claim.ID, onClaim)
+	if err != nil {
+		logger.Log.Error("Failed to list who can join the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get the people you can add."})
+		context.Abort()
+		return
+	}
+	context.JSON(http.StatusOK, gin.H{"message": "People retrieved.", "users": candidates.Users, "adding_closed": candidates.Closed})
 }
 
 // GetMyClaim returns the caller's claim of a wish with its plan, as the "My
@@ -291,7 +514,9 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		return
 	}
 
-	if request.Progress == nil && request.Note == nil && request.Contribution == nil && !request.ClearContribution && request.Quantity == nil && request.OpenToJoin == nil {
+	if request.Progress == nil && request.Note == nil && request.Contribution == nil && !request.ClearContribution &&
+		request.Price == nil && !request.ClearPrice && len(request.Contributions) == 0 &&
+		request.Quantity == nil && request.OpenToJoin == nil && len(request.AddParticipants) == 0 && len(request.RemoveParticipants) == 0 {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Nothing to change on the plan."})
 		context.Abort()
 		return
@@ -319,6 +544,12 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		return
 	}
 
+	if message, field := claimPlanRequestError(request, userID); message != "" {
+		context.JSON(http.StatusBadRequest, gin.H{"error": message, "field": field})
+		context.Abort()
+		return
+	}
+
 	wishID, err := utilities.ParseID(context.Param("wish_id"))
 	if err != nil {
 		logger.Log.Error("Failed to parse wish ID. Error: " + err.Error())
@@ -341,15 +572,88 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		return
 	}
 
+	// Only the organizer may add anyone, and only someone they could find
+	// in the list GetClaimCoBuyerCandidates gives them. The database checks
+	// again, under the claim's lock, that nobody added is on a claim of the
+	// wish already.
+	refuseIfOtherClaims := false
+	if len(request.AddParticipants) > 0 {
+		claim, onClaim, organizes, err := organizedClaim(userID, wishID)
+		if err != nil {
+			logger.Log.Error("Failed to get the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update the plan."})
+			context.Abort()
+			return
+		} else if claim == nil {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
+			context.Abort()
+			return
+		} else if !organizes {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "Only the person who organizes this claim can change it."})
+			context.Abort()
+			return
+		}
+		candidates, err := claimCoBuyerCandidates(userID, wishID, claim.ID, onClaim)
+		if err != nil {
+			logger.Log.Error("Failed to list who can join the claim of wish '" + wishID.String() + "'. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update the plan."})
+			context.Abort()
+			return
+		} else if candidates.Closed {
+			context.JSON(http.StatusBadRequest, gin.H{"error": cantAddToClaimMessage, "field": "participants"})
+			context.Abort()
+			return
+		}
+		// Whether adding is closed can change before the save, as someone
+		// claims the wish; the database checks again under the claim's lock.
+		refuseIfOtherClaims = candidates.ClaimersHidden
+		allowed := make(map[uuid.UUID]bool, len(candidates.Users))
+		for _, candidate := range candidates.Users {
+			allowed[candidate.ID] = true
+		}
+		for _, personID := range request.AddParticipants {
+			if !allowed[personID] {
+				context.JSON(http.StatusBadRequest, gin.H{"error": cantAddToClaimMessage, "field": "participants"})
+				context.Abort()
+				return
+			}
+		}
+	}
+
+	contributions := make(map[uuid.UUID]*float64, len(request.Contributions))
+	for _, change := range request.Contributions {
+		contributions[change.UserID] = change.Amount
+	}
 	err = database.UpdateWishClaimPlan(wishID, userID, database.WishClaimPlanChange{
-		Progress:          request.Progress,
-		Note:              request.Note,
-		Contribution:      request.Contribution,
-		ClearContribution: request.ClearContribution,
-		Quantity:          request.Quantity,
-		OpenToJoin:        request.OpenToJoin,
+		Progress:            request.Progress,
+		Note:                request.Note,
+		Contribution:        request.Contribution,
+		ClearContribution:   request.ClearContribution,
+		Price:               request.Price,
+		ClearPrice:          request.ClearPrice,
+		Contributions:       contributions,
+		Quantity:            request.Quantity,
+		OpenToJoin:          request.OpenToJoin,
+		AddParticipants:     request.AddParticipants,
+		RemoveParticipants:  request.RemoveParticipants,
+		RefuseIfOtherClaims: refuseIfOtherClaims,
 	})
-	if errors.Is(err, database.ErrWishClaimNotFound) {
+	if errors.Is(err, database.ErrAlreadyOnWishClaim) || errors.Is(err, database.ErrWishClaimAddingClosed) {
+		// The same answer as for anyone else who can't be added, so it
+		// doesn't tell the organizer who is buying the wish on a list that
+		// hides its claimers.
+		context.JSON(http.StatusBadRequest, gin.H{"error": cantAddToClaimMessage, "field": "participants"})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrNotOnWishClaim) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "That person isn't on this claim."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrRemovingWishClaimOrganizer) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "To leave your own claim, unclaim it.", "field": "participants"})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrWishClaimNotFound) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You haven't claimed this wish."})
 		context.Abort()
 		return
@@ -380,5 +684,134 @@ func UpdateWishClaimPlan(context *gin.Context) {
 		context.Abort()
 		return
 	}
+	for _, personID := range request.AddParticipants {
+		NotifyAddedToWishClaim(wishID, userID, personID)
+	}
+	for _, personID := range request.RemoveParticipants {
+		NotifyRemovedFromWishClaim(wishID, userID, personID)
+	}
 	context.JSON(http.StatusOK, gin.H{"message": "Plan saved.", "claim": overview})
+}
+
+// cantAddToClaimMessage refuses to put someone on a claim, whatever the
+// reason: they can't claim the wish, or are buying it on another claim.
+var cantAddToClaimMessage = i18n.N("That person can't be added to this claim. They may not be able to claim this wish, or may be buying it already.")
+
+// NotifyAddedToWishClaim e-mails, in the background and only when e-mail is
+// set up, someone the organizer of a claim just put on it.
+func NotifyAddedToWishClaim(wishID uuid.UUID, organizerID uuid.UUID, addedID uuid.UUID) {
+	if config.ConfigFile.SMTPEnabled {
+		go addedToClaimNotifier(wishID, organizerID, addedID)
+	}
+}
+
+// addedToClaimNotifier is called once someone is put on a claim; tests
+// replace it.
+var addedToClaimNotifier = notifyAddedToClaim
+
+// sendAddedToClaimMail sends the e-mail notifyAddedToClaim writes; tests
+// replace it to see whom it names.
+var sendAddedToClaimMail = utilities.SendSMTPAddedToClaim
+
+// notifyAddedToClaim e-mails someone that the organizer of a claim put them
+// on it.
+func notifyAddedToClaim(wishID uuid.UUID, organizerID uuid.UUID, addedID uuid.UUID) {
+	mail, ok := claimMailContext(wishID, organizerID, addedID)
+	if !ok {
+		return
+	}
+	if err := sendAddedToClaimMail(mail.recipient, mail.wish, mail.wishlist, mail.organizerName); err != nil {
+		logger.Log.Error("Failed to e-mail someone added to a claim. Error: " + err.Error())
+	}
+}
+
+// NotifyRemovedFromWishClaim e-mails, in the background and only when e-mail
+// is set up, someone the organizer of a claim just took off it.
+func NotifyRemovedFromWishClaim(wishID uuid.UUID, organizerID uuid.UUID, removedID uuid.UUID) {
+	if config.ConfigFile.SMTPEnabled {
+		go removedFromClaimNotifier(wishID, organizerID, removedID)
+	}
+}
+
+// removedFromClaimNotifier is called once someone is taken off a claim;
+// tests replace it.
+var removedFromClaimNotifier = notifyRemovedFromClaim
+
+// sendRemovedFromClaimMail sends the e-mail notifyRemovedFromClaim writes;
+// tests replace it to see whom it names.
+var sendRemovedFromClaimMail = utilities.SendSMTPRemovedFromClaim
+
+// notifyRemovedFromClaim e-mails someone that the organizer of a claim took
+// them off it.
+func notifyRemovedFromClaim(wishID uuid.UUID, organizerID uuid.UUID, removedID uuid.UUID) {
+	mail, ok := claimMailContext(wishID, organizerID, removedID)
+	if !ok {
+		return
+	}
+	if err := sendRemovedFromClaimMail(mail.recipient, mail.wish, mail.wishlist, mail.organizerName); err != nil {
+		logger.Log.Error("Failed to e-mail someone taken off a claim. Error: " + err.Error())
+	}
+}
+
+// claimMail is what an e-mail about someone put on or taken off a claim
+// names.
+type claimMail struct {
+	recipient     models.User
+	wish          models.WishObject
+	wishlist      models.WishlistUser
+	organizerName string
+}
+
+// claimMailContext gathers what an e-mail to personID about the organizer's
+// claim of a wish names: a claimable list of the wish's that both of them
+// see, as the organizer could only add them through one. ok is false, having
+// logged why, when there is nothing to send.
+func claimMailContext(wishID uuid.UUID, organizerID uuid.UUID, personID uuid.UUID) (mail claimMail, ok bool) {
+	wish, err := database.GetWishByWishID(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wish of a claim someone was put on or taken off. Error: " + err.Error())
+		return claimMail{}, false
+	} else if wish == nil {
+		return claimMail{}, false
+	}
+
+	wishlists, err := database.GetWishlistsByWishID(wishID)
+	if err != nil {
+		logger.Log.Error("Failed to get the wishlists of a claim someone was put on or taken off. Error: " + err.Error())
+		return claimMail{}, false
+	}
+	var shared *models.Wishlist
+	for i := range wishlists {
+		if wishlists[i].Claimable == nil || !*wishlists[i].Claimable {
+			continue
+		}
+		both, err := sharesWishlist(organizerID, personID, wishlists[i:i+1])
+		if err != nil {
+			logger.Log.Error("Failed to check what the people on a claim can see. Error: " + err.Error())
+			return claimMail{}, false
+		} else if both {
+			shared = &wishlists[i]
+			break
+		}
+	}
+	if shared == nil {
+		return claimMail{}, false
+	}
+
+	organizer, err := database.GetUserProfile(organizerID)
+	if err != nil {
+		logger.Log.Error("Failed to get the organizer of a claim. Error: " + err.Error())
+		return claimMail{}, false
+	}
+	recipient, err := database.GetAllUserInformation(personID)
+	if err != nil {
+		logger.Log.Error("Failed to get someone put on or taken off a claim. Error: " + err.Error())
+		return claimMail{}, false
+	}
+	return claimMail{
+		recipient:     recipient,
+		wish:          models.WishObject{Name: wish.Name},
+		wishlist:      models.WishlistUser{GormModel: models.GormModel{ID: shared.ID}, Name: shared.Name},
+		organizerName: strings.TrimSpace(organizer.FirstName + " " + organizer.LastName),
+	}, true
 }

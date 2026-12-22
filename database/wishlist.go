@@ -347,6 +347,29 @@ func GetWishlistOwner(WishlistID uuid.UUID) (uuid.UUID, error) {
 	return wishlist.OwnerID, nil
 }
 
+// GetMemberIDsOfWishlistGroups returns the users, each once, whose accounts
+// are enabled and who are members of an enabled group that one of the
+// enabled wishlists is shared with: everyone the lists are shared with,
+// leaving out their owners and collaborators unless they are members too.
+func GetMemberIDsOfWishlistGroups(wishlistIDs []uuid.UUID) ([]uuid.UUID, error) {
+	memberIDs := []uuid.UUID{}
+	if len(wishlistIDs) == 0 {
+		return memberIDs, nil
+	}
+	err := Instance.Model(&models.WishlistMembership{}).
+		Distinct("group_memberships.member_id").
+		Joins("JOIN wishlists ON wishlists.id = wishlist_memberships.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL", true).
+		Joins("JOIN groups ON groups.id = wishlist_memberships.group_id AND groups.enabled = ? AND groups.deleted_at IS NULL", true).
+		Joins("JOIN group_memberships ON group_memberships.group_id = groups.id AND group_memberships.enabled = ? AND group_memberships.deleted_at IS NULL", true).
+		Joins("JOIN users ON users.id = group_memberships.member_id AND users.enabled = ? AND users.deleted_at IS NULL", true).
+		Where("wishlist_memberships.wishlist_id IN ? AND wishlist_memberships.enabled = ?", wishlistIDs, true).
+		Pluck("group_memberships.member_id", &memberIDs).Error
+	if err != nil {
+		return []uuid.UUID{}, err
+	}
+	return memberIDs, nil
+}
+
 // Verify if a group ID is a member of a wishlist
 func VerifyUserMembershipToGroupMembershipToWishlist(UserID uuid.UUID, WishlistID uuid.UUID) (bool, error) {
 	var wishlistMembership models.WishlistMembership

@@ -92,9 +92,10 @@ function getMyClaims() {
     return false;
 }
 
-// What the signed-in user pays toward a claim, or null.
-function ownContribution(claim) {
-    return claimContributionOf(claim, claimsUserID);
+// What the signed-in user pays toward their claim of a listed wish, or
+// null. Someone buying a gift alone pays all of it unless they say otherwise.
+function ownContribution(entry) {
+    return claimShareOf(ownClaimOf(entry), entry.wish, claimsUserID);
 }
 
 // Whether a wishlist's date has passed, as the API sorted the claims by.
@@ -184,7 +185,7 @@ function occasionHTML(occasion) {
     var yourShare = 0;
     var anyShare = false;
     for(var i = 0; i < occasion.entries.length; i++) {
-        var amount = ownContribution(ownClaimOf(occasion.entries[i]));
+        var amount = ownContribution(occasion.entries[i]);
         if(typeof amount === "number") {
             yourShare += amount;
             anyShare = true;
@@ -226,9 +227,11 @@ function claimCardHTML(entry) {
     html += `<div class="wish-title">`;
     html += `<div class="profile-icon"><img class="icon-img" src="/assets/gift.svg" alt=""></div>`;
     html += `<span class="wish-title-text">${escapeHTML(wish.name)}</span>`;
-    var price = formatPrice(wish.price);
+    // What the claim costs in all: the price the people buying it set, or
+    // the wishlist's price for every unit they buy.
+    var price = formatPrice(claimTotal(claim, wish));
     if(price) {
-        html += `<span class="wish-price unselectable" title="${t("Price")}">${price}</span>`;
+        html += `<span class="wish-price unselectable" title="${t("What it costs")}">${price}</span>`;
     }
     html += `</div>`;
 
