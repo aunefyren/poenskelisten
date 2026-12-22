@@ -96,6 +96,8 @@ Each language is one file in [`i18n/locales/`](../i18n/locales), named after its
    They are inserted into the page as they are, so these characters could
    break it. Use the typographic apostrophe `’` and your language's quotation
    marks (`«»`, `„“`, `“”`).
+   A language written right to left (Arabic, Hebrew, Persian and others) is
+   laid out right to left on its own, from its tag; nothing else to set.
 5. Run the checks (see [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the Go toolchain):
 
    ```
@@ -164,6 +166,5 @@ go test ./i18n -update
 - API messages built from several parts, such as "Password login is disabled.
   Log in with …", stay in English.
 - Numbers the server writes (e-mails, API messages) aren't formatted for the
-  language, and right-to-left languages aren't laid out yet
-  ([#233](https://github.com/aunefyren/poenskelisten/issues/233)).
+  language.
 - The MCP server's texts for AI clients, and the logs, stay in English.

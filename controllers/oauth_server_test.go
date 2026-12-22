@@ -1605,7 +1605,7 @@ func TestOAuthAuthorizePagesFollowTheLanguageCookie(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("consent page status = %d; body=%s", w.Code, w.Body.String())
 	}
-	for _, want := range []string{`<html lang="en-GB">`, "WANTS TO ACCESS YOUR ACCOUNT", "<li>VERIFY YOUR IDENTITY</li>", ">ALLOW</button>", ">DENY</button>"} {
+	for _, want := range []string{`<html lang="en-GB" dir="ltr">`, "WANTS TO ACCESS YOUR ACCOUNT", "<li>VERIFY YOUR IDENTITY</li>", ">ALLOW</button>", ">DENY</button>"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("consent page lacks %s:\n%s", want, w.Body.String())
 		}
@@ -1613,10 +1613,15 @@ func TestOAuthAuthorizePagesFollowTheLanguageCookie(t *testing.T) {
 	if got := w.Header().Get("Vary"); got != LanguageVary {
 		t.Errorf("consent page Vary = %q, want %q", got, LanguageVary)
 	}
+	arabic := &http.Cookie{Name: LanguageCookie, Value: "ar"}
+	w = getAuthorize(q, oauthServerTestSSOCookie(t, user.ID), arabic)
+	if want := `<html lang="ar" dir="rtl">`; !strings.Contains(w.Body.String(), want) {
+		t.Errorf("consent page in Arabic lacks %s:\n%s", want, w.Body.String())
+	}
 
 	firstParty := oauthServerTestNewClient(t, true, true, []string{"openid"}, "https://wish.example.com/oauth/callback")
 	w = getAuthorize(url.Values{"client_id": {firstParty.ClientID}, "redirect_uri": {"http://192.168.1.10:8080/oauth/callback"}}, testLanguage)
-	for _, want := range []string{`<html lang="en-GB">`, "CAN&#39;T LOG IN FROM THIS ADDRESS", "<code>http://192.168.1.10:8080</code>", "<code>additionalurls</code>"} {
+	for _, want := range []string{`<html lang="en-GB" dir="ltr">`, "CAN&#39;T LOG IN FROM THIS ADDRESS", "<code>http://192.168.1.10:8080</code>", "<code>additionalurls</code>"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("origin page lacks %s:\n%s", want, w.Body.String())
 		}

@@ -20,7 +20,7 @@
     font-size: 1rem;
     line-height:1.5;
     color:var(--eggshell);
-    text-align:left;
+    text-align:start;
     background-color: var(--eggshell);
     /*background-image: url("/assets/pattern.png");*/
     background-repeat: repeat;
@@ -102,14 +102,14 @@
   }
   th, td {
   padding: 15px;
-  text-align: right !important;
+  text-align: end !important;
   }
   
   /* Chat boks */
   .chat_modul_right {
     position: fixed;
     bottom: 0;
-    right: 0;
+    inset-inline-end: 0;
     border: 1px solid #ced4da;
   }
   
@@ -153,8 +153,7 @@
   .container{
     padding-top: 5em !important;
     width: -webkit-fill-available;
-    margin-right:auto;
-    margin-left:auto;
+    margin-inline:auto;
   }
   
   @media (min-width:576px){
@@ -213,8 +212,12 @@
     box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.2), 0 3px 10px 0 rgba(0, 0, 0, 0.19);
   }
   
+  /* Each float names its side twice: inline-start/inline-end flips the bar
+     on right-to-left pages, and a browser that doesn't know them keeps
+     left/right. */
   .nav-item {
     float: left;
+    float: inline-start;
     display: none;
     color: var(--eggshell);
     text-align: center;
@@ -236,6 +239,7 @@
   
   .nav-title {
     float: left;
+    float: inline-start;
     display: inline-block;
     color: var(--eggshell);
     text-align: center;
@@ -269,7 +273,8 @@
     position: fixed;
     top: 0;
     float: right;
-    right: 0;
+    float: inline-end;
+    inset-inline-end: 0;
   }
   
   .nav-logo {
@@ -278,6 +283,7 @@
     padding: 0em;
     height: 4em;
     float: left;
+    float: inline-start;
     box-sizing: border-box;
     position: relative;
   }
@@ -555,8 +561,9 @@ button.icon-button:focus-visible {
   max-width: 66%;
   font-size: 0.75rem;
   text-align: center;
-  margin: 0 0.25em 0 0;
-  text-align: right;
+  margin-block: 0;
+  margin-inline: 0 0.25em;
+  text-align: end;
  }
 
 .profile-icon {
@@ -624,7 +631,7 @@ button.icon-button:focus-visible {
 
 .wish-wishlists-count {
   position: absolute;
-  right: -0.45em;
+  inset-inline-end: -0.45em;
   bottom: -0.35em;
   min-width: 1.5em;
   height: 1.5em;
@@ -699,6 +706,15 @@ form > .button-grouping {
 
 .icon-img {
   margin: auto;
+}
+
+/* Icons that point along the line of text (back, forward, a collapsed
+   section, leaving) point the other way on right-to-left pages. */
+[dir="rtl"] img[src$="/arrow-left.svg"],
+[dir="rtl"] img[src$="/arrow-right.svg"],
+[dir="rtl"] img[src$="/chevron-right.svg"],
+[dir="rtl"] img[src$="/log-out.svg"] {
+  transform: scaleX(-1);
 }
 
 .color-invert {
@@ -893,6 +909,7 @@ form > .button-grouping {
   }
   .nav-icon {
       float: right;
+      float: inline-end;
       display: block;
   }
   .nav-bar {
@@ -908,13 +925,13 @@ form > .button-grouping {
 .navbar.responsive {position: fixed !important;}
 .navbar.responsive .nav-icon {
   position: fixed !important;
-  right: 0;
+  inset-inline-end: 0;
   top: 0;
 }
 .navbar.responsive .nav-item.enabled {
   float: none;
   display: block !important;
-  text-align: left;
+  text-align: start;
   border-top: 1px solid color-mix(in srgb, var(--eggshell) 12%, transparent);
   width: 100%;
   width: -webkit-fill-available;
@@ -1055,7 +1072,7 @@ hr {
 .invitation-object.admin-row {
   flex-wrap: nowrap;
   align-items: stretch;
-  text-align: left;
+  text-align: start;
 }
 
 /* The text takes the row; the action sits at its right end. */
@@ -1108,7 +1125,7 @@ button.admin-user {
   align-items: center;
   gap: 0.5em;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 
 .admin-user-row .profile-icon {
@@ -1472,7 +1489,7 @@ button.claim-plan-button:focus-visible {
   min-width: 3.5em;
   color: var(--mediumblue);
   font-size: 0.85rem;
-  text-align: right;
+  text-align: end;
 }
 
 /* A share you can change: its amount and the same as a percentage of the
@@ -1548,7 +1565,7 @@ button.claim-plan-button:focus-visible {
 }
 
 .claim-coverage-part + .claim-coverage-part {
-  border-left: 1px solid var(--white);
+  border-inline-start: 1px solid var(--white);
 }
 
 form > button.claim-split-button {
@@ -1636,7 +1653,7 @@ form > button.claim-split-button {
 .wish-note-text {
   margin: 0.5em;
   min-width: 0;
-  text-align: left;
+  text-align: start;
   align-self: center;
   overflow-wrap: anywhere;
 }
@@ -1647,7 +1664,7 @@ form > button.claim-split-button {
   position: fixed; /* Stay in place */
   z-index: 1; /* Sit on top */
   padding-top: 100px; /* Location of the box */
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   width: 100%; /* Full width */
   height: 100%; /* Full height */
@@ -1747,7 +1764,7 @@ form > button.claim-split-button {
 .close {
   position: absolute;
   top: 15px;
-  right: 35px;
+  inset-inline-end: 35px;
   color: #f1f1f1;
   font-size: 40px;
   font-weight: bold;
@@ -1790,7 +1807,7 @@ button.close:focus-visible {
 }
 
 /* A dialog's corner controls: the × top right, and the back arrow top left
-   in a dialog with steps. Both are a 24px icon centered in a 2.5rem round
+   in a dialog with steps (the other way round on right-to-left pages). Both are a 24px icon centered in a 2.5rem round
    target, so the icon's edges line up with the content's 1em padding. They
    scroll with the content. */
 .modal-frame > button.close,
@@ -1812,11 +1829,11 @@ button.close:focus-visible {
 }
 
 .modal-frame > button.close {
-  right: 0.5rem;
+  inset-inline-end: 0.5rem;
 }
 
 .modalContent > button.modal-back {
-  left: 0.5rem;
+  inset-inline-start: 0.5rem;
 }
 
 @media (hover: hover) {
@@ -2209,8 +2226,8 @@ textarea {
 .group-title-text {
   box-sizing: inherit;
   max-width: 75%;
-  text-align: left;
-  padding-left: 0.25em;
+  text-align: start;
+  padding-inline-start: 0.25em;
 }
 
 #wishlists-box-expired {
@@ -2271,7 +2288,7 @@ h2.front-list-title {
   border-radius: 1em;
   background-color: var(--eggshell);
   color: var(--black);
-  text-align: left;
+  text-align: start;
   text-decoration: none;
 }
 
@@ -2301,7 +2318,8 @@ h2.front-list-title {
 
 /* A shortcut is the same row, compact: an icon and where it goes. */
 .front-row.front-shortcut {
-  padding: 0.35em 0.9em 0.35em 0.6em;
+  padding-block: 0.35em;
+  padding-inline: 0.6em 0.9em;
 }
 
 @media (hover: hover) {
@@ -2407,8 +2425,7 @@ button.button-grouping-part {
    words. After the progress track's own padding, so it narrows too. */
 @media (max-width: 36em) {
   .button-grouping button.button-grouping-part {
-    padding-left: 0.5em;
-    padding-right: 0.5em;
+    padding-inline: 0.5em;
   }
 }
 
@@ -2419,7 +2436,7 @@ button.button-grouping-part {
 }
 
 button.button-grouping-part-border {
-  border-right: 0.15em solid var(--darkblue);
+  border-inline-end: 0.15em solid var(--darkblue);
 }
 
 .button-grouping-part-selected {
@@ -2433,7 +2450,7 @@ button.button-grouping-part-border {
   align-self: stretch;
   margin: 0.5em 0.5em -0.25em 0.5em;
   font-size: 1rem;
-  text-align: left;
+  text-align: start;
 }
 
 /* The wish form's "also show on" checklist lines up with the labels. */
@@ -2452,7 +2469,7 @@ button.button-grouping-part-border {
   margin: 0.25em 0.5em 0.5em 0.5em;
   color: var(--mediumblue);
   font-size: 0.85rem;
-  text-align: left;
+  text-align: start;
 }
 
 /* A form's own error message, shown in the form so it stays open. */
@@ -2471,7 +2488,7 @@ button.button-secondary {
 }
 
 .server-info-title {
-  margin-right: 0.25em;
+  margin-inline-end: 0.25em;
   color: var(--darkblue);
   font-size: 0.8rem;
   font-weight: 500;
@@ -2507,8 +2524,7 @@ button.button-secondary {
   background-color: transparent;
   color: var(--mediumblue);
   font-style: italic;
-  padding-left: 0;
-  padding-right: 0;
+  padding-inline: 0;
 }
 
 /* Misconfiguration the admin should act on: quiet red text, wrapping like mono. */
@@ -2518,7 +2534,7 @@ button.button-secondary {
   font-size: 0.72rem;
   font-weight: 400;
   padding: 0;
-  text-align: right;
+  text-align: end;
   white-space: normal;
   width: auto;
   /* It names a URL, which must wrap rather than push past the box on phones. */
@@ -2536,7 +2552,7 @@ button.button-secondary {
   font-weight: 400;
   border-radius: 0;
   padding: 0;
-  text-align: right;
+  text-align: end;
   white-space: normal;
   word-break: break-all;
   width: auto;
@@ -2699,7 +2715,7 @@ button.button-secondary {
   }
 
   .group > .profile {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 
   /* Full-width sort controls; 1rem text so iOS doesn't zoom in on them. */
@@ -2763,7 +2779,7 @@ button.button-secondary {
   #admin-page .currency-module > label, #admin-page .security-module > label {
     margin: 0.5em 0 0;
     font-size: 1rem;
-    text-align: left;
+    text-align: start;
   }
 
   .user-active-profile-photo {

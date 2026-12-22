@@ -547,15 +547,17 @@ func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
 		path       string
 		cookie     string
 		lang       string
+		dir        string
 		text       string
 	}{
-		{"configured default", "en-GB", "/login", "", "en-GB", "LOG IN"},
-		{"cookie", "", "/login", "en-GB", "en-GB", "LOG IN"},
-		{"cookie over the default", "en-GB", "/login", "en", "en", "Log in"},
-		{"cookie without a catalog", "en-GB", "/register", "de", "en-GB", "LOG IN"},
-		{"MFA step", "", "/login/mfa", "en-GB", "en-GB", "LOG IN"},
-		{"page without a navbar", "", "/enroll", "en-GB", "en-GB", "SET UP TWO-FACTOR AUTHENTICATION"},
-		{"English", "", "/", "en", "en", "My wishlists"},
+		{"configured default", "en-GB", "/login", "", "en-GB", "ltr", "LOG IN"},
+		{"cookie", "", "/login", "en-GB", "en-GB", "ltr", "LOG IN"},
+		{"cookie over the default", "en-GB", "/login", "en", "en", "ltr", "Log in"},
+		{"cookie without a catalog", "en-GB", "/register", "de", "en-GB", "ltr", "LOG IN"},
+		{"MFA step", "", "/login/mfa", "en-GB", "en-GB", "ltr", "LOG IN"},
+		{"page without a navbar", "", "/enroll", "en-GB", "en-GB", "ltr", "SET UP TWO-FACTOR AUTHENTICATION"},
+		{"English", "", "/", "en", "en", "ltr", "My wishlists"},
+		{"right to left", "", "/login", "ar", "ar", "rtl", i18n.T("ar", "Log in")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -571,7 +573,7 @@ func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
 				t.Fatalf("GET %s = %d, want 200", c.path, w.Code)
 			}
 			body := w.Body.String()
-			for _, want := range []string{`<html lang="` + c.lang + `">`, `<script src="/locales/` + c.lang + `.js"></script>`, c.text} {
+			for _, want := range []string{`<html lang="` + c.lang + `" dir="` + c.dir + `">`, `<script src="/locales/` + c.lang + `.js"></script>`, c.text} {
 				if !strings.Contains(body, want) {
 					t.Errorf("GET %s lacks %s", c.path, want)
 				}
@@ -928,8 +930,8 @@ func TestPagesLoadTranslationsFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), `<html lang="{{.lang}}">`) {
-			t.Errorf("%s: want <html lang=\"{{.lang}}\">", page)
+		if !strings.Contains(string(content), `<html lang="{{.lang}}" dir="{{dir .lang}}">`) {
+			t.Errorf("%s: want <html lang=\"{{.lang}}\" dir=\"{{dir .lang}}\">", page)
 		}
 		scripts := scriptTag.FindAllStringSubmatch(string(content), -1)
 		if len(scripts) < 3 || scripts[0][1] != "/js/vendor/i18next.min.js" || scripts[1][1] != "/locales/{{.lang}}.js" || scripts[2][1] != "/js/i18n.js" {

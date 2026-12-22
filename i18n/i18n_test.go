@@ -472,6 +472,37 @@ func TestPluralCategory(t *testing.T) {
 	}
 }
 
+func TestDirection(t *testing.T) {
+	cases := []struct {
+		lang string
+		want string
+	}{
+		{"en", "ltr"},
+		{"fr", "ltr"},
+		{"nb", "ltr"},
+		{"en-GB", "ltr"},
+		{"ar", "rtl"},
+		{"ar-OM", "rtl"},
+		{"AR", "rtl"},
+		{"he", "rtl"},
+		{"fa", "rtl"},
+		{"ur", "rtl"},
+		{"dv", "rtl"},
+		{"ckb", "rtl"},
+		{"az", "ltr"},
+		{"az-Arab", "rtl"},
+		{"ku", "ltr"},
+		{"sr-Cyrl", "ltr"},
+		{"", "ltr"},
+		{"not a tag!", "ltr"},
+	}
+	for _, c := range cases {
+		if got := Direction(c.lang); got != c.want {
+			t.Errorf("Direction(%q) = %q, want %q", c.lang, got, c.want)
+		}
+	}
+}
+
 // Every page gets English's plural forms, the fallback for a message its
 // own catalog lacks; English's other messages are their own keys.
 func TestScriptCarriesTheEnglishPluralForms(t *testing.T) {
