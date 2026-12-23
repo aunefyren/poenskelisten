@@ -4,10 +4,8 @@ import (
 	"aunefyren/poenskelisten/config"
 	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/models"
-	"bytes"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -86,23 +84,28 @@ func RequestLanguage(ctx *gin.Context) string {
 // APIGetLocaleScript serves /locales/<tag>.js, the catalog a page in that
 // language loads before web/js/i18n.js. The URL names the language rather
 // than the response varying with the cookie, so a cached copy is never
-// served in the wrong language; no-cache plus the ETag keeps a translation
-// update from waiting on a cache.
+// served in the wrong language; pages link to LocaleScriptURL, whose version
+// keeps a translation update from waiting on a cache.
 func APIGetLocaleScript(ctx *gin.Context) {
-	file := ctx.Param("file")
-	tag, isScript := strings.CutSuffix(file, ".js")
+	tag, isScript := strings.CutSuffix(ctx.Param("file"), ".js")
 	if !isScript {
 		ctx.String(http.StatusNotFound, "404 page not found")
 		return
 	}
-	script, etag, found := i18n.ScriptWithETag(tag, config.DefaultLanguage())
+	script, found := i18n.ScriptFile(tag, config.DefaultLanguage())
 	if !found {
 		ctx.String(http.StatusNotFound, "404 page not found")
 		return
 	}
+	script.ServeHTTP(ctx.Writer, ctx.Request)
+}
 
-	ctx.Header("ETag", etag)
-	ctx.Header("Cache-Control", "no-cache")
-	ctx.Header("Content-Type", "application/javascript; charset=utf-8")
-	http.ServeContent(ctx.Writer, ctx.Request, file, time.Time{}, bytes.NewReader(script))
+// LocaleScriptURL is the versioned address of a language's catalog.
+func LocaleScriptURL(lang string) string {
+	path := "/locales/" + lang + ".js"
+	script, found := i18n.ScriptFile(lang, config.DefaultLanguage())
+	if !found {
+		return path
+	}
+	return script.URL(path)
 }

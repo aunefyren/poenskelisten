@@ -166,8 +166,6 @@ function get_news(admin){
 
             }
 
-        } else {
-            info(t("Loading news..."));
         }
     };
     xhttp.withCredentials = true;

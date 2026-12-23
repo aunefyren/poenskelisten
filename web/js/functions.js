@@ -341,20 +341,26 @@ function get_login(cookie, triedRefresh) {
     triedRefresh = triedRefresh === true;
     jwt = cookie ? cookie : "";
 
-    var giveUp = function() {
+    // status is that of the request that failed, 0 when it got no answer.
+    var giveUp = function(status) {
         if(isPublicAuthPage()) {
             load_page(false);
+        } else if(status === 0) {
+            // Signing in needs the server too. Offline, the service worker
+            // answers that navigation with a page that ends up back here, so
+            // going there would reload the tab over and over.
+            error(t("Could not reach the server. Check your connection and reload the page."));
         } else {
             startAuthorizeFlow();
         }
     };
 
-    var recover = function() {
+    var recover = function(status) {
         // The callback page is mid-exchange; refreshing there would race it.
         if(!triedRefresh && window.location.pathname !== "/oauth/callback") {
             refreshAccessToken(function() { get_login(jwt, true); }, giveUp);
         } else {
-            giveUp();
+            giveUp(status);
         }
     };
 
@@ -379,7 +385,7 @@ function get_login(cookie, triedRefresh) {
             }
             // Token missing/expired/invalid — try to recover.
             clearAccessToken();
-            recover();
+            recover(this.status);
         }
     };
     xhttp.withCredentials = true;
@@ -512,6 +518,8 @@ function showLoggedInMenu() {
 
 // Remove options not accessable when not logged in
 function showLoggedOutMenu() {
+    showAdminMenu(false);
+
     document.getElementById('login').classList.add('enabled');
     document.getElementById('login').classList.remove('disabled');
 
@@ -617,17 +625,6 @@ function toggle_navbar() {
         freezerScrolling(false);
     }
 }
-
-// Mark the menu entry of the page being shown, so the phone menu says where
-// you are.
-document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('#navbar .nav-item').forEach(function(item) {
-        var path = item.getAttribute('href');
-        if(path && path !== '#' && (window.location.pathname === path || window.location.pathname.startsWith(path + '/'))) {
-            item.classList.add('current');
-        }
-    });
-});
 
 // Toggle navbar if clicked outside
 document.addEventListener('click', function(event) {

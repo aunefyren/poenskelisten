@@ -105,8 +105,6 @@ function get_wishlists(user_id){
                 wishlists = result.wishlists;
                 placeWishlists(wishlists, user_id, false);
             }
-        } else {
-            info(t("Loading wishlists..."));
         }
     };
     xhttp.withCredentials = true;

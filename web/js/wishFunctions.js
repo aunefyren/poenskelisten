@@ -247,7 +247,7 @@ function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
                 manageWishWishlists(wishID, currentWishlistID, userID);
             } else {
                 onDone(result);
-                get_wishes(currentWishlistID, group_id, userID, true);
+                get_wishes(currentWishlistID, group_id, userID);
                 refreshCategories(currentWishlistID);
             }
         }

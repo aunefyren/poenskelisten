@@ -9,6 +9,7 @@ import (
 	"aunefyren/poenskelisten/mcpserver"
 	"aunefyren/poenskelisten/middlewares"
 	"aunefyren/poenskelisten/models"
+	"aunefyren/poenskelisten/staticfiles"
 	"aunefyren/poenskelisten/utilities"
 	"bytes"
 	"encoding/json"
@@ -395,13 +396,27 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	}))
 
 	// load HTML blobs. Pages translate their static text with
-	// {{t .lang "English text"}}; html/template escapes the result.
-	router.SetFuncMap(htmlTemplate.FuncMap{"t": i18n.T})
+	// {{t .lang "English text"}}; html/template escapes the result. They link
+	// to scripts and stylesheets with asset and localeScript, for URLs that
+	// can be cached; assets is filled below, before any page is served.
+	assets := map[string]*staticfiles.File{}
+	router.SetFuncMap(htmlTemplate.FuncMap{
+		"t":            i18n.T,
+		"localeScript": controllers.LocaleScriptURL,
+		"navClass":     navClass,
+		"asset": func(path string) string {
+			file, found := assets[path]
+			if !found {
+				// Failed to load, which was logged at startup.
+				return path
+			}
+			return file.URL(path)
+		},
+	})
 	router.LoadHTMLGlob("./web/*/*.html")
 
 	// Static endpoint for different directories
 	router.Static("/assets", "./web/assets")
-	router.Static("/css", "./web/css")
 
 	// JSON-encoded so it's a safe JS string literal: JS templates are text/template
 	// and don't escape. Marshalling a plain string can't fail.
@@ -424,13 +439,13 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	}
 
 	// endpoint handler building for JS
-	router, err := registerTemplatedStaticFilesForDirectory(router, "/js", true, "./web/js", withAppText(templateData, escapeForJSHTML))
+	router, err := registerTemplatedStaticFilesForDirectory(router, "/js", true, "./web/js", withAppText(templateData, escapeForJSHTML), assets)
 	if err != nil {
 		logger.Log.Error("failed to build JS paths. error: " + err.Error())
 	}
 
 	// endpoint handler building for HTML
-	router, err = registerTemplatedStaticFilesForDirectory(router, "", false, "./web/html", templateData)
+	router, err = registerTemplatedStaticFilesForDirectory(router, "", false, "./web/html", templateData, assets)
 	if err != nil {
 		logger.Log.Error("failed to build HTML paths. error: " + err.Error())
 	}
@@ -449,17 +464,18 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 
 	// i18next, which web/js/i18n.js wraps, served as it was published: it
 	// isn't one of the page scripts the template engine fills in.
-	router.StaticFile("/js/vendor/i18next.min.js", "./web/js/vendor/i18next.min.js")
+	registerStaticFile(router, assets, "/js/vendor/i18next.min.js", "./web/js/vendor/i18next.min.js", staticfiles.JavaScript)
+	registerStaticFile(router, assets, "/css/main.css", "./web/css/main.css", staticfiles.CSS)
 	router.StaticFile("/js/vendor/i18next.LICENSE", "./web/js/vendor/i18next.LICENSE")
 
 	// endpoint handler building for JSON
-	router, err = registerTemplatedStaticFilesForDirectory(router, "/json", true, "./web/json", withAppText(templateData, escapeForJSONString))
+	router, err = registerTemplatedStaticFilesForDirectory(router, "/json", true, "./web/json", withAppText(templateData, escapeForJSONString), assets)
 	if err != nil {
 		logger.Log.Error("failed to build JSON paths. error: " + err.Error())
 	}
 
 	// endpoint handler building for TXT
-	router, err = registerTemplatedStaticFilesForDirectory(router, "/txt", true, "./web/txt", templateData)
+	router, err = registerTemplatedStaticFilesForDirectory(router, "/txt", true, "./web/txt", templateData, assets)
 	if err != nil {
 		logger.Log.Error("failed to build TXT paths. error: " + err.Error())
 	}
@@ -520,8 +536,33 @@ func renderPage(c *gin.Context, name string, templateData gin.H) {
 	if description, ok := data["appDescription"].(string); ok {
 		data["appDescription"] = config.AppDescription(lang, description)
 	}
+	// The menu is drawn right from the start, rather than by the scripts once
+	// they know who is signed in. The sign-in pages always show the
+	// signed-out one.
+	data["path"] = c.Request.URL.Path
+	data["menu"] = controllers.MenuState(c)
+	switch name {
+	case "login.html", "register.html", "verify.html":
+		data["menu"] = ""
+	}
+	// Vary covers the menu cookie too. A page must be asked for again each
+	// time: it depends on both, and names the current scripts.
 	c.Header("Vary", controllers.LanguageVary)
+	c.Header("Cache-Control", "private, no-cache")
 	c.HTML(http.StatusOK, name, data)
+}
+
+// navClass is the class of a navbar item linking to href, on the page at
+// path: whether it is shown, and whether it is the page being shown.
+func navClass(path string, href string, shown bool) string {
+	class := "nav-item disabled"
+	if shown {
+		class = "nav-item enabled"
+	}
+	if path == href || strings.HasPrefix(path, href+"/") {
+		class += " current"
+	}
+	return class
 }
 
 // jsHTMLEscaper turns every character that is special in HTML or in a JS
@@ -948,6 +989,7 @@ func registerTemplatedStaticFilesForDirectory(
 	keepFileExtension bool,
 	fileDirectory string,
 	templateData gin.H,
+	assets map[string]*staticfiles.File,
 ) (
 	newRouter *gin.Engine,
 	err error,
@@ -1001,7 +1043,12 @@ func registerTemplatedStaticFilesForDirectory(
 			})
 			logger.Log.Debug("registered HTML '" + file + "' to path '" + path + "'")
 		case ".js":
-			r.GET(path, RenderJSTemplate(jsTemplates, file, templateData))
+			script, renderErr := renderScript(jsTemplates, file, templateData)
+			if renderErr != nil {
+				return r, renderErr
+			}
+			assets[path] = script
+			r.GET(path, gin.WrapH(script))
 			logger.Log.Debug("registered JS '" + file + "' to path '" + path + "'")
 		case ".json":
 			r.GET(path, RenderJSONTemplate(jsonTemplates, file, templateData))
@@ -1023,16 +1070,28 @@ func MustLoadTemplates(glob string) *textTemplate.Template {
 	return t
 }
 
-func RenderJSTemplate(jsTemplates *textTemplate.Template, name string, data any) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var buf bytes.Buffer
-		if err := jsTemplates.ExecuteTemplate(&buf, name, data); err != nil {
-			c.String(http.StatusInternalServerError, "template error: %v", err)
-			return
-		}
-
-		c.Data(http.StatusOK, "application/javascript; charset=utf-8", buf.Bytes())
+// renderScript fills in a page script. The values come from the config the
+// router is built with, so the result is the same for every request.
+func renderScript(jsTemplates *textTemplate.Template, name string, data any) (*staticfiles.File, error) {
+	var buf bytes.Buffer
+	if err := jsTemplates.ExecuteTemplate(&buf, name, data); err != nil {
+		return nil, fmt.Errorf("failed to render script %s: %w", name, err)
 	}
+	return staticfiles.New(buf.Bytes(), staticfiles.JavaScript), nil
+}
+
+// registerStaticFile serves the file at filePath from urlPath, as it is, and
+// adds it to assets. Like the page scripts, it is read once, at startup.
+func registerStaticFile(r *gin.Engine, assets map[string]*staticfiles.File, urlPath string, filePath string, contentType string) {
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		logger.Log.Error("failed to read " + filePath + ". error: " + err.Error())
+		return
+	}
+	file := staticfiles.New(content, contentType)
+	assets[urlPath] = file
+	r.GET(urlPath, gin.WrapH(file))
+	r.HEAD(urlPath, gin.WrapH(file))
 }
 
 func RenderJSONTemplate(jsTemplates *textTemplate.Template, name string, data any) gin.HandlerFunc {

@@ -114,8 +114,6 @@ function get_groups(user_id){
 
             }
 
-        } else {
-            info(t("Loading groups..."));
         }
     };
     xhttp.withCredentials = true;

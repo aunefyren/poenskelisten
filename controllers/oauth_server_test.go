@@ -1347,6 +1347,61 @@ func TestOAuthTokenRefreshFirstPartyInvalidClearsCookie(t *testing.T) {
 	}
 }
 
+// The menu cookie follows the session: set with it, corrected on every
+// refresh, also one that doesn't rotate the token, and cleared with it.
+func TestMenuCookieFollowsTheSession(t *testing.T) {
+	setupControllersDB(t)
+	oauthServerTestSetup(t)
+	client := oauthServerTestNewClient(t, true, true, []string{"openid"}, "https://client.example/cb")
+	user := createTestUser(t)
+	check := func(step string, w *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		cookie := oauthServerTestCookie(w, menuCookieName)
+		if cookie == nil || cookie.Value != want || !cookie.HttpOnly || cookie.Path != "/" {
+			t.Fatalf("%s: menu cookie = %v, want %q, HttpOnly, on /", step, cookie, want)
+		}
+		if want == "" && cookie.MaxAge >= 0 {
+			t.Errorf("%s: menu cookie = %v, want it cleared", step, cookie)
+		}
+	}
+
+	_, exchange := oauthServerTestExchange(t, client, user)
+	check("sign-in", exchange, MenuUser)
+	session := &http.Cookie{Name: refreshCookieName, Value: oauthServerTestCookie(exchange, refreshCookieName).Value}
+	refresh := func() *httptest.ResponseRecorder {
+		_, _, w := postForm(APIOAuthToken, "/oauth/token", url.Values{"grant_type": {"refresh_token"}, "client_id": {client.ClientID}}, session)
+		return w
+	}
+
+	setAdmin := func(admin bool) {
+		t.Helper()
+		if err := database.Instance.Model(&models.User{}).Where("id = ?", user.ID).Update("admin", admin).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAdmin(true)
+	check("refresh as an admin", refresh(), MenuAdmin)
+	setAdmin(false)
+	again := refresh()
+	if oauthServerTestCookie(again, refreshCookieName) != nil {
+		t.Fatal("the second refresh rotated the token; this no longer tests one that doesn't")
+	}
+	check("refresh without rotating", again, MenuUser)
+
+	_, _, w := postForm(APIOAuthRevoke, "/oauth/revoke", url.Values{}, session)
+	check("sign-out", w, "")
+
+	session.Value = "garbage"
+	check("refused refresh", refresh(), "")
+
+	// Another app signing in must not change this browser's menu.
+	other := oauthServerTestNewClient(t, false, true, []string{"openid"}, "https://other.example/cb")
+	_, exchange = oauthServerTestExchange(t, other, user)
+	if cookie := oauthServerTestCookie(exchange, menuCookieName); cookie != nil {
+		t.Errorf("a third-party sign-in set the menu cookie: %v", cookie)
+	}
+}
+
 func TestOAuthTokenRefreshWithinGraceReturnsSameToken(t *testing.T) {
 	setupControllersDB(t)
 	oauthServerTestSetup(t)

@@ -418,6 +418,7 @@ func handleRefreshTokenGrant(ctx *gin.Context) {
 		if result.Rotated {
 			setRefreshCookie(ctx, newPlain)
 		}
+		setMenuCookie(ctx, user.Admin)
 	} else if result.Rotated {
 		resp["refresh_token"] = newPlain
 	} else {
@@ -461,6 +462,7 @@ func issueTokenResponse(ctx *gin.Context, client models.OAuthClient, user models
 	// (XSS-safe); other clients receive it in the response body.
 	if client.IsFirstParty {
 		setRefreshCookie(ctx, refreshPlain)
+		setMenuCookie(ctx, user.Admin)
 	} else {
 		resp["refresh_token"] = refreshPlain
 	}

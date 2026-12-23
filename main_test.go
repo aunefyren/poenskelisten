@@ -571,7 +571,7 @@ func TestInitRouterRendersPagesInTheRequestLanguage(t *testing.T) {
 				t.Fatalf("GET %s = %d, want 200", c.path, w.Code)
 			}
 			body := w.Body.String()
-			for _, want := range []string{`<html lang="` + c.lang + `">`, `<script src="/locales/` + c.lang + `.js"></script>`, c.text} {
+			for _, want := range []string{`<html lang="` + c.lang + `">`, `<script defer src="/locales/` + c.lang + `.js?v=`, c.text} {
 				if !strings.Contains(body, want) {
 					t.Errorf("GET %s lacks %s", c.path, want)
 				}
@@ -922,7 +922,10 @@ func TestPagesLoadTranslationsFirst(t *testing.T) {
 		t.Fatal("found no pages")
 	}
 
-	scriptTag := regexp.MustCompile(`<script\s+src="([^"]+)"`)
+	// Every script is deferred: one that isn't would run before the
+	// translations, and hold back the page's first paint.
+	anyScript := regexp.MustCompile(`<script\b`)
+	scriptTag := regexp.MustCompile(`<script defer src="\{\{(?:asset "([^"]+)"|(localeScript \.lang))\}\}">`)
 	for _, page := range pages {
 		content, err := os.ReadFile(page)
 		if err != nil {
@@ -932,9 +935,115 @@ func TestPagesLoadTranslationsFirst(t *testing.T) {
 			t.Errorf("%s: want <html lang=\"{{.lang}}\">", page)
 		}
 		scripts := scriptTag.FindAllStringSubmatch(string(content), -1)
-		if len(scripts) < 3 || scripts[0][1] != "/js/vendor/i18next.min.js" || scripts[1][1] != "/locales/{{.lang}}.js" || scripts[2][1] != "/js/i18n.js" {
-			t.Errorf("%s: the first scripts must be /js/vendor/i18next.min.js, /locales/{{.lang}}.js, then /js/i18n.js; got %v", page, scripts)
+		if all := len(anyScript.FindAllString(string(content), -1)); all != len(scripts) {
+			t.Errorf("%s: %d of its %d scripts aren't written as <script defer src=\"{{asset \"/js/...\"}}\">", page, all-len(scripts), all)
 		}
+		if len(scripts) < 3 || scripts[0][1] != "/js/vendor/i18next.min.js" || scripts[1][2] == "" || scripts[2][1] != "/js/i18n.js" {
+			t.Errorf("%s: the first scripts must be /js/vendor/i18next.min.js, {{localeScript .lang}}, then /js/i18n.js; got %v", page, scripts)
+		}
+	}
+}
+
+// Pages link to their scripts and stylesheet with a version, and a versioned
+// one may be cached for good, so moving between pages downloads none again.
+func TestPagesLinkToCacheableAssets(t *testing.T) {
+	router := initRouter(models.ConfigStruct{})
+	link := regexp.MustCompile(`(?:src|href)="(/(?:js|css|locales)/[^"]*)"`)
+
+	checked := map[string]bool{}
+	for _, page := range []string{"/", "/account", "/admin", "/oauth/callback", "/claims", "/enroll", "/groups/abc", "/groups", "/login", "/wishlists/public/abc", "/register", "/verify", "/wishlists/abc", "/wishlists"} {
+		w := serve(router, http.MethodGet, page)
+		if got := w.Header().Get("Cache-Control"); got != "private, no-cache" {
+			t.Errorf("GET %s Cache-Control = %q, want private, no-cache", page, got)
+		}
+		links := link.FindAllStringSubmatch(w.Body.String(), -1)
+		if len(links) < 6 {
+			t.Errorf("GET %s links to %d scripts and stylesheets; the scan no longer matches the pages", page, len(links))
+		}
+		for _, m := range links {
+			if checked[m[1]] {
+				continue
+			}
+			checked[m[1]] = true
+			asset := serve(router, http.MethodGet, m[1])
+			if asset.Code != http.StatusOK || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") {
+				t.Errorf("GET %s = %d with Cache-Control %q, want 200 and immutable", m[1], asset.Code, asset.Header().Get("Cache-Control"))
+			}
+		}
+	}
+
+	for _, path := range []string{"/js/functions.js", "/css/main.css", "/service-worker.js"} {
+		if got := serve(router, http.MethodGet, path).Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("GET %s without a version: Cache-Control = %q, want no-cache", path, got)
+		}
+	}
+}
+
+// The menu cookie decides which navbar a page is drawn with, and nothing
+// else.
+func TestInitRouterDrawsTheMenu(t *testing.T) {
+	router := initRouter(models.ConfigStruct{})
+	get := func(path string, cookie string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		if cookie != "" {
+			request.AddCookie(&http.Cookie{Name: "poenskelisten_menu", Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		return w
+	}
+
+	item := regexp.MustCompile(`<a class="nav-item (enabled|disabled)( current)?"[^>]* id='(\w+)'`)
+	const signedOut = "login register"
+	const user = "wishlists claims groups account logout"
+	const admin = "wishlists claims groups admin account logout"
+	for _, c := range []struct {
+		path, cookie, shown, current string
+	}{
+		{"/", "", signedOut, ""},
+		{"/", "user", user, ""},
+		{"/", "admin", admin, ""},
+		{"/", "root", signedOut, ""},
+		{"/wishlists", "user", user, "wishlists"},
+		{"/wishlists/abc", "user", user, "wishlists"},
+		{"/groups/abc", "admin", admin, "groups"},
+		{"/admin", "admin", admin, "admin"},
+		{"/login", "admin", signedOut, "login"},
+		{"/register", "user", signedOut, "register"},
+		{"/verify", "user", signedOut, ""},
+	} {
+		t.Run(c.path+" "+c.cookie, func(t *testing.T) {
+			items := item.FindAllStringSubmatch(get(c.path, c.cookie).Body.String(), -1)
+			if len(items) != 8 {
+				t.Fatalf("found %d menu items, want 8", len(items))
+			}
+			var shown, current []string
+			for _, m := range items {
+				if m[1] == "enabled" {
+					shown = append(shown, m[3])
+				}
+				if m[2] != "" {
+					current = append(current, m[3])
+				}
+			}
+			if got := strings.Join(shown, " "); got != c.shown {
+				t.Errorf("shows %q, want %q", got, c.shown)
+			}
+			if got := strings.Join(current, " "); got != c.current {
+				t.Errorf("marks %q as current, want %q", got, c.current)
+			}
+		})
+	}
+
+	if w := get("/api/admin/users", "admin"); w.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/admin/users with only a menu cookie = %d, want 401", w.Code)
+	}
+}
+
+func TestRenderScriptReportsABrokenTemplate(t *testing.T) {
+	tmpl := textTemplate.Must(textTemplate.New("ok").Parse("hello {{.}}"))
+	if _, err := renderScript(tmpl, "missing", nil); err == nil {
+		t.Error("rendering a missing script gave no error")
 	}
 }
 
@@ -1079,7 +1188,7 @@ func TestInitRouterLogsNoCodes(t *testing.T) {
 func TestRegisterTemplatedStaticFilesForDirectoryMissingDirRegistersNothing(t *testing.T) {
 	router := gin.New()
 
-	got, err := registerTemplatedStaticFilesForDirectory(router, "/js", true, "./does-not-exist", nil)
+	got, err := registerTemplatedStaticFilesForDirectory(router, "/js", true, "./does-not-exist", nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1102,7 +1211,6 @@ func TestRenderTemplateHandlers(t *testing.T) {
 		handler     func(*textTemplate.Template, string, any) gin.HandlerFunc
 		contentType string
 	}{
-		{"js", RenderJSTemplate, "application/javascript; charset=utf-8"},
 		{"json", RenderJSONTemplate, "application/json; charset=utf-8"},
 		{"text", RenderTextTemplate, "text/plain; charset=utf-8"},
 	}
@@ -1697,6 +1805,11 @@ func TestFrontendHasNoInlineScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	partials, err := filepath.Glob("./web/partials/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, partials...)
 	jsFiles, err := filepath.Glob("./web/js/*.js")
 	if err != nil {
 		t.Fatal(err)

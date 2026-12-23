@@ -1036,7 +1036,7 @@ function removeWishlistCollaboratorTwo(wishlistID, collaboratorUserID, userID) {
                 }
                 // On the wishlist's own page, its wishes may have changed hands.
                 if(typeof get_wishes === "function" && typeof wishlist_id !== "undefined" && typeof group_id !== "undefined" && wishlist_id == wishlistID) {
-                    get_wishes(wishlistID, group_id, userID, true);
+                    get_wishes(wishlistID, group_id, userID);
                 }
             }
 
