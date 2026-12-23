@@ -128,7 +128,7 @@ build `en.json`, and fails on a call it can't read.
 | One English text, several meanings | `t("Open", {context: "verb"})`, the context a literal: the key is `"Open_verb"` |
 | An API `error` or `message` | `error(translateAPIMessage(result.error))`: unknown text passes through unchanged |
 | Dates, durations | `formatDate(date, {month: "long", day: "numeric"})`, `x.toLocaleDateString(dateLocale())` (English pages keep the browser's conventions), `formatDuration(15, "minute")` |
-| Page template (`web/html`) | `{{t .lang "My wishlists"}}`, escaped by `html/template` |
+| Page template (`web/html`, `web/partials`) | `{{t .lang "My wishlists"}}`, escaped by `html/template` |
 | Go, text rendered on the server | `i18n.T(lang, "Hello {name}!", "name", user.FirstName)` for plain text, escaped by the caller where needed; `i18n.HTML(lang, "Hello {name}!", "name", "<b>"+html.EscapeString(name)+"</b>")` for HTML built in Go (e-mails, the consent page): it escapes the translation and inserts parameters that are already HTML |
 | Go, text translated later | Wrap it in `i18n.N("...")` where it is defined. A `gin.H{"error": "..."}` or `{"message": "..."}` literal needs nothing |
 

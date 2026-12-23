@@ -1,14 +1,13 @@
 package i18n
 
 import (
+	"aunefyren/poenskelisten/staticfiles"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"sync"
 )
 
-// scripts caches ScriptWithETag's answers by language and default language;
+// scripts caches ScriptFile's answers by language and default language;
 // use empties it whenever the catalogs change.
 var scripts *sync.Map
 
@@ -53,27 +52,20 @@ func Script(lang string, defaultLang string) ([]byte, bool) {
 	return script.Bytes(), true
 }
 
-type cachedScript struct {
-	script []byte
-	etag   string
-}
-
-// ScriptWithETag is Script with a strong ETag, both built once per language
-// and default language, since every page load at least revalidates it.
-func ScriptWithETag(lang string, defaultLang string) ([]byte, string, bool) {
+// ScriptFile is Script ready to be served, built once per language and
+// default language, since every page links to it.
+func ScriptFile(lang string, defaultLang string) (*staticfiles.File, bool) {
 	cache, key := scripts, lang+"\x00"+defaultLang
 	if cached, ok := cache.Load(key); ok {
-		entry := cached.(cachedScript)
-		return entry.script, entry.etag, true
+		return cached.(*staticfiles.File), true
 	}
 	script, ok := Script(lang, defaultLang)
 	if !ok {
-		return nil, "", false
+		return nil, false
 	}
-	sum := sha256.Sum256(script)
-	entry := cachedScript{script: script, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
-	cache.Store(key, entry)
-	return entry.script, entry.etag, true
+	file := staticfiles.New(script, staticfiles.JavaScript)
+	cache.Store(key, file)
+	return file, true
 }
 
 // marshalForScript encodes value as JSON, which is also JavaScript;

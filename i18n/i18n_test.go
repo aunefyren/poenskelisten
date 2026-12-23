@@ -2,8 +2,6 @@ package i18n
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -544,35 +543,40 @@ func TestScript(t *testing.T) {
 	}
 }
 
-// ScriptWithETag answers from its cache until the catalogs change, and the
-// ETag is the script's own.
-func TestScriptWithETag(t *testing.T) {
+// ScriptFile answers from its cache until the catalogs change, and a changed
+// script gets a new URL.
+func TestScriptFile(t *testing.T) {
 	withCatalogs(t, map[string]catalog{
 		"en":    {name: "English", messages: map[string]string{"Log in": "Log in"}},
 		"en-GB": {name: "English (UK)", messages: map[string]string{"Log in": "Sign in"}},
 	})
 
-	script, etag, ok := ScriptWithETag("en-GB", "en")
-	plain, _ := Script("en-GB", "en")
-	sum := sha256.Sum256(plain)
-	if !ok || !bytes.Equal(script, plain) || etag != `"`+hex.EncodeToString(sum[:16])+`"` {
-		t.Fatalf("ScriptWithETag(en-GB) = %q, %q, %v; want Script's text and its hash", script, etag, ok)
+	script, ok := ScriptFile("en-GB", "en")
+	if !ok {
+		t.Fatal("ScriptFile(en-GB) found no script")
 	}
-	if again, againTag, _ := ScriptWithETag("en-GB", "en"); &again[0] != &script[0] || againTag != etag {
+	plain, _ := Script("en-GB", "en")
+	w := httptest.NewRecorder()
+	script.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if !bytes.Equal(w.Body.Bytes(), plain) {
+		t.Errorf("served %q, want Script's text %q", w.Body.String(), plain)
+	}
+
+	if again, _ := ScriptFile("en-GB", "en"); again != script {
 		t.Error("a second call built the script again instead of using the cache")
 	}
-	if _, otherTag, _ := ScriptWithETag("en-GB", "en-GB"); otherTag == etag {
+	if other, _ := ScriptFile("en-GB", "en-GB"); other.URL("") == script.URL("") {
 		t.Error("another default language got the same script")
 	}
-	if _, _, ok := ScriptWithETag("de", "en"); ok {
-		t.Error("ScriptWithETag(de) served a catalog that doesn't exist")
+	if _, ok := ScriptFile("de", "en"); ok {
+		t.Error("ScriptFile(de) served a catalog that doesn't exist")
 	}
 
 	if err := AddLanguage("de", "Deutsch", map[string]string{"Log in": "Anmelden"}); err != nil {
 		t.Fatal(err)
 	}
-	if changed, changedTag, _ := ScriptWithETag("en-GB", "en"); changedTag == etag || !strings.Contains(string(changed), `"tag":"de"`) {
-		t.Errorf("after AddLanguage the cached script was served: %s", changed)
+	if changed, _ := ScriptFile("en-GB", "en"); changed.URL("") == script.URL("") {
+		t.Error("after AddLanguage the cached script was served")
 	}
 }
 
@@ -971,7 +975,7 @@ var (
 
 // extractMessages collects every message the code passes for translation,
 // as en.json lists them, key to English text: t() and tPlural() literals in
-// web/js, {{t .lang "..."}} in web/html, and in Go the literals passed to
+// web/js, {{t .lang "..."}} in web/html and web/partials, and in Go the literals passed to
 // i18n.T, i18n.HTML, i18n.TPlural, i18n.HTMLPlural and i18n.N plus the API's "error" and
 // "message" texts written as gin.H literals. It also reports uses it can't
 // read, since a message it misses would never be translated.
@@ -998,6 +1002,8 @@ func extractMessages(root string) (map[string]string, []string) {
 	}
 
 	pages, _ := filepath.Glob(filepath.Join(root, "web", "html", "*.html"))
+	partials, _ := filepath.Glob(filepath.Join(root, "web", "partials", "*.html"))
+	pages = append(pages, partials...)
 	for _, file := range pages {
 		content, err := os.ReadFile(file)
 		if err != nil {

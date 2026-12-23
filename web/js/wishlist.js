@@ -218,10 +218,8 @@ function placeWishlist(wishlist_object, public_url) {
 
 }
 
-// Loads and draws the wishes of a wishlist. Quiet skips the "Loading
-// wishes..." notice, which scrolls the page to the top: for a refresh behind
-// an open modal.
-function get_wishes(wishlist_id, group_id, user_id, quiet){
+// Loads and draws the wishes of a wishlist.
+function get_wishes(wishlist_id, group_id, user_id){
 
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -274,8 +272,6 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
 
             }
 
-        } else if(!quiet) {
-            info(t("Loading wishes..."));
         }
     };
     xhttp.withCredentials = true;
@@ -684,7 +680,7 @@ function change_claim(wish_id, wishlist_id, group_id, user_id) {
         openClaimDialog(result.claim, user_id, {
             wishlistID: wishlist_id,
             onSaved: function() {
-                get_wishes(wishlist_id, group_id, user_id, true);
+                get_wishes(wishlist_id, group_id, user_id);
             },
             onLeft: function(result) {
                 placeWishes(result.wishes, wishlist_id, user_id);

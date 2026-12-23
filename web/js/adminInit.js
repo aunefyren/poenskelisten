@@ -5,7 +5,5 @@ var ignoreNav = document.getElementById('nav');
 var groups;
 var jwt;
 var admin = false;
-info(t("Loading..."));
-showLoggedOutMenu();
 jwt = "";
 get_login(jwt);

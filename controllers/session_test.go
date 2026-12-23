@@ -51,14 +51,16 @@ func TestLogoutAllRevokesSessions(t *testing.T) {
 	}
 
 	cookies := w.Result().Cookies()
-	foundCleared := false
+	cleared := map[string]bool{}
 	for _, c := range cookies {
-		if c.Name == refreshCookieName && c.MaxAge < 0 {
-			foundCleared = true
+		if c.MaxAge < 0 {
+			cleared[c.Name] = true
 		}
 	}
-	if !foundCleared {
-		t.Error("expected the refresh cookie to be cleared")
+	for _, name := range []string{refreshCookieName, menuCookieName, ssoCookieName} {
+		if !cleared[name] {
+			t.Errorf("expected the cookie %s to be cleared", name)
+		}
 	}
 }
 

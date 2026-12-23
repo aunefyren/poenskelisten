@@ -1,0 +1,32 @@
+        {{- /* The navbar of every page that has one. The server knows which menu to
+             show (see controllers.MenuState), so it's right from the first
+             paint; web/js/functions.js corrects it if the session has ended. */ -}}
+<!-- navbar -->
+        <div id="nav">
+            <nav class="navbar" id="navbar"{{if eq .path "/verify"}} style="display: none;"{{end}}>
+                <div class="nav-logo color-invert" id="nav-logo">
+                    <a href="/"><img src="/assets/gift.svg" style="box-sizing: border-box; height: 4em;padding: 0.5em; margin: auto;"></img></a>
+                </div>
+
+                <a class="nav-title" id="nav-title" href="/" id='home'>
+                    <b>{{.appName}}</b>
+                </a>
+
+                <a class="nav-icon" href="#" class="icon" data-on-click="toggle_navbar" style="padding: 0;">
+                    <img src="/assets/tab.png" class="color-invert" style="box-sizing: border-box;height: 4em;padding: 1em;margin: auto;"></img>
+                </a>
+
+                <a class="{{navClass .path "/wishlists" (ne .menu "")}}" href="/wishlists" id='wishlists'>{{t .lang "My wishlists"}}</a>
+                <a class="{{navClass .path "/claims" (ne .menu "")}}" href="/claims" id='claims'>{{t .lang "My claims"}}</a>
+                <a class="{{navClass .path "/groups" (ne .menu "")}}" href="/groups" id='groups'>{{t .lang "Groups"}}</a>
+
+                <a class="{{navClass .path "/admin" (eq .menu "admin")}}" href="/admin" id='admin'>{{t .lang "Admin"}}</a>
+       
+                <a class="{{navClass .path "/account" (ne .menu "")}}" href="/account" id='account'>{{t .lang "Account"}}</a>
+                <a class="{{navClass .path "/login" (eq .menu "")}}" href="/login" id='login'>{{t .lang "Log in"}}</a>
+                <a class="{{navClass .path "/register" (and (eq .menu "") .localLoginEnabled)}}" href="/register" id='register'>{{t .lang "Register"}}</a>
+                <a class="{{navClass .path "#" (ne .menu "")}}" href="#" data-on-click="logout" id='logout'>{{t .lang "Log out"}}</a>
+            
+            </nav>
+        </div>
+        <!-- /navbar -->

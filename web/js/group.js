@@ -199,8 +199,6 @@ function get_wishlists(group_id, user_id){
 
             }
 
-        } else {
-            info(t("Loading wishlists..."));
         }
     };
     xhttp.withCredentials = true;
