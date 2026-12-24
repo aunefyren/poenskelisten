@@ -45,6 +45,7 @@ type wishlistOut struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Date        string `json:"date,omitempty"`
+	Role        string `json:"role"`
 }
 
 type wishOut struct {
@@ -120,12 +121,12 @@ func buildServer() *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_wishlists",
-		Description: "List the wishlists you own, with their id, name, description and date.",
+		Description: "List the wishlists you own or collaborate on, with their id, name, description, date and your role (owner or collaborator).",
 	}, listWishlists)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_wishes",
-		Description: "List the wishes on one of your wishlists. Provide the wishlist_id (from list_wishlists).",
+		Description: "List the wishes on a wishlist you own or collaborate on. Provide the wishlist_id (from list_wishlists).",
 	}, listWishes)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -159,20 +160,31 @@ func listWishlists(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.
 		return nil, nil, err
 	}
 
-	wishlists, err := database.GetOwnedWishlists(userID)
+	owned, err := database.GetOwnedWishlists(userID)
+	if err != nil {
+		return nil, nil, errors.New("failed to load wishlists")
+	}
+	collaborating, err := database.GetWishlistsByUserIDThroughWishlistCollaborations(userID)
 	if err != nil {
 		return nil, nil, errors.New("failed to load wishlists")
 	}
 
-	out := make([]wishlistOut, 0, len(wishlists))
-	for _, w := range wishlists {
-		item := wishlistOut{ID: w.ID.String(), Name: w.Name, Description: w.Description}
-		if w.Date != nil {
-			item.Date = w.Date.Format("2006-01-02")
-		}
-		out = append(out, item)
+	out := make([]wishlistOut, 0, len(owned)+len(collaborating))
+	for _, w := range owned {
+		out = append(out, newWishlistOut(w, "owner"))
+	}
+	for _, w := range collaborating {
+		out = append(out, newWishlistOut(w, "collaborator"))
 	}
 	return jsonResult(out), nil, nil
+}
+
+func newWishlistOut(w models.Wishlist, role string) wishlistOut {
+	item := wishlistOut{ID: w.ID.String(), Name: w.Name, Description: w.Description, Role: role}
+	if w.Date != nil {
+		item.Date = w.Date.Format("2006-01-02")
+	}
+	return item
 }
 
 func listWishes(ctx context.Context, _ *mcp.CallToolRequest, args listWishesArgs) (*mcp.CallToolResult, any, error) {
@@ -186,9 +198,8 @@ func listWishes(ctx context.Context, _ *mcp.CallToolRequest, args listWishesArgs
 		return nil, nil, errors.New("invalid wishlist_id")
 	}
 
-	owns, err := database.VerifyUserOwnershipToWishlist(userID, wishlistID)
-	if err != nil || !owns {
-		return nil, nil, errors.New("wishlist not found or not accessible")
+	if err := requireWishlistEditor(userID, wishlistID); err != nil {
+		return nil, nil, err
 	}
 
 	_, wishes, err := database.GetWishesFromWishlist(wishlistID)

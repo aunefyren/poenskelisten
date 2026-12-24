@@ -258,8 +258,8 @@ Tools, each gated by a scope you approve on the consent screen:
 
 | Tool | Scope | What it does |
 |------|-------|--------------|
-| `list_wishlists` | `mcp:wishlists.read` | Lists the wishlists you own |
-| `list_wishes` | `mcp:wishlists.read` | Lists the wishes on one of your wishlists |
+| `list_wishlists` | `mcp:wishlists.read` | Lists the wishlists you own or collaborate on, with your role |
+| `list_wishes` | `mcp:wishlists.read` | Lists the wishes on a wishlist you own or collaborate on |
 | `list_groups` | `mcp:groups.read` | Lists the groups you belong to |
 | `add_wish` | `mcp:wishlists.write` | Adds a wish (name, and optionally a note, link, price and how many are wanted) to a wishlist you own or collaborate on |
 | `update_wish` | `mcp:wishlists.write` | Changes a wish's name, note, link, price or how many are wanted, on every wishlist it is on; lowering it below what is claimed e-mails the claimers when SMTP is set up |
