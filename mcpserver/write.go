@@ -50,6 +50,15 @@ type deleteWishArgs struct {
 	WishID string `json:"wish_id" jsonschema:"the ID of the wish to delete (from list_wishes)"`
 }
 
+type endWishClaimsArgs struct {
+	WishID string `json:"wish_id" jsonschema:"the ID of the wish (from list_wishes)"`
+}
+
+type receivedWishOut struct {
+	ID       string `json:"id"`
+	Received bool   `json:"received"`
+}
+
 type deletedWishOut struct {
 	ID      string `json:"id"`
 	Deleted bool   `json:"deleted"`
@@ -81,6 +90,16 @@ func registerWriteTools(server *mcp.Server) {
 		Name:        "update_wish",
 		Description: "Change a wish's name, note, link, price or quantity. Provide the wish_id (from list_wishes) and only the fields to change: an empty note or url removes it, and clear_price removes the price. A wish can be on several of your wishlists, and the change shows on all of them. Returns the updated wish.",
 	}, updateWish)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "got_wish",
+		Description: "Mark a wish as received, for something the user says they got. Provide the wish_id (from list_wishes). It leaves every wishlist it is on for the user's Received gifts page in the web app, where they can put it back. This works the same whether or not anyone had claimed the wish, and never says which.",
+	}, gotWish)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "still_want_wish",
+		Description: "Make a wish claimable again once an occasion is over, for something the user didn't get or wants again. Provide the wish_id (from list_wishes). The wish stays on its wishlists. Anyone who had claimed it loses their claim, so only use it when the user asks. This works the same whether or not anyone had claimed the wish, and never says which. Returns the wish.",
+	}, stillWantWish)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_wish",
@@ -239,6 +258,52 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 		quantityLoweredNotifier(updated)
 	}
 	return jsonResult(newWishOut(updated)), nil, nil
+}
+
+// gotWish marks a wish as received; see controllers.EndWishClaims.
+func gotWish(ctx context.Context, _ *mcp.CallToolRequest, args endWishClaimsArgs) (*mcp.CallToolResult, any, error) {
+	wish, err := endWishClaims(ctx, args, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	return jsonResult(receivedWishOut{ID: wish.ID.String(), Received: true}), nil, nil
+}
+
+// stillWantWish makes a wish claimable again; see controllers.EndWishClaims.
+func stillWantWish(ctx context.Context, _ *mcp.CallToolRequest, args endWishClaimsArgs) (*mcp.CallToolResult, any, error) {
+	wish, err := endWishClaims(ctx, args, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return jsonResult(newWishOut(*wish)), nil, nil
+}
+
+func endWishClaims(ctx context.Context, args endWishClaimsArgs, got bool) (*models.Wish, error) {
+	userID, err := requireScope(ctx, scopeWishlistsWrite)
+	if err != nil {
+		return nil, err
+	}
+	wishID, err := utilities.ParseID(strings.TrimSpace(args.WishID))
+	if err != nil {
+		return nil, errors.New("invalid wish_id")
+	}
+	wish, _, err := loadEditableWish(userID, wishID)
+	if err != nil {
+		return nil, err
+	}
+
+	if got {
+		err = controllers.EndWishClaims([]uuid.UUID{wish.ID}, nil)
+	} else {
+		err = controllers.EndWishClaims(nil, []uuid.UUID{wish.ID})
+	}
+	if errors.Is(err, database.ErrWishNotFound) {
+		return nil, errWishNotAccessible
+	} else if err != nil {
+		logger.Log.Error("Failed to end the claims of a wish. Error: " + err.Error())
+		return nil, errors.New("failed to update the wish")
+	}
+	return wish, nil
 }
 
 func deleteWish(ctx context.Context, _ *mcp.CallToolRequest, args deleteWishArgs) (*mcp.CallToolResult, any, error) {

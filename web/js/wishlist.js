@@ -95,6 +95,10 @@ function load_page(result) {
                             </div>
                         </div>
 
+                        <div id="after-occasion" class="after-occasion" hidden>
+                            <button type="button" class="button-secondary" ${onClick('openAfterOccasion')}>${t("After the occasion")}</button>
+                        </div>
+
                         <div id="wish-input" class="wish-input">
                             <button id="register-button" ${onClick('createWish', String(wishlist_id), String(user_id), '{{.currency}}')} type="" href="/">${t("Create wish")}</button>
                         </div>
@@ -299,6 +303,7 @@ function placeWishes(wishes_array, wishlist_id, user_id) {
     lastWishlistId = wishlist_id;
     lastUserId = user_id;
     renderSortControls(wishes_array);
+    showAfterOccasionButton();
 
     var wish_id_array = []
 
@@ -454,6 +459,9 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
             html += '<span class="wish-wishlists-count unselectable">' + wishlistCount + '</span>'
         }
         html += '</div>'
+
+        var endClaimsLabel = t("Got it, or still want it?");
+        html += claimIconButtonHTML("/assets/check.svg", endClaimsLabel, onClick('openEndClaims', String(wish_object.id), String(wish_object.name), wish_object.editable_everywhere !== false));
 
         html += `<div class="profile-icon clickable" title="${t("Edit wish")}" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/edit.svg">'
@@ -868,8 +876,159 @@ function removeWishlist(wishlistID, userID) {
     window.location.href = "/wishlists";
 }
 
+// Whether the signed-in user may change a listed wish on every wishlist it is
+// on, as ending its claims takes.
+function canEndClaims(wish_object) {
+    if(wish_object.editable_everywhere === false) {
+        return false;
+    }
+    if(wish_object.wishlist_owner.id == lastUserId) {
+        return true;
+    }
+    for(var i = 0; i < wish_object.collaborators.length; i++) {
+        if(wish_object.collaborators[i].user.id == lastUserId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function showAfterOccasionButton() {
+    var box = document.getElementById("after-occasion");
+    if(box) {
+        box.hidden = !lastWishes.some(canEndClaims);
+    }
+}
+
+// Asks whether whoever manages a wish got it or still wants it. Every wish
+// gets the same dialog and the same answer, claimed or not: they mustn't
+// learn which.
+function openEndClaims(wish_id, wish_name, editable) {
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitEndClaims', String(wish_id), "got-it")}>`;
+    html += `<div class="title-two">${t("Did you get this?")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${userText(wish_name)}</p>`;
+    if(!editable) {
+        html += `<p class="text-body">${t("It is also on wishlists you can't change, so only someone who can change them all can answer.")}</p>`;
+        html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Close")}</button>`;
+        html += `</form>`;
+        toggleModal(html);
+        return false;
+    }
+    html += `<button type="submit" aria-describedby="end-claims-got-hint">${t("Got it")}</button>`;
+    html += `<p class="form-hint end-claims-hint" id="end-claims-got-hint">${t("It moves from your wishlists to your received gifts.")}</p>`;
+    html += `<button type="button" aria-describedby="end-claims-want-hint" ${onClick('submitEndClaims', String(wish_id), "still-want")}>${t("Still want it")}</button>`;
+    html += `<p class="form-hint end-claims-hint" id="end-claims-want-hint">${t("It stays, and can be claimed again in case someone had claimed it.")}</p>`;
+    html += `<div class="alert alert-danger form-error" id="claim-dialog-error" role="alert" style="display: none;"></div>`;
+    html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>`;
+    html += `</form>`;
+    toggleModal(html);
+    return false;
+}
+
+function submitEndClaims(wish_id, answer) {
+    return sendEndClaims("auth/wishes/" + wish_id + "/" + answer + "?wishlist=" + lastWishlistId, null);
+}
+
+// A checklist of the wishlist's wishes for once its occasion is over: what
+// became of each, saved together.
+function openAfterOccasion() {
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitAfterOccasion')}>`;
+    html += `<div class="title-two">${t("After the occasion")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${t("What became of each wish? Those you got move to your received gifts. Those you still want can be claimed again.")}</p>`;
+    var skipped = 0;
+    for(var i = 0; i < lastWishes.length; i++) {
+        var wish = lastWishes[i];
+        if(!canEndClaims(wish)) {
+            skipped++;
+            continue;
+        }
+        var id = "after-occasion-" + wish.id;
+        html += `<div class="after-occasion-row">`;
+        html += `<label for="${escapeHTML(id)}">${userText(wish.name)}</label>`;
+        html += `<select id="${escapeHTML(id)}" data-wish="${escapeHTML(wish.id)}" autocomplete="off">`;
+        html += `<option value="" selected>${t("Leave as is")}</option>`;
+        html += `<option value="got">${t("Got it")}</option>`;
+        html += `<option value="still_want">${t("Still want it")}</option>`;
+        html += `</select>`;
+        html += `</div>`;
+    }
+    if(skipped > 0) {
+        html += `<p class="form-hint">${escapeHTML(tPlural(skipped, "{count} wish is left out, as it is also on wishlists you can't change.", "{count} wishes are left out, as they are also on wishlists you can't change."))}</p>`;
+    }
+    html += claimDialogButtonsHTML(t("Save answers"));
+    html += `</form>`;
+    toggleModal(html);
+    return false;
+}
+
+function submitAfterOccasion() {
+    var body = {got: [], still_want: []};
+    var answers = document.querySelectorAll(".after-occasion-row select");
+    for(var i = 0; i < answers.length; i++) {
+        if(answers[i].value) {
+            body[answers[i].value].push(answers[i].getAttribute("data-wish"));
+        }
+    }
+    if(body.got.length + body.still_want.length == 0) {
+        showClaimDialogError(t("Choose what became of at least one wish."));
+        if(answers.length > 0) {
+            answers[0].focus();
+        }
+        return false;
+    }
+    return sendEndClaims("auth/wishlists/" + lastWishlistId + "/after-occasion", body);
+}
+
+// Sends either dialog's answer, and draws the wishes left. Errors stay in the
+// open dialog.
+function sendEndClaims(path, body) {
+    var buttons = document.querySelectorAll("#modalContent button");
+    var enable = function(enabled) {
+        for(var i = 0; i < buttons.length; i++) {
+            buttons[i].disabled = !enabled;
+        }
+    };
+    enable(false);
+
+    var wishlist_id = lastWishlistId;
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState != 4) {
+            return;
+        }
+        var result;
+        try {
+            result = JSON.parse(this.responseText);
+        } catch(e) {
+            console.log(e +' - Response: ' + this.responseText);
+            showClaimDialogError(t("Could not reach API."));
+            enable(true);
+            return;
+        }
+
+        if(result.error) {
+            showClaimDialogError(translateAPIMessage(result.error));
+            enable(true);
+        } else {
+            placeWishes(result.wishes, wishlist_id, lastUserId);
+            refreshCategories(wishlist_id);
+            success(translateAPIMessage(result.message));
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + path);
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(body ? JSON.stringify(body) : null);
+    return false;
+}
+
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
+    openEndClaims,
+    submitEndClaims,
+    openAfterOccasion,
+    submitAfterOccasion,
     toggle_wish,
     claim_wish,
     submitClaimWish,

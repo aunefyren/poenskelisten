@@ -2154,7 +2154,7 @@ func TestRegisterWishClaim_InjectedFailures(t *testing.T) {
 		{name: "create claim", fixture: fixture, op: "create", table: "wish_claims", want: 500, wantErr: "Failed to create claim."},
 		// The first query of wishes is the claim reading the wish's quantity.
 		{name: "read quantity", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to create claim."},
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 

@@ -955,7 +955,7 @@ func TestPagesLinkToCacheableAssets(t *testing.T) {
 	link := regexp.MustCompile(`(?:src|href)="(/(?:js|css|locales)/[^"]*)"`)
 
 	checked := map[string]bool{}
-	for _, page := range []string{"/", "/account", "/admin", "/oauth/callback", "/claims", "/enroll", "/groups/abc", "/groups", "/login", "/wishlists/public/abc", "/register", "/verify", "/wishlists/abc", "/wishlists"} {
+	for _, page := range []string{"/", "/account", "/admin", "/oauth/callback", "/claims", "/enroll", "/groups/abc", "/groups", "/login", "/wishlists/public/abc", "/register", "/verify", "/wishlists/abc", "/wishlists", "/received"} {
 		w := serve(router, http.MethodGet, page)
 		if got := w.Header().Get("Cache-Control"); got != "private, no-cache" {
 			t.Errorf("GET %s Cache-Control = %q, want private, no-cache", page, got)

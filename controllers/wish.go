@@ -1804,6 +1804,11 @@ func RegisterWishClaim(context *gin.Context) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(context, err)})
 		context.Abort()
 		return
+	} else if errors.Is(err, database.ErrClaimedWishNotFound) {
+		// Deleted, or marked as received, just now.
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wish."})
+		context.Abort()
+		return
 	} else if err != nil {
 		logger.Log.Error("Failed to create claim. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create claim."})

@@ -181,7 +181,7 @@ Reuse these before writing new CSS. Class names are in `web/css/main.css`.
   sized to its text, for the one action a card exists for, such as "Plan this
   gift" on a claim. It sits in the card's action column, before its icons.
   Use it when the action is the point of the page; anything else on a card
-  stays an icon.
+  stays an icon. A card that asks a question has one for each answer.
 - **Card action** (`button.icon-button` holding an `.icon-img` with `alt=""`):
   a bare 24px icon with no button chrome, for the actions at a card's or info
   box's bottom right. Give the button a `title` and an `aria-label`.
@@ -245,7 +245,9 @@ Rounded (`1em`) 0.75rem labels for facts, never for actions:
   you can see it), under a plain centered heading (the
   wishlist's name as a 1.25rem section title, then who it's for and its date),
   not under another outlined box, which would read as one more card. Past
-  occasions fold away in a `<details>` below the coming ones.
+  occasions fold away in a `<details>` below the coming ones, and given gifts
+  in another below those. Gifts only the user can say whether they gave come
+  first, under "Need an answer", each with its answers as card buttons.
 - **Front row** (`a.front-row`, on the front page): a link to one item, the
   same in every list there: an icon, its name in body text with one line of
   0.85rem `--mediumblue` secondary text under it (whose it is, or who it's
@@ -438,6 +440,14 @@ Keep state transitions at 0.3s or less, and disable new animations under
   (the organizer) or **leave this claim** (anyone else). The dialog for a claim
   you're on is **Your claim**; a claim icon's name says what it opens ("Your
   claim: You are buying 2 of 3.", "Chip in: …", "Claim this gift").
+
+- Once the occasion is over, whoever manages a wish says **Got it** or **Still
+  want it**. A wish they got is on their **Received gifts** page, from where it
+  can be **put back**; the buyer sees it among their **given gifts**.
+- **Never hint to whoever manages a wish that it was, or wasn't, claimed.**
+  Offer the same actions with the same words on every wish, and give the same
+  answer. Where a claim has to be mentioned, say "in case someone had claimed
+  it".
 
 ## Checking UI work
 

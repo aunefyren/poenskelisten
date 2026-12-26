@@ -25,6 +25,8 @@ import (
 var boundRequestTypes = map[string]reflect.Type{
 	"TokenRequest":                               reflect.TypeOf(TokenRequest{}),
 	"resetRequest":                               reflect.TypeOf(resetRequest{}),
+	"models.AfterOccasionRequest":                reflect.TypeOf(models.AfterOccasionRequest{}),
+	"models.PutBackWishRequest":                  reflect.TypeOf(models.PutBackWishRequest{}),
 	"models.GroupAddWishlistsRequest":            reflect.TypeOf(models.GroupAddWishlistsRequest{}),
 	"models.GroupCreationRequest":                reflect.TypeOf(models.GroupCreationRequest{}),
 	"models.GroupMembershipCreationRequest":      reflect.TypeOf(models.GroupMembershipCreationRequest{}),

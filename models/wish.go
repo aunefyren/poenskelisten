@@ -26,6 +26,10 @@ type Wish struct {
 	// write lock (SQLite) while it counts the units already claimed. Its
 	// value means nothing.
 	ClaimVersion int `json:"-" gorm:"not null;default:0"`
+	// ReceivedAt is when the wish was marked as received (#8), or nil. A
+	// received wish is also disabled, which takes it off every list like a
+	// deleted one; it lives on on the "Received gifts" page alone.
+	ReceivedAt *time.Time `json:"-" gorm:"default:null"`
 }
 
 // WishlistWish places a wish on a wishlist, so one wish can be shown on
@@ -150,10 +154,19 @@ type WishCategoryObject struct {
 }
 
 // The states of a WishClaim. Only an active claim counts toward the wish's
-// quantity or shows on its lists; the others are kept as history.
+// quantity or shows on its lists; the others are kept as history. A released
+// claim was taken back by its people; an archived one ended when someone who
+// manages the wish said they got it, or still want it.
 const (
 	WishClaimActive   = "active"
 	WishClaimReleased = "released"
+	WishClaimArchived = "archived"
+)
+
+// Why a WishClaim was archived.
+const (
+	WishClaimWishReceived    = "received"
+	WishClaimWishWantedAgain = "wanted_again"
 )
 
 // The progress of a WishClaim, which the people on it track for themselves:
@@ -203,6 +216,22 @@ type WishClaim struct {
 	// may be wrong, out of date or missing (#254). It is part of the plan, so the wish's
 	// owner never sees it.
 	Price *float64 `json:"price" gorm:"default:null"`
+	// ArchivedAt and ArchiveReason say when and why an archived claim ended.
+	// WishName and WishPrice are the wish's then: its people may since have
+	// lost sight of the wish, and mustn't follow what becomes of it.
+	ArchivedAt    *time.Time `json:"-" gorm:"default:null"`
+	ArchiveReason string     `json:"-" gorm:"type:varchar(20)"`
+	WishName      string     `json:"-"`
+	WishPrice     *float64   `json:"-" gorm:"default:null"`
+}
+
+// CountsAsGiven reports whether a claim is a gift its people have given: they
+// said so, or they had bought it and the wish has been received. Archiving a
+// claim leaves its progress alone, so putting the wish back restores it as it
+// was; what to make of it is worked out here instead.
+func (claim WishClaim) CountsAsGiven() bool {
+	return claim.Progress == WishClaimGiven ||
+		claim.Progress == WishClaimBought && claim.State == WishClaimArchived && claim.ArchiveReason == WishClaimWishReceived
 }
 
 // WishClaimParticipant puts a user on a claim. Participants are removed with
@@ -289,6 +318,57 @@ type WishClaimContributionChange struct {
 type ClaimOverviewObject struct {
 	Wish     WishObject          `json:"wish"`
 	Wishlist ClaimWishlistObject `json:"wishlist"`
+}
+
+// ArchivedClaimObject is one of the caller's archived claims, as the "Given
+// gifts" and "Need an answer" sections of the "My claims" page list it. Wish
+// only holds what the claim kept of the wish, who it was for and the claim
+// itself, with its plan. Wishlist is a list the caller can claim the wish on
+// again, or nil.
+type ArchivedClaimObject struct {
+	Wish       WishObject           `json:"wish"`
+	Wishlist   *ClaimWishlistObject `json:"wishlist"`
+	ArchivedAt time.Time            `json:"archived_at"`
+	Reason     string               `json:"reason"`
+}
+
+// ReceivedWishObject is a wish on the "Received gifts" page. It says nothing
+// about claims. CanChange is set for someone who may put it back or delete
+// it, and NeedsWishlist when every list it was on is gone, so putting it back
+// takes picking one.
+type ReceivedWishObject struct {
+	ID              uuid.UUID         `json:"id"`
+	Name            string            `json:"name"`
+	Note            string            `json:"note"`
+	Price           *float64          `json:"price"`
+	URL             string            `json:"url"`
+	Image           bool              `json:"image"`
+	Quantity        int               `json:"quantity"`
+	Owner           UserMinimal       `json:"owner"`
+	ReceivedAt      time.Time         `json:"received_at"`
+	Wishlists       []WishlistMinimal `json:"wishlists"`
+	CanChange       bool              `json:"can_change"`
+	NeedsWishlist   bool              `json:"needs_wishlist"`
+	Currency        string            `json:"currency"`
+	CurrencyPadding bool              `json:"currency_padding"`
+	CurrencyLeft    bool              `json:"currency_left"`
+}
+
+// AfterOccasionRequest says what became of the wishes on a wishlist once its
+// occasion is over: those received, and those still wanted, which can be
+// claimed again. Wishes in neither stay as they are.
+type AfterOccasionRequest struct {
+	Got       []uuid.UUID `json:"got"`
+	StillWant []uuid.UUID `json:"still_want"`
+}
+
+// PutBackWishRequest puts a received wish back on its wishlists. Undo says it
+// was marked as received by mistake, which restores its claims; otherwise it
+// can be claimed anew. WishlistID is the list to put it on when all of its
+// own are gone.
+type PutBackWishRequest struct {
+	Undo       bool       `json:"undo"`
+	WishlistID *uuid.UUID `json:"wishlist_id"`
 }
 
 // ClaimWishlistObject is the occasion a claim is listed under: the wishlist

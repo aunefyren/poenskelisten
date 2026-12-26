@@ -324,6 +324,9 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.GET("/wishlists/:wishlist_id/placement-options", controllers.GetNewWishPlacementOptions)
 
 			auth.GET("/claims", controllers.GetMyClaims)
+			auth.GET("/claims/given", controllers.GetGivenGifts)
+			auth.POST("/claims/:claim_id/given", controllers.ConfirmGivenGift)
+			auth.DELETE("/claims/:claim_id", controllers.RemoveGivenGift)
 
 			auth.GET("/wishes", controllers.GetWishesFromWishlist)
 			auth.POST("/wishes", controllers.RegisterWish)
@@ -338,6 +341,12 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.POST("/wishes/:wish_id/unclaim", controllers.RemoveWishClaim)
 			auth.POST("/wishes/:wish_id", controllers.APIUpdateWish)
 			auth.GET("/wishes/:wish_id", controllers.APIGetWish)
+			auth.GET("/wishes/received", controllers.GetReceivedWishes)
+			auth.POST("/wishes/:wish_id/got-it", controllers.GotWish)
+			auth.POST("/wishes/:wish_id/still-want", controllers.StillWantWish)
+			auth.POST("/wishes/:wish_id/put-back", controllers.PutBackWish)
+			auth.DELETE("/wishes/:wish_id/received", controllers.DeleteReceivedWish)
+			auth.POST("/wishlists/:wishlist_id/after-occasion", controllers.AfterOccasion)
 			auth.GET("/wishes/:wish_id/wishlists", controllers.GetWishPlacementOptions)
 			auth.POST("/wishes/:wish_id/wishlists/:wishlist_id", controllers.AddWishToWishlist)
 			auth.DELETE("/wishes/:wish_id/wishlists/:wishlist_id", controllers.RemoveWishFromWishlist)

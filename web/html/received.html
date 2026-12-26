@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="{{.lang}}" dir="{{dir .lang}}">
+    <head>
+
+        <!-- Required meta tags -->
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, interactive-widget=resizes-content">
+        <meta name="description" content="{{.appDescription}}">
+        <meta name="{{.appName}}" content="index, follow">
+        <title>{{.appName}}</title>
+
+        <!-- Custom CSS -->
+        <link rel="stylesheet" type="text/css" href="{{asset "/css/main.css"}}">
+        <link rel="manifest" href="/manifest.json" />
+        <script defer src="{{asset "/js/vendor/i18next.min.js"}}"></script>
+        <script defer src="{{localeScript .lang}}"></script>
+        <script defer src="{{asset "/js/i18n.js"}}"></script>
+        <script defer src="{{asset "/js/actions.js"}}"></script>
+        <script defer src="{{asset "/js/received.js"}}"></script>
+        <script defer src="{{asset "/js/wishFunctions.js"}}"></script>
+        <script defer src="{{asset "/js/functions.js"}}"></script>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300&display=swap" rel="stylesheet"> 
+
+        <!-- All Apple touch icons for iPad, iPhone, iPod -->
+        <link rel="apple-touch-icon" href="/assets/logos/logo-192x192.png" />
+
+        <!-- All favicon sizes - for all devices and browsers -->
+        <link rel="icon" type="image/png" href="/assets/favicons/favicon-196x196.png" sizes="196x196" />
+        <link rel="icon" type="image/png" href="/assets/favicons/favicon-96x96.png" sizes="96x96" />
+        <link rel="icon" type="image/png" href="/assets/favicons/favicon-32x32.png" sizes="32x32" />
+        <link rel="icon" type="image/png" href="/assets/favicons/favicon-16x16.png" sizes="16x16" />
+        <link rel="icon" type="image/png" href="/assets/favicons/favicon-128x128.png" sizes="128x128" />
+
+        <!-- A favicon with four different sizes -->
+        <link rel="shortcut icon" type="image/x-icon" href="/assets/favicons/favicon.ico" />
+
+        <!-- Application color for Microsoft Windows app tile and Android status bar -->
+        <meta name="theme-color" content="#0d1b2a" />
+        <meta name="msapplication-TileColor" content="#0d1b2a" />
+
+        <!-- Application name for Microsoft Windows app tile -->
+        <meta name="{{.appName}}" content="Wishlists." />
+
+        <!-- Application icons for Microsoft Windows app tile -->
+        <meta name="msapplication-TileImage" content="/assets/logos/logo-192x192.png" />
+
+        <meta name="apple-mobile-web-app-capable" content="yes" /> <meta name="mobile-web-app-capable" content="yes" />
+
+    </head>
+    <body>
+
+        {{template "nav.html" .}}
+
+        <!-- container -->
+        <main role="main" class="container starter-template">
+            <div class="row">
+                <div class="col">
+
+                  <!-- where prompt / messages will appear -->
+                  <div id="response"></div>
+
+                    <!-- where main content will appear -->
+                    <div class="card">
+                        <div class="card-header" id="card-header"></div>
+                        <div class="card-body" id="content"></div>
+                    </div>
+                </div>
+            </div>
+        </main> 
+        <!-- /container -->
+      
+        <script defer src="{{asset "/js/receivedInit.js"}}"></script>
+
+        <noscript>
+            <h3>{{t .lang "You need JavaScript to use this website."}}</h3>
+        </noscript>
+
+    </body>
+</html>

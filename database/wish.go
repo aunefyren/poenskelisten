@@ -46,15 +46,21 @@ func GetWishlistsByWishID(wishID uuid.UUID) ([]models.Wishlist, error) {
 // count, as they don't for changing the wish.
 func UserManagesAnyWishlistOfWish(userID uuid.UUID, wishID uuid.UUID) (bool, error) {
 	var count int64
-	err := Instance.Model(&models.WishlistWish{}).
-		Joins("JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL", true).
+	err := managedPlacements(userID).
 		Where("wishlist_wishes.wish_id = ?", wishID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// managedPlacements queries the placements on live wishlists the user owns or
+// collaborates on.
+func managedPlacements(userID uuid.UUID) *gorm.DB {
+	return Instance.Model(&models.WishlistWish{}).
+		Joins("JOIN wishlists ON wishlists.id = wishlist_wishes.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL", true).
 		Where(`(wishlists.owner_id = ? OR EXISTS (SELECT 1 FROM wishlist_collaborators
 			JOIN users ON users.id = wishlist_collaborators.user_id AND users.enabled = ?
 			WHERE wishlist_collaborators.wishlist_id = wishlists.id AND wishlist_collaborators.user_id = ?
-			AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL))`, userID, true, userID, true).
-		Count(&count).Error
-	return count > 0, err
+			AND wishlist_collaborators.enabled = ? AND wishlist_collaborators.deleted_at IS NULL))`, userID, true, userID, true)
 }
 
 // GetWishPlacements returns every placement of a wish, on live and deleted
@@ -386,8 +392,15 @@ func UpdateWishInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
 	err = Instance.Transaction(func(tx *gorm.DB) error {
 		// claim_version belongs to the claim writes, which bump it while
 		// holding the lock; a stale copy saved here would be harmless but
-		// pointless.
-		if err := tx.Omit("wishlist_id", "category_id", "claim_version").Save(&wish).Error; err != nil {
+		// pointless. received_at belongs to ArchiveWishes and PutBackWish.
+		if err := tx.Omit("wishlist_id", "category_id", "claim_version", "received_at").Save(&wish).Error; err != nil {
+			return err
+		}
+		// The copy saved may have been read before the wish was marked as
+		// received, and mustn't put it back on its lists.
+		if err := tx.Model(&models.Wish{}).
+			Where("wishes.id = ? AND wishes.received_at IS NOT NULL", wish.ID).
+			UpdateColumn("enabled", false).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&models.WishlistWish{}).
@@ -403,7 +416,8 @@ func UpdateWishInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
 
 // GetWishIDsOnlyOnWishlist returns the IDs of the wishes on a wishlist,
 // enabled or not, that no other live wishlist shows, so cleanup of per-wish
-// files can't miss any and leaves those of shared wishes alone.
+// files can't miss any and leaves those of shared wishes alone. Received
+// wishes are left out: they outlive their wishlists, with their images.
 func GetWishIDsOnlyOnWishlist(wishlistID uuid.UUID) ([]uuid.UUID, error) {
 	var wishIDs []uuid.UUID
 	err := Instance.
@@ -412,6 +426,8 @@ func GetWishIDsOnlyOnWishlist(wishlistID uuid.UUID) ([]uuid.UUID, error) {
 		Where(`NOT EXISTS (SELECT 1 FROM wishlist_wishes others
 			JOIN wishlists ON wishlists.id = others.wishlist_id AND wishlists.enabled = ? AND wishlists.deleted_at IS NULL
 			WHERE others.wish_id = wishlist_wishes.wish_id AND others.wishlist_id <> ?)`, true, wishlistID).
+		Where(`NOT EXISTS (SELECT 1 FROM wishes WHERE wishes.id = wishlist_wishes.wish_id
+			AND wishes.enabled = ? AND wishes.received_at IS NOT NULL)`, false).
 		Pluck("wishlist_wishes.wish_id", &wishIDs).Error
 	return wishIDs, err
 }
@@ -673,8 +689,9 @@ func unclaimedUnits(tx *gorm.DB, wishID uuid.UUID) (int, error) {
 
 // CreateWishClaimInDB stores a claim of Quantity units (at least 1) with its
 // UserID as the organizer and only participant. It refuses with
+// ErrClaimedWishNotFound when the wish is no longer on any list, with
 // ErrAlreadyOnWishClaim when the user is on a live claim of the wish already,
-// and with ErrWishAlreadyClaimed when too few units are left. Both are
+// and with ErrWishAlreadyClaimed when too few units are left. All are
 // checked under lockWishClaims, so two claims sent at once can't both take
 // the last unit.
 func CreateWishClaimInDB(wishClaimDB models.WishClaim, contribution *float64) (models.WishClaim, error) {
@@ -685,6 +702,16 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim, contribution *float64) (m
 	err := Instance.Transaction(func(tx *gorm.DB) error {
 		if err := lockWishClaims(tx, wishClaimDB.WishID); err != nil {
 			return err
+		}
+		// The wish may have been deleted, or marked as received, since the
+		// caller found it on a list.
+		var live int64
+		if err := tx.Model(&models.Wish{}).
+			Where("wishes.id = ? AND wishes.enabled = ?", wishClaimDB.WishID, true).
+			Count(&live).Error; err != nil {
+			return err
+		} else if live == 0 {
+			return ErrClaimedWishNotFound
 		}
 		if existing, err := claimOfUser(tx, wishClaimDB.WishID, wishClaimDB.UserID); err != nil {
 			return err
@@ -813,20 +840,38 @@ func GetWishClaimFromWish(wishID uuid.UUID) ([]models.WishClaimObject, error) {
 	for _, claim := range claims {
 		claimIDs = append(claimIDs, claim.ID)
 	}
+	people, err := peopleOnClaims(claimIDs)
+	if err != nil {
+		return []models.WishClaimObject{}, err
+	}
+
+	claimObjects := make([]models.WishClaimObject, 0, len(claims))
+	for _, claim := range claims {
+		// The last participant may have left since the claims were read.
+		if len(people[claim.ID]) > 0 {
+			claimObjects = append(claimObjects, wishClaimObject(claim, people[claim.ID]))
+		}
+	}
+	return claimObjects, nil
+}
+
+// peopleOnClaims returns the participants of each claim whose accounts are
+// enabled, longest-standing first.
+func peopleOnClaims(claimIDs []uuid.UUID) (map[uuid.UUID][]models.UserMinimal, error) {
 	var participants []models.WishClaimParticipant
 	if err := Instance.
 		Joins("JOIN users ON users.id = wish_claim_participants.user_id AND users.enabled = ?", true).
 		Where("wish_claim_participants.claim_id IN ?", claimIDs).
 		Order("wish_claim_participants.created_at, wish_claim_participants.id").
 		Find(&participants).Error; err != nil {
-		return []models.WishClaimObject{}, err
+		return nil, err
 	}
 
 	people := map[uuid.UUID][]models.UserMinimal{}
 	for _, participant := range participants {
 		user, err := GetUserInformation(participant.UserID)
 		if err != nil {
-			return []models.WishClaimObject{}, err
+			return nil, err
 		}
 		profile := UserProfile(user)
 		people[participant.ClaimID] = append(people[participant.ClaimID], models.UserMinimal{
@@ -835,31 +880,27 @@ func GetWishClaimFromWish(wishID uuid.UUID) ([]models.WishClaimObject, error) {
 			LastName:  profile.LastName,
 		})
 	}
+	return people, nil
+}
 
-	claimObjects := make([]models.WishClaimObject, 0, len(claims))
-	for _, claim := range claims {
-		onClaim := people[claim.ID]
-		// The last participant may have left since the claims were read.
-		if len(onClaim) == 0 {
-			continue
+// wishClaimObject is a claim with the people on it, of whom there is at least
+// one.
+func wishClaimObject(claim models.WishClaim, people []models.UserMinimal) models.WishClaimObject {
+	organizer := people[0]
+	for _, person := range people {
+		if person.ID == claim.UserID {
+			organizer = person
 		}
-		organizer := onClaim[0]
-		for _, person := range onClaim {
-			if person.ID == claim.UserID {
-				organizer = person
-			}
-		}
-		claimObjects = append(claimObjects, models.WishClaimObject{
-			GormModel:    claim.GormModel,
-			Wish:         claim.WishID,
-			User:         organizer,
-			Participants: onClaim,
-			Quantity:     claim.Quantity,
-			Enabled:      true,
-			OpenToJoin:   claim.OpenToJoin,
-		})
 	}
-	return claimObjects, nil
+	return models.WishClaimObject{
+		GormModel:    claim.GormModel,
+		Wish:         claim.WishID,
+		User:         organizer,
+		Participants: people,
+		Quantity:     claim.Quantity,
+		Enabled:      claim.Enabled,
+		OpenToJoin:   claim.OpenToJoin,
+	}
 }
 
 // LeaveWishClaim takes a user off their live claim of a wish. The claim is
@@ -878,36 +919,42 @@ func LeaveWishClaim(wishID uuid.UUID, userID uuid.UUID) error {
 		} else if claim == nil {
 			return ErrWishClaimNotFound
 		}
-
-		if err := tx.Unscoped().
-			Where("wish_claim_participants.claim_id = ? AND wish_claim_participants.user_id = ?", claim.ID, userID).
-			Delete(&models.WishClaimParticipant{}).Error; err != nil {
-			return err
-		}
-
-		var next models.WishClaimParticipant
-		record := tx.
-			Where("wish_claim_participants.claim_id = ?", claim.ID).
-			Order("wish_claim_participants.created_at, wish_claim_participants.id").
-			Limit(1).
-			Find(&next)
-		if record.Error != nil {
-			return record.Error
-		} else if record.RowsAffected == 0 {
-			return tx.Model(&models.WishClaim{}).
-				Where("wish_claims.id = ?", claim.ID).
-				Updates(map[string]interface{}{"state": models.WishClaimReleased, "enabled": false}).Error
-		} else if claim.UserID == userID {
-			return tx.Model(&models.WishClaim{}).
-				Where("wish_claims.id = ?", claim.ID).
-				Update("user_id", next.UserID).Error
-		}
-		return nil
+		return takeOffClaim(tx, *claim, userID)
 	})
 }
 
+// takeOffClaim takes a user off a claim they are on, live or archived. See
+// LeaveWishClaim. Call it inside a transaction that holds lockWishClaims.
+func takeOffClaim(tx *gorm.DB, claim models.WishClaim, userID uuid.UUID) error {
+	if err := tx.Unscoped().
+		Where("wish_claim_participants.claim_id = ? AND wish_claim_participants.user_id = ?", claim.ID, userID).
+		Delete(&models.WishClaimParticipant{}).Error; err != nil {
+		return err
+	}
+
+	var next models.WishClaimParticipant
+	record := tx.
+		Where("wish_claim_participants.claim_id = ?", claim.ID).
+		Order("wish_claim_participants.created_at, wish_claim_participants.id").
+		Limit(1).
+		Find(&next)
+	if record.Error != nil {
+		return record.Error
+	} else if record.RowsAffected == 0 {
+		return tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ?", claim.ID).
+			Updates(map[string]interface{}{"state": models.WishClaimReleased, "enabled": false}).Error
+	} else if claim.UserID == userID {
+		return tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ?", claim.ID).
+			Update("user_id", next.UserID).Error
+	}
+	return nil
+}
+
 // LeaveWishClaimsOfUser takes a user whose account is deleted off all their
-// claims, so the units they held can be claimed again.
+// claims, so the units they held can be claimed again, and off their
+// archived ones, so they leave the others' history.
 func LeaveWishClaimsOfUser(userID uuid.UUID) error {
 	var wishIDs []uuid.UUID
 	if err := Instance.Model(&models.WishClaim{}).
@@ -918,6 +965,16 @@ func LeaveWishClaimsOfUser(userID uuid.UUID) error {
 	}
 	for _, wishID := range wishIDs {
 		if err := LeaveWishClaim(wishID, userID); err != nil && !errors.Is(err, ErrWishClaimNotFound) {
+			return err
+		}
+	}
+
+	archived, err := GetArchivedClaimsOfUser(userID)
+	if err != nil {
+		return err
+	}
+	for _, claim := range archived {
+		if err := LeaveArchivedClaim(claim.ID, userID); err != nil && !errors.Is(err, ErrArchivedClaimNotFound) {
 			return err
 		}
 	}

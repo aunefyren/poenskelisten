@@ -268,6 +268,21 @@ func TestSendSMTPOverclaimedWish(t *testing.T) {
 	}
 }
 
+func TestSendSMTPWishWantedAgain(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+
+	if err := SendSMTPWishWantedAgain(testUserForSMTP(), models.WishObject{Name: "Set of <socks>"}, models.WishlistUser{Name: "Birthday list"}); err != nil {
+		t.Fatalf("SendSMTPWishWantedAgain returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"Set of &lt;socks&gt;", "Birthday list", "If you gave it already", "/claims"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestSendSMTPJoinedClaim(t *testing.T) {
 	srv := startFakeSMTPServer(t)
 	configureTestSMTP(t, srv)

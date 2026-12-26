@@ -141,6 +141,33 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	return d.DialAndSend(m)
 }
 
+// SendSMTPWishWantedAgain tells someone who was on a claim of a wish that it
+// can be claimed again. Whoever manages the wish doesn't know it was claimed,
+// so the e-mail doesn't read as if they missed the gift.
+func SendSMTPWishWantedAgain(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	link := config.ConfigFile.PoenskelistenExternalURL + "/claims"
+	lang := config.LanguageFor(user.Language)
+
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", i18n.T(lang, "A wish you claimed on {appName} can be claimed again", "appName", config.ConfigFile.PoenskelistenName))
+	m.SetBody("text/html", mailBody(lang,
+		mailGreeting(lang, user),
+		i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has put the wish '{wish}' back on it, so it can be claimed again. They don't know that you had claimed it. If you gave it already, there's nothing to do. If you still plan to buy it, claim it again.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)),
+		i18n.HTML(lang, "To see your claims, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
+	))
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
 // SendSMTPJoinedClaim tells the organizer of a shared claim that someone
 // joined it. joinerName is empty when the joiner mustn't be named to the
 // organizer (they can't see the wishlist named here).
