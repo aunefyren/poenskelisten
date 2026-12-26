@@ -5,6 +5,8 @@ import (
 	"aunefyren/poenskelisten/models"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -915,5 +917,71 @@ func TestWishToolsSetTheQuantity(t *testing.T) {
 	// Left out, a new wish wants one.
 	if got := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Headphones"})); got.Quantity != 1 {
 		t.Errorf("default quantity = %d, want 1", got.Quantity)
+	}
+}
+
+// The read tools reach the same wishlists the write tools may change.
+func TestReadToolsIncludeCollaboratedWishlists(t *testing.T) {
+	setupMCPDB(t)
+	owner := createMCPTestUser(t, "Ada")
+	friend := createMCPTestUser(t, "Grace")
+	now := time.Now()
+	shared := models.Wishlist{Name: "Shared", Date: &now, Enabled: true, OwnerID: owner.ID}
+	shared.ID = uuid.New()
+	private := models.Wishlist{Name: "Private", Date: &now, Enabled: true, OwnerID: owner.ID}
+	private.ID = uuid.New()
+	own := models.Wishlist{Name: "Own", Date: &now, Enabled: true, OwnerID: friend.ID}
+	own.ID = uuid.New()
+	for _, w := range []*models.Wishlist{&shared, &private, &own} {
+		if r := database.Instance.Create(w); r.Error != nil {
+			t.Fatalf("failed to create wishlist: %v", r.Error)
+		}
+	}
+	addMCPTestCollaborator(t, shared.ID, friend.ID)
+	ctx := contextWithTokenInfo(t, &mcpauth.TokenInfo{UserID: friend.ID.String(), Scopes: []string{scopeWishlistsRead}, Expiration: time.Now().Add(time.Hour)})
+
+	res, _, err := listWishlists(ctx, nil, noArgs{})
+	if err != nil {
+		t.Fatalf("listWishlists: %v", err)
+	}
+	text := firstText(t, res)
+	var listed []wishlistOut
+	if err := json.Unmarshal([]byte(text), &listed); err != nil {
+		t.Fatalf("listWishlists = %s: %v", text, err)
+	}
+	roles := map[string]string{}
+	for _, w := range listed {
+		roles[w.ID] = w.Role
+	}
+	if len(listed) != 2 || roles[own.ID.String()] != "owner" || roles[shared.ID.String()] != "collaborator" {
+		t.Errorf("listWishlists = %s, want the owned and the collaborated wishlist with their roles", text)
+	}
+	if strings.Contains(text, private.ID.String()) {
+		t.Errorf("listWishlists = %s, lists a wishlist the user can't edit", text)
+	}
+
+	if _, _, err := listWishes(ctx, nil, listWishesArgs{WishlistID: shared.ID.String()}); err != nil {
+		t.Errorf("listWishes on a collaborated wishlist: %v", err)
+	}
+	if _, _, err := listWishes(ctx, nil, listWishesArgs{WishlistID: private.ID.String()}); !errors.Is(err, errWishlistNotAccessible) {
+		t.Errorf("listWishes on someone else's wishlist = %v, want %v", err, errWishlistNotAccessible)
+	}
+
+	// A deleted wishlist is gone for its collaborators too.
+	if r := database.Instance.Model(&shared).Update("enabled", false); r.Error != nil {
+		t.Fatalf("failed to delete wishlist: %v", r.Error)
+	}
+	if res, _, err = listWishlists(ctx, nil, noArgs{}); err != nil || strings.Contains(firstText(t, res), shared.ID.String()) {
+		t.Errorf("listWishlists = (%v, %v), still lists the deleted wishlist", res, err)
+	}
+	if _, _, err := listWishes(ctx, nil, listWishesArgs{WishlistID: shared.ID.String()}); !errors.Is(err, errWishlistNotAccessible) {
+		t.Errorf("listWishes on a deleted wishlist = %v, want %v", err, errWishlistNotAccessible)
+	}
+
+	if err := database.Instance.Migrator().DropTable(&models.WishlistCollaborator{}); err != nil {
+		t.Fatalf("failed to drop collaborators: %v", err)
+	}
+	if res, _, err := listWishlists(ctx, nil, noArgs{}); err == nil || res != nil {
+		t.Errorf("listWishlists = (%v, %v), want a load error", res, err)
 	}
 }
