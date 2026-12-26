@@ -68,14 +68,18 @@ function load_page(result) {
 }
 
 // Loads both lists of claims, and draws the page once it has them.
-function getMyClaims() {
+function getMyClaims(onShown) {
     var waiting = 2;
     var loaded = function() {
         waiting--;
         if(waiting == 0) {
             clearResponse();
             placeClaims();
-            openClaimFromHash();
+            if(onShown) {
+                onShown();
+            } else {
+                openClaimFromHash();
+            }
         }
     };
     sendClaimsRequest("get", "auth/claims", function(result) {
@@ -90,7 +94,7 @@ function getMyClaims() {
     return false;
 }
 
-function sendClaimsRequest(method, path, onDone) {
+function sendClaimsRequest(method, path, onDone, body) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -114,7 +118,7 @@ function sendClaimsRequest(method, path, onDone) {
     xhttp.open(method, api_url + path);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
-    xhttp.send();
+    xhttp.send(body ? JSON.stringify(body) : null);
 }
 
 // What the signed-in user pays toward their claim of a listed wish, or
@@ -356,12 +360,12 @@ function givenSentence(claim) {
 
 // The start of an archived claim's card, with when it was archived where a
 // live claim shows its progress.
-function archivedCardStartHTML(entry) {
+function archivedCardStartHTML(entry, actionsClass) {
     var html = `<div class="wish-wrapper claim-card" id="claim-${escapeHTML(ownClaimOf(entry).id)}">`;
     html += `<div class="wish">`;
     html += `<div class="wish-updatedat"><div class="wish-updatedat-date">${escapeHTML(GetDateString(new Date(Date.parse(entry.archived_at))))}</div></div>`;
     html += claimTitleHTML(ownClaimOf(entry), entry.wish);
-    html += `<div class="profile">`;
+    html += `<div class="profile${actionsClass ? " " + actionsClass : ""}">`;
     return html;
 }
 
@@ -378,13 +382,30 @@ function givenCardHTML(entry) {
     return html;
 }
 
-// A gift that was received or put back on its wishlist while the user hadn't
-// said they gave it, with their answer to pick.
+// What became of the wish of an archived claim, and what that asks the user.
+function unansweredQuestion(entry) {
+    if(entry.reason === "received") {
+        return t("Already received. Did you give it?");
+    }
+    if(entry.reason === "received_early") {
+        return t("Marked as received, but it may have come from someone else. Did you give it?");
+    }
+    if(entry.wishlist) {
+        return entry.can_restore ? t("Back on the list. Did you give it, or are you still giving it?") : t("Back on the list, but others have claimed it since. Did you give yours?");
+    }
+    return t("No longer on a list where you can claim it. Did you give it?");
+}
+
+// A gift whose wish was received, put back or taken off its wishlist while
+// the user hadn't said they gave it, with their answer to pick.
 function unansweredCardHTML(entry) {
     var claim = ownClaimOf(entry);
-    var html = archivedCardStartHTML(entry);
+    var html = archivedCardStartHTML(entry, "claim-answers");
     html += `<button type="button" class="claim-plan-button" ${onClick('confirmGift', String(claim.id))}>${t("I gave this")}</button>`;
-    html += `<button type="button" class="claim-plan-button" ${onClick('removeGift', String(claim.id), false)}>${t("Remove")}</button>`;
+    if(entry.can_restore) {
+        html += `<button type="button" class="claim-plan-button" ${onClick('keepGiving', String(claim.id))}>${t("Still giving it")}</button>`;
+    }
+    html += `<button type="button" class="claim-plan-button" ${onClick('removeGift', String(claim.id), false)}>${t("I didn't give it")}</button>`;
     if(entry.wishlist) {
         html += `<a class="profile-icon clickable icon-button" href="/wishlists/${encodeURIComponent(entry.wishlist.id)}" title="${t("Open wishlist")}" aria-label="${t("Open wishlist")}">`;
         html += `<img class="icon-img" src="/assets/arrow-right.svg" alt="">`;
@@ -394,7 +415,7 @@ function unansweredCardHTML(entry) {
     html += `</div>`;
     html += `<div class="claim-summary">`;
     html += `<p class="claim-summary-line">${escapeHTML(claimRecipient(entry))}</p>`;
-    html += `<p class="claim-summary-line">${entry.reason === "received" ? t("Already received. Did you give it?") : t("Back on the list, so it can be claimed again. Did you give it already?")}</p>`;
+    html += `<p class="claim-summary-line">${escapeHTML(unansweredQuestion(entry))}</p>`;
     html += claimNoteLineHTML(claim);
     html += `</div>`;
     html += `</div>`;
@@ -424,6 +445,22 @@ function confirmGift(claimID) {
         placeClaims();
         focusAfterGift();
     });
+    return false;
+}
+
+// Makes the claim live again, as it was, and loads the page's claims anew to
+// show it under its occasion.
+function keepGiving(claimID) {
+    var gift = unansweredGifts.find(function(entry) { return ownClaimOf(entry).id === claimID; });
+    if(!gift) {
+        return false;
+    }
+    sendClaimsRequest("post", "auth/wishes/" + gift.wish.id + "/claim/restore", function(result) {
+        getMyClaims(function() {
+            success(translateAPIMessage(result.message));
+            focusAfterGift();
+        });
+    }, {claim_id: claimID});
     return false;
 }
 
@@ -521,5 +558,6 @@ function focusClaimCard(claimID) {
 registerActions({
     openClaimPlan,
     confirmGift,
+    keepGiving,
     removeGift
 });

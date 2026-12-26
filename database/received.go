@@ -19,46 +19,71 @@ var ErrArchivedClaimNotFound = errors.New("Failed to find that gift among yours.
 // ErrReceivedWishNotFound means there is no received wish with that ID.
 var ErrReceivedWishNotFound = errors.New("received wish not found")
 
+// ErrReceivedQuantity means a wish isn't wanted in the quantity that was to
+// be marked as received.
+var ErrReceivedQuantity = errors.New("not that many of the wish are wanted")
+
+// ReceivedWish is a wish to mark as received. Early says its occasion hasn't
+// passed; see models.WishClaimWishReceivedEarly. Quantity is 0 when all of it
+// was received; otherwise it is fewer than are wanted, and PartID the ID of
+// the received wish to make for them.
+type ReceivedWish struct {
+	WishID   uuid.UUID
+	Early    bool
+	Quantity int
+	PartID   uuid.UUID
+}
+
 // ArchiveWishes ends the live claims of wishes once their occasion is over
 // (#180). Those in got are received: they leave every list for the "Received
 // gifts" page. Those in stillWant stay where they are and can be claimed
-// again. All of it is saved or none, and ErrWishNotFound is returned when any
-// of them isn't an enabled wish.
+// again, and so does what is left of a wish received in part. All of it is
+// saved or none: ErrWishNotFound is returned when any of them isn't an
+// enabled wish, and ErrReceivedQuantity when a part isn't fewer than wanted.
 //
 // It does the same to a wish whether or not anyone claimed it, so nothing
 // about claims reaches whoever asked. buyers, who was on the claims of each
-// wish in stillWant, is only for telling those people.
-func ArchiveWishes(got []uuid.UUID, stillWant []uuid.UUID) (buyers map[uuid.UUID][]uuid.UUID, err error) {
+// wish and hadn't said they gave it, is only for telling those people.
+func ArchiveWishes(got []ReceivedWish, stillWant []uuid.UUID) (buyers map[uuid.UUID][]uuid.UUID, err error) {
 	reasons := make(map[uuid.UUID]string, len(got)+len(stillWant))
+	parts := map[uuid.UUID]ReceivedWish{}
 	for _, wishID := range stillWant {
 		reasons[wishID] = models.WishClaimWishWantedAgain
 	}
-	for _, wishID := range got {
-		reasons[wishID] = models.WishClaimWishReceived
+	for _, received := range got {
+		switch {
+		case received.Quantity > 0:
+			// Nobody knows whose were received, so everyone is asked, and
+			// may go on buying one that is still wanted.
+			reasons[received.WishID] = models.WishClaimWishWantedAgain
+			parts[received.WishID] = received
+		case received.Early:
+			reasons[received.WishID] = models.WishClaimWishReceivedEarly
+		default:
+			reasons[received.WishID] = models.WishClaimWishReceived
+		}
 	}
-	// Locked in one order, so two calls about the same wishes can't each hold
-	// one the other waits for.
 	wishIDs := make([]uuid.UUID, 0, len(reasons))
 	for wishID := range reasons {
 		wishIDs = append(wishIDs, wishID)
 	}
-	slices.SortFunc(wishIDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 
 	now := time.Now()
-	buyers = make(map[uuid.UUID][]uuid.UUID, len(stillWant))
+	buyers = make(map[uuid.UUID][]uuid.UUID, len(reasons))
 	err = Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishes(tx, wishIDs); err != nil {
+			return err
+		}
 		for _, wishID := range wishIDs {
-			if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
-				return ErrWishNotFound
-			} else if err != nil {
-				return err
-			}
 			onClaims, err := archiveWish(tx, wishID, reasons[wishID], now)
 			if err != nil {
 				return err
 			}
-			if reasons[wishID] == models.WishClaimWishWantedAgain {
-				buyers[wishID] = onClaims
+			buyers[wishID] = onClaims
+			if part, found := parts[wishID]; found {
+				if err := splitReceivedPart(tx, part, now); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -69,8 +94,104 @@ func ArchiveWishes(got []uuid.UUID, stillWant []uuid.UUID) (buyers map[uuid.UUID
 	return buyers, nil
 }
 
+// lockWishes runs lockWishClaims for several wishes, in one order, so two
+// transactions about the same wishes can't each hold one the other waits for.
+func lockWishes(tx *gorm.DB, wishIDs []uuid.UUID) error {
+	sorted := slices.Clone(wishIDs)
+	slices.SortFunc(sorted, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	for _, wishID := range sorted {
+		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
+			return ErrWishNotFound
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitReceivedPart makes a received wish of some of a wish, placed on the
+// same lists, and leaves the rest wanted. Call it inside a transaction that
+// holds lockWishClaims.
+func splitReceivedPart(tx *gorm.DB, received ReceivedWish, now time.Time) error {
+	var wish models.Wish
+	if err := tx.Where("wishes.id = ?", received.WishID).Take(&wish).Error; err != nil {
+		return err
+	} else if received.Quantity >= wish.Quantity {
+		return ErrReceivedQuantity
+	}
+	if err := tx.Model(&models.Wish{}).
+		Where("wishes.id = ?", wish.ID).
+		UpdateColumn("quantity", wish.Quantity-received.Quantity).Error; err != nil {
+		return err
+	}
+
+	part := wish
+	part.GormModel = models.GormModel{ID: received.PartID, CreatedAt: wish.CreatedAt, UpdatedAt: wish.UpdatedAt}
+	part.Quantity = received.Quantity
+	part.ClaimVersion = 0
+	part.ReceivedFromID = &wish.ID
+	if err := tx.Create(&part).Error; err != nil {
+		return err
+	}
+	// Set apart from the insert, which would take false for left out.
+	if err := tx.Model(&models.Wish{}).
+		Where("wishes.id = ?", part.ID).
+		UpdateColumns(map[string]interface{}{"enabled": false, "received_at": now}).Error; err != nil {
+		return err
+	}
+
+	var placements []models.WishlistWish
+	if err := tx.Where("wishlist_wishes.wish_id = ?", wish.ID).Find(&placements).Error; err != nil {
+		return err
+	}
+	for _, placement := range placements {
+		copied := models.WishlistWish{WishlistID: placement.WishlistID, WishID: part.ID, CategoryID: placement.CategoryID}
+		copied.ID = uuid.New()
+		copied.CreatedAt = placement.CreatedAt
+		if err := tx.Create(&copied).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReturnReceivedPart puts a part of a wish back by adding it to the wish it
+// was split from, up to maxQuantity, and drops the part. ErrWishNotFound is
+// returned when that wish is on no list any more.
+func ReturnReceivedPart(partID uuid.UUID, wishID uuid.UUID, maxQuantity int) error {
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishes(tx, []uuid.UUID{partID, wishID}); err != nil {
+			return err
+		}
+		var part, wish models.Wish
+		record := tx.
+			Where("wishes.id = ? AND wishes.received_from_id = ?", partID, wishID).
+			Where(receivedCondition, false).
+			Limit(1).
+			Find(&part)
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected == 0 {
+			return ErrReceivedWishNotFound
+		}
+		record = tx.Where("wishes.id = ? AND wishes.enabled = ?", wishID, true).Limit(1).Find(&wish)
+		if record.Error != nil {
+			return record.Error
+		} else if record.RowsAffected == 0 {
+			return ErrWishNotFound
+		}
+		if err := tx.Model(&models.Wish{}).
+			Where("wishes.id = ?", wishID).
+			UpdateColumn("quantity", min(wish.Quantity+part.Quantity, maxQuantity)).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.Wish{}).Where("wishes.id = ?", partID).UpdateColumn("received_at", nil).Error
+	})
+}
+
 // archiveWish archives the live claims of a wish for reason, and takes the
-// wish off its lists when it was received. It returns who was on the claims.
+// wish off its lists when it was received. It returns who was on the claims
+// and hadn't said they gave it.
 // Call it inside a transaction that holds lockWishClaims.
 func archiveWish(tx *gorm.DB, wishID uuid.UUID, reason string, now time.Time) ([]uuid.UUID, error) {
 	var wish models.Wish
@@ -89,7 +210,7 @@ func archiveWish(tx *gorm.DB, wishID uuid.UUID, reason string, now time.Time) ([
 	if err := tx.Model(&models.WishClaimParticipant{}).
 		Joins("JOIN wish_claims ON wish_claims.id = wish_claim_participants.claim_id AND wish_claims.deleted_at IS NULL").
 		Joins("JOIN users ON users.id = wish_claim_participants.user_id AND users.enabled = ?", true).
-		Where("wish_claims.wish_id = ? AND wish_claims.state = ?", wishID, models.WishClaimActive).
+		Where("wish_claims.wish_id = ? AND wish_claims.state = ? AND wish_claims.progress <> ?", wishID, models.WishClaimActive, models.WishClaimGiven).
 		Order("wish_claim_participants.created_at, wish_claim_participants.id").
 		Pluck("wish_claim_participants.user_id", &onClaims).Error; err != nil {
 		return nil, err
@@ -97,23 +218,146 @@ func archiveWish(tx *gorm.DB, wishID uuid.UUID, reason string, now time.Time) ([
 
 	if err := tx.Model(&models.WishClaim{}).
 		Where("wish_claims.wish_id = ? AND wish_claims.state = ?", wishID, models.WishClaimActive).
-		Updates(map[string]interface{}{
-			"state":          models.WishClaimArchived,
-			"enabled":        false,
-			"archived_at":    now,
-			"archive_reason": reason,
-			"wish_name":      wish.Name,
-			"wish_price":     wish.Price,
-		}).Error; err != nil {
+		Updates(archivedColumns(wish, reason, now)).Error; err != nil {
 		return nil, err
 	}
 
-	if reason != models.WishClaimWishReceived {
+	if reason == models.WishClaimWishWantedAgain {
 		return onClaims, nil
 	}
 	return onClaims, tx.Model(&models.Wish{}).
 		Where("wishes.id = ?", wishID).
 		UpdateColumns(map[string]interface{}{"enabled": false, "received_at": now}).Error
+}
+
+// archivedColumns are what archiving a claim of wish sets on it.
+func archivedColumns(wish models.Wish, reason string, now time.Time) map[string]interface{} {
+	return map[string]interface{}{
+		"state":          models.WishClaimArchived,
+		"enabled":        false,
+		"archived_at":    now,
+		"archive_reason": reason,
+		"wish_name":      wish.Name,
+		"wish_price":     wish.Price,
+	}
+}
+
+// restoredColumns undo archivedColumns.
+func restoredColumns() map[string]interface{} {
+	return map[string]interface{}{
+		"state":          models.WishClaimActive,
+		"enabled":        true,
+		"archived_at":    nil,
+		"archive_reason": "",
+		"wish_name":      "",
+		"wish_price":     nil,
+	}
+}
+
+// ArchiveClaimOfRemovedWish archives a live claim whose people, userIDs, can
+// no longer see the wish, so that a gift they gave stays in their history and
+// they can say whether they gave one they had bought. It does nothing and
+// returns false for a claim that got no further than planning, or that
+// someone else is on too.
+func ArchiveClaimOfRemovedWish(wishID uuid.UUID, claimID uuid.UUID, userIDs []uuid.UUID) (archived bool, err error) {
+	err = Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishClaims(tx, wishID); err != nil {
+			return err
+		}
+		var others int64
+		if err := tx.Model(&models.WishClaimParticipant{}).
+			Joins("JOIN users ON users.id = wish_claim_participants.user_id AND users.enabled = ?", true).
+			Where("wish_claim_participants.claim_id = ? AND wish_claim_participants.user_id NOT IN ?", claimID, userIDs).
+			Count(&others).Error; err != nil {
+			return err
+		} else if others > 0 {
+			return nil
+		}
+		var wish models.Wish
+		if err := tx.Select("wishes.id", "wishes.name", "wishes.price").Where("wishes.id = ?", wishID).Take(&wish).Error; err != nil {
+			return err
+		}
+		record := tx.Model(&models.WishClaim{}).
+			Where("wish_claims.id = ? AND wish_claims.wish_id = ? AND wish_claims.state = ? AND wish_claims.progress IN ?",
+				claimID, wishID, models.WishClaimActive, []string{models.WishClaimBought, models.WishClaimGiven}).
+			Updates(archivedColumns(wish, models.WishClaimWishRemoved, time.Now()))
+		archived = record.RowsAffected == 1
+		return record.Error
+	})
+	return archived && err == nil, err
+}
+
+// RestoreWishClaim makes a claim that ended because the wish was still wanted
+// live again, with its plan as it was, for someone on it who goes on giving
+// the gift. It covers as many units as before, or as many as are left. Those
+// who have dismissed it, or claimed the wish anew, are taken off it.
+//
+// It returns ErrArchivedClaimNotFound when the user is on no such claim,
+// ErrAlreadyOnWishClaim when they are on a live one, ErrWishAlreadyClaimed
+// when no units are left, and ErrClaimedWishNotFound when the wish is on no
+// list any more.
+func RestoreWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID) error {
+	return Instance.Transaction(func(tx *gorm.DB) error {
+		if err := lockWishClaims(tx, wishID); err != nil {
+			return err
+		}
+		var live int64
+		if err := tx.Model(&models.Wish{}).
+			Where("wishes.id = ? AND wishes.enabled = ?", wishID, true).
+			Count(&live).Error; err != nil {
+			return err
+		} else if live == 0 {
+			return ErrClaimedWishNotFound
+		}
+
+		claim, err := archivedClaimOfUser(tx, claimID, userID)
+		if err != nil {
+			return err
+		} else if claim.WishID != wishID || claim.ArchiveReason != models.WishClaimWishWantedAgain || claim.CountsAsGiven() {
+			return ErrArchivedClaimNotFound
+		}
+		if existing, err := claimOfUser(tx, wishID, userID); err != nil {
+			return err
+		} else if existing != nil {
+			return ErrAlreadyOnWishClaim
+		}
+		left, err := unclaimedUnits(tx, wishID)
+		if err != nil {
+			return err
+		} else if left < 1 {
+			return &UnitsUnavailableError{}
+		}
+
+		var participants []models.WishClaimParticipant
+		if err := tx.Where("wish_claim_participants.claim_id = ?", claimID).Find(&participants).Error; err != nil {
+			return err
+		}
+		for _, participant := range participants {
+			leaves := participant.DismissedAt != nil
+			if !leaves {
+				existing, err := claimOfUser(tx, wishID, participant.UserID)
+				if err != nil {
+					return err
+				}
+				leaves = existing != nil
+			}
+			if leaves {
+				if err := takeOffClaim(tx, claim, participant.UserID); err != nil {
+					return err
+				}
+				if participant.UserID == claim.UserID {
+					// takeOffClaim passed the claim on.
+					if err := tx.Where("wish_claims.id = ?", claimID).Take(&claim).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+
+		columns := restoredColumns()
+		columns["quantity"] = min(claim.Quantity, left)
+		return tx.Model(&models.WishClaim{}).Where("wish_claims.id = ?", claimID).Updates(columns).Error
+	})
 }
 
 // receivedCondition limits wishes to the received ones. Its argument is
@@ -123,9 +367,12 @@ const receivedCondition = "wishes.enabled = ? AND wishes.received_at IS NOT NULL
 // PutBackWish puts a received wish back on the wishlists it was on, and on
 // wishlistID too when that is given. With restoreClaims, the claims that
 // marking it as received archived are live again, each with its plan as it
-// was, except those everyone has left since.
-func PutBackWish(wishID uuid.UUID, restoreClaims bool, wishlistID *uuid.UUID) error {
-	return Instance.Transaction(func(tx *gorm.DB) error {
+// was, whatever its people have answered since.
+//
+// It returns who should be told their claim is back: those who haven't given
+// the gift, and were told the wish was received or have dismissed the claim.
+func PutBackWish(wishID uuid.UUID, restoreClaims bool, wishlistID *uuid.UUID) (tell []uuid.UUID, err error) {
+	err = Instance.Transaction(func(tx *gorm.DB) error {
 		if err := lockWishClaims(tx, wishID); errors.Is(err, ErrClaimedWishNotFound) {
 			return ErrReceivedWishNotFound
 		} else if err != nil {
@@ -149,18 +396,32 @@ func PutBackWish(wishID uuid.UUID, restoreClaims bool, wishlistID *uuid.UUID) er
 		// at the very moment it last was are restored. Nobody could claim it
 		// since, so their units are still free.
 		if restoreClaims {
-			if err := tx.Model(&models.WishClaim{}).
-				Where("wish_claims.wish_id = ? AND wish_claims.state = ? AND wish_claims.archive_reason = ?", wishID, models.WishClaimArchived, models.WishClaimWishReceived).
+			var claims []models.WishClaim
+			if err := tx.
+				Where("wish_claims.wish_id = ? AND wish_claims.state = ? AND wish_claims.archive_reason IN ?", wishID, models.WishClaimArchived,
+					[]string{models.WishClaimWishReceived, models.WishClaimWishReceivedEarly}).
 				Where("wish_claims.archived_at = (SELECT wishes.received_at FROM wishes WHERE wishes.id = ?)", wishID).
-				Updates(map[string]interface{}{
-					"state":          models.WishClaimActive,
-					"enabled":        true,
-					"archived_at":    nil,
-					"archive_reason": "",
-					"wish_name":      "",
-					"wish_price":     nil,
-				}).Error; err != nil {
+				Find(&claims).Error; err != nil {
 				return err
+			}
+			for _, claim := range claims {
+				var participants []models.WishClaimParticipant
+				if err := tx.Where("wish_claim_participants.claim_id = ?", claim.ID).Find(&participants).Error; err != nil {
+					return err
+				}
+				for _, participant := range participants {
+					if claim.Progress != models.WishClaimGiven && (participant.DismissedAt != nil || claim.ArchiveReason == models.WishClaimWishReceivedEarly) {
+						tell = append(tell, participant.UserID)
+					}
+				}
+				if err := tx.Model(&models.WishClaimParticipant{}).
+					Where("wish_claim_participants.claim_id = ?", claim.ID).
+					Update("dismissed_at", nil).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&models.WishClaim{}).Where("wish_claims.id = ?", claim.ID).Updates(restoredColumns()).Error; err != nil {
+					return err
+				}
 			}
 		}
 
@@ -175,8 +436,12 @@ func PutBackWish(wishID uuid.UUID, restoreClaims bool, wishlistID *uuid.UUID) er
 		}
 		return tx.Model(&models.Wish{}).
 			Where("wishes.id = ?", wishID).
-			UpdateColumns(map[string]interface{}{"enabled": true, "received_at": nil}).Error
+			UpdateColumns(map[string]interface{}{"enabled": true, "received_at": nil, "received_from_id": nil}).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return tell, nil
 }
 
 // DeleteReceivedWish takes a received wish off the "Received gifts" page,
@@ -237,11 +502,11 @@ func GetWishlistsOfReceivedWish(wishID uuid.UUID) ([]models.Wishlist, error) {
 }
 
 // GetArchivedClaimsOfUser returns the archived claims the user is on, latest
-// first.
+// first, without those they have dismissed.
 func GetArchivedClaimsOfUser(userID uuid.UUID) ([]models.WishClaim, error) {
 	claims := []models.WishClaim{}
 	err := Instance.
-		Joins("JOIN wish_claim_participants ON wish_claim_participants.claim_id = wish_claims.id AND wish_claim_participants.deleted_at IS NULL").
+		Joins("JOIN wish_claim_participants ON wish_claim_participants.claim_id = wish_claims.id AND wish_claim_participants.deleted_at IS NULL AND wish_claim_participants.dismissed_at IS NULL").
 		Where("wish_claims.state = ? AND wish_claim_participants.user_id = ?", models.WishClaimArchived, userID).
 		Order("wish_claims.archived_at DESC, wish_claims.id").
 		Find(&claims).Error
@@ -298,34 +563,38 @@ func ConfirmClaimGiven(claimID uuid.UUID, userID uuid.UUID) error {
 	})
 }
 
-// LeaveArchivedClaim takes an archived claim off the user's "My claims" page.
-// Anyone else on it keeps it.
-func LeaveArchivedClaim(claimID uuid.UUID, userID uuid.UUID) error {
+// DismissArchivedClaim takes an archived claim off the user's "My claims"
+// page. Anyone else on it keeps it, without the user.
+func DismissArchivedClaim(claimID uuid.UUID, userID uuid.UUID) error {
 	return changeArchivedClaim(claimID, userID, func(tx *gorm.DB, claim models.WishClaim) error {
-		return takeOffClaim(tx, claim, userID)
+		return tx.Model(&models.WishClaimParticipant{}).
+			Where("wish_claim_participants.claim_id = ? AND wish_claim_participants.user_id = ?", claim.ID, userID).
+			Update("dismissed_at", time.Now()).Error
 	})
+}
+
+// archivedClaimOfUser returns an archived claim the user is on and hasn't
+// dismissed, or ErrArchivedClaimNotFound.
+func archivedClaimOfUser(tx *gorm.DB, claimID uuid.UUID, userID uuid.UUID) (models.WishClaim, error) {
+	var claim models.WishClaim
+	record := tx.
+		Joins("JOIN wish_claim_participants ON wish_claim_participants.claim_id = wish_claims.id AND wish_claim_participants.deleted_at IS NULL AND wish_claim_participants.dismissed_at IS NULL").
+		Where("wish_claims.id = ? AND wish_claims.state = ? AND wish_claim_participants.user_id = ?", claimID, models.WishClaimArchived, userID).
+		Limit(1).
+		Find(&claim)
+	if record.Error == nil && record.RowsAffected == 0 {
+		return claim, ErrArchivedClaimNotFound
+	}
+	return claim, record.Error
 }
 
 // changeArchivedClaim runs change on an archived claim the user is on, under
 // its wish's claim lock, so the wish isn't put back halfway through. It
 // returns ErrArchivedClaimNotFound when they are on no such claim.
 func changeArchivedClaim(claimID uuid.UUID, userID uuid.UUID, change func(tx *gorm.DB, claim models.WishClaim) error) error {
-	find := func(tx *gorm.DB) (models.WishClaim, error) {
-		var claim models.WishClaim
-		record := tx.
-			Joins("JOIN wish_claim_participants ON wish_claim_participants.claim_id = wish_claims.id AND wish_claim_participants.deleted_at IS NULL").
-			Where("wish_claims.id = ? AND wish_claims.state = ? AND wish_claim_participants.user_id = ?", claimID, models.WishClaimArchived, userID).
-			Limit(1).
-			Find(&claim)
-		if record.Error == nil && record.RowsAffected == 0 {
-			return claim, ErrArchivedClaimNotFound
-		}
-		return claim, record.Error
-	}
-
 	// Read first, as the lock is on the wish and has to be the transaction's
 	// first statement.
-	claim, err := find(Instance)
+	claim, err := archivedClaimOfUser(Instance, claimID, userID)
 	if err != nil {
 		return err
 	}
@@ -333,10 +602,33 @@ func changeArchivedClaim(claimID uuid.UUID, userID uuid.UUID, change func(tx *go
 		if err := lockWishClaims(tx, claim.WishID); err != nil {
 			return err
 		}
-		claim, err := find(tx)
+		claim, err := archivedClaimOfUser(tx, claimID, userID)
 		if err != nil {
 			return err
 		}
 		return change(tx, claim)
 	})
+}
+
+// leaveArchivedClaims takes a user whose account is deleted off their
+// archived claims for good, dismissed ones included.
+func leaveArchivedClaims(userID uuid.UUID) error {
+	var claims []models.WishClaim
+	if err := Instance.
+		Joins("JOIN wish_claim_participants ON wish_claim_participants.claim_id = wish_claims.id AND wish_claim_participants.deleted_at IS NULL").
+		Where("wish_claims.state = ? AND wish_claim_participants.user_id = ?", models.WishClaimArchived, userID).
+		Find(&claims).Error; err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		if err := Instance.Transaction(func(tx *gorm.DB) error {
+			if err := lockWishClaims(tx, claim.WishID); err != nil {
+				return err
+			}
+			return takeOffClaim(tx, claim, userID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

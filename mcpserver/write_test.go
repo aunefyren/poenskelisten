@@ -962,6 +962,30 @@ func TestEndWishClaimsTools(t *testing.T) {
 	}
 }
 
+// got_wish can receive some of a wish for several, and leaves the rest.
+func TestGotWishToolTakesAQuantity(t *testing.T) {
+	setupMCPDB(t)
+	owner := createMCPTestUser(t, "Ada")
+	wish := createMCPTestWish(t, owner.ID, createMCPTestWishlist(t, owner.ID).ID, "Wool socks")
+	if err := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	session := startMCPTestServer(t, owner.ID, writeScope)
+	for _, quantity := range []int{0, 4} {
+		if result := callMCPTool(t, session, "got_wish", map[string]any{"wish_id": wish.ID.String(), "quantity": quantity}); !result.IsError {
+			t.Errorf("receiving %d out of 3 worked", quantity)
+		}
+	}
+	if result := callMCPTool(t, session, "got_wish", map[string]any{"wish_id": wish.ID.String(), "quantity": 1}); result.IsError {
+		t.Fatalf("got_wish failed: %s", firstText(t, result))
+	}
+	rest, err := database.GetWishByWishID(wish.ID)
+	received, receivedErr := database.GetReceivedWishes(owner.ID)
+	if err != nil || receivedErr != nil || rest == nil || rest.Quantity != 2 || len(received) != 1 || received[0].Quantity != 1 {
+		t.Errorf("left = (%+v, %v), received = (%+v, %v), want 2 and 1", rest, err, received, receivedErr)
+	}
+}
+
 func TestEndWishClaimsToolsRefuse(t *testing.T) {
 	setupMCPDB(t)
 	owner, collaborator, _, _, wish := sharedMCPTestWish(t)

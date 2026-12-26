@@ -164,6 +164,9 @@ function get_wishlist(wishlist_id){
 
 function placeWishlist(wishlist_object, public_url) {
 
+    shownWishlist = wishlist_object;
+    showAfterOccasionButton();
+
     try {
         document.getElementById("loading-icon-wrapper-wishlist").style.display = "none"
     } catch(e) {
@@ -461,7 +464,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         html += '</div>'
 
         var endClaimsLabel = t("Got it, or still want it?");
-        html += claimIconButtonHTML("/assets/check.svg", endClaimsLabel, onClick('openEndClaims', String(wish_object.id), String(wish_object.name), wish_object.editable_everywhere !== false));
+        html += claimIconButtonHTML("/assets/check.svg", endClaimsLabel, onClick('openEndClaims', String(wish_object.id)));
 
         html += `<div class="profile-icon clickable" title="${t("Edit wish")}" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/edit.svg">'
@@ -893,29 +896,68 @@ function canEndClaims(wish_object) {
     return false;
 }
 
+// The wishlist being shown, once it has loaded.
+var shownWishlist = null;
+
+// Whether the wishlist's date is still to come. One that doesn't expire has
+// no occasion to wait for.
+function occasionToCome() {
+    return shownWishlist !== null && shownWishlist.expires && new Date(Date.parse(shownWishlist.date)) > new Date();
+}
+
+// The wishlist and its wishes load side by side, so this runs after each.
 function showAfterOccasionButton() {
     var box = document.getElementById("after-occasion");
     if(box) {
-        box.hidden = !lastWishes.some(canEndClaims);
+        box.hidden = shownWishlist === null || occasionToCome() || !lastWishes.some(canEndClaims);
     }
+}
+
+// The field for how many of a wish were received, for one wanted several of.
+function gotQuantityHTML(id, quantity) {
+    return `<input type="number" id="${escapeHTML(id)}" min="1" max="${quantity}" step="1" value="${quantity}" inputmode="numeric" autocomplete="off">`;
+}
+
+// The number in such a field, or null after saying what is wrong with it.
+function readGotQuantity(id) {
+    var input = document.getElementById(id);
+    var quantity = Number(input.value);
+    if(Number.isInteger(quantity) && quantity >= 1 && quantity <= Number(input.max)) {
+        return quantity;
+    }
+    showClaimDialogError(tPlural(Number(input.max), "Write how many you got, from 1 to {count}.", "Write how many you got, from 1 to {count}."));
+    input.focus();
+    return null;
 }
 
 // Asks whether whoever manages a wish got it or still wants it. Every wish
 // gets the same dialog and the same answer, claimed or not: they mustn't
 // learn which.
-function openEndClaims(wish_id, wish_name, editable) {
+function openEndClaims(wish_id) {
+    var wish = lastWishes.find(function(wish) { return wish.id === wish_id; });
+    if(!wish) {
+        return false;
+    }
+    var quantity = wish.quantity ? wish.quantity : 1;
     var html = `<form action="" class="claim-dialog" ${onSubmit('submitEndClaims', String(wish_id), "got-it")}>`;
     html += `<div class="title-two">${t("Did you get this?")}</div>`;
-    html += `<p class="text-body claim-dialog-intro">${userText(wish_name)}</p>`;
-    if(!editable) {
+    html += `<p class="text-body claim-dialog-intro">${userText(wish.name)}</p>`;
+    if(wish.editable_everywhere === false) {
         html += `<p class="text-body">${t("It is also on wishlists you can't change, so only someone who can change them all can answer.")}</p>`;
         html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Close")}</button>`;
         html += `</form>`;
         toggleModal(html);
         return false;
     }
+    if(occasionToCome()) {
+        html += `<p class="form-hint end-claims-hint">${t("The date of this wishlist hasn't passed. In case someone had claimed it, they'll see that you have it.")}</p>`;
+    }
+    if(quantity > 1) {
+        html += `<label class="form-label" for="got-quantity">${t("How many did you get?")}</label>`;
+        html += gotQuantityHTML("got-quantity", quantity);
+    }
     html += `<button type="submit" aria-describedby="end-claims-got-hint">${t("Got it")}</button>`;
-    html += `<p class="form-hint end-claims-hint" id="end-claims-got-hint">${t("It moves from your wishlists to your received gifts.")}</p>`;
+    html += `<p class="form-hint end-claims-hint" id="end-claims-got-hint">${quantity > 1 ? t("They move to your received gifts. If you got fewer than you want, the rest stay, and can be claimed again.") : t("It moves from your wishlists to your received gifts.")}</p>`;
     html += `<button type="button" aria-describedby="end-claims-want-hint" ${onClick('submitEndClaims', String(wish_id), "still-want")}>${t("Still want it")}</button>`;
     html += `<p class="form-hint end-claims-hint" id="end-claims-want-hint">${t("It stays, and can be claimed again in case someone had claimed it.")}</p>`;
     html += `<div class="alert alert-danger form-error" id="claim-dialog-error" role="alert" style="display: none;"></div>`;
@@ -926,7 +968,15 @@ function openEndClaims(wish_id, wish_name, editable) {
 }
 
 function submitEndClaims(wish_id, answer) {
-    return sendEndClaims("auth/wishes/" + wish_id + "/" + answer + "?wishlist=" + lastWishlistId, null);
+    var body = null;
+    if(answer === "got-it" && document.getElementById("got-quantity")) {
+        var quantity = readGotQuantity("got-quantity");
+        if(quantity === null) {
+            return false;
+        }
+        body = {quantity: quantity};
+    }
+    return sendEndClaims("auth/wishes/" + wish_id + "/" + answer + "?wishlist=" + lastWishlistId, body);
 }
 
 // A checklist of the wishlist's wishes for once its occasion is over: what
@@ -945,11 +995,17 @@ function openAfterOccasion() {
         var id = "after-occasion-" + wish.id;
         html += `<div class="after-occasion-row">`;
         html += `<label for="${escapeHTML(id)}">${userText(wish.name)}</label>`;
-        html += `<select id="${escapeHTML(id)}" data-wish="${escapeHTML(wish.id)}" autocomplete="off">`;
+        html += `<select id="${escapeHTML(id)}" data-wish="${escapeHTML(wish.id)}" autocomplete="off" ${onChange('showGotQuantity', String(wish.id))}>`;
         html += `<option value="" selected>${t("Leave as is")}</option>`;
         html += `<option value="got">${t("Got it")}</option>`;
         html += `<option value="still_want">${t("Still want it")}</option>`;
         html += `</select>`;
+        if(wish.quantity > 1) {
+            html += `<div class="after-occasion-quantity" id="got-quantity-box-${escapeHTML(wish.id)}" hidden>`;
+            html += `<label for="got-quantity-${escapeHTML(wish.id)}">${t("How many did you get?")}</label>`;
+            html += gotQuantityHTML("got-quantity-" + wish.id, wish.quantity);
+            html += `</div>`;
+        }
         html += `</div>`;
     }
     if(skipped > 0) {
@@ -961,12 +1017,29 @@ function openAfterOccasion() {
     return false;
 }
 
+// Asks how many were received once "Got it" is picked for a wish that several
+// are wanted of.
+function showGotQuantity(wish_id) {
+    var box = document.getElementById("got-quantity-box-" + wish_id);
+    if(box) {
+        box.hidden = document.getElementById("after-occasion-" + wish_id).value !== "got";
+    }
+}
+
 function submitAfterOccasion() {
-    var body = {got: [], still_want: []};
+    var body = {got: [], got_quantities: {}, still_want: []};
     var answers = document.querySelectorAll(".after-occasion-row select");
     for(var i = 0; i < answers.length; i++) {
         if(answers[i].value) {
-            body[answers[i].value].push(answers[i].getAttribute("data-wish"));
+            var wish_id = answers[i].getAttribute("data-wish");
+            body[answers[i].value].push(wish_id);
+            if(answers[i].value === "got" && document.getElementById("got-quantity-" + wish_id)) {
+                var quantity = readGotQuantity("got-quantity-" + wish_id);
+                if(quantity === null) {
+                    return false;
+                }
+                body.got_quantities[wish_id] = quantity;
+            }
         }
     }
     if(body.got.length + body.still_want.length == 0) {
@@ -1029,6 +1102,7 @@ registerActions({
     submitEndClaims,
     openAfterOccasion,
     submitAfterOccasion,
+    showGotQuantity,
     toggle_wish,
     claim_wish,
     submitClaimWish,

@@ -335,6 +335,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.PATCH("/wishes/:wish_id/claim", controllers.UpdateWishClaim)
 			auth.POST("/wishes/:wish_id/claim/join", controllers.JoinWishClaim)
 			auth.POST("/wishes/:wish_id/claim/leave", controllers.RemoveWishClaim)
+			auth.POST("/wishes/:wish_id/claim/restore", controllers.RestoreWishClaim)
 			auth.GET("/wishes/:wish_id/claim", controllers.GetMyClaim)
 			auth.PATCH("/wishes/:wish_id/claim/plan", controllers.UpdateWishClaimPlan)
 			auth.GET("/wishes/:wish_id/claim/candidates", controllers.GetClaimCoBuyerCandidates)

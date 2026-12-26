@@ -443,7 +443,10 @@ Keep state transitions at 0.3s or less, and disable new animations under
 
 - Once the occasion is over, whoever manages a wish says **Got it** or **Still
   want it**. A wish they got is on their **Received gifts** page, from where it
-  can be **put back**; the buyer sees it among their **given gifts**.
+  can be **put back**; the buyer sees it among their **given gifts**. A buyer
+  who is asked answers **I gave this**, **Still giving it** or **I didn't give
+  it**. Only say a gift was given when its buyer said so, or had bought it and
+  the occasion has passed.
 - **Never hint to whoever manages a wish that it was, or wasn't, claimed.**
   Offer the same actions with the same words on every wish, and give the same
   answer. Where a claim has to be mentioned, say "in case someone had claimed

@@ -1409,6 +1409,27 @@ button.claim-plan-button:focus-visible {
   margin: 0;
 }
 
+.after-occasion-quantity {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 0.25em 1em;
+}
+
+.after-occasion-quantity input[type=number] {
+  flex: 0 1 12em;
+  min-width: 0;
+  margin: 0;
+}
+
+/* The answers to a question about a gift, on more lines where they don't
+   fit. */
+.profile.claim-answers {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 0.5em;
+}
+
 /* The way between "Wishlists" and "Received gifts". */
 .received-link {
   display: block;

@@ -165,6 +165,9 @@ function receivedWishHTML(wish) {
 
     // Whose it is matters only on a list shared with others.
     var facts = [];
+    if(wish.quantity > 1) {
+        facts.push(tPlural(wish.quantity, "You got {count} of these.", "You got {count} of these."));
+    }
     if(wish.owner.id !== receivedUserID) {
         facts.push(t("For {names}", {names: isolate(wish.owner.first_name + " " + wish.owner.last_name)}));
     }
@@ -245,10 +248,15 @@ function showPutBack(wish, wishlists) {
         html += `</select>`;
         html += `<p class="form-hint" id="put-back-wishlist-hint">${t("The wishlist it was on is gone, so choose another.")}</p>`;
     }
-    html += `<button type="submit" aria-describedby="put-back-undo-hint">${t("Marked by mistake")}</button>`;
-    html += `<p class="form-hint end-claims-hint" id="put-back-undo-hint">${t("It goes back as if you hadn't marked it.")}</p>`;
-    html += `<button type="button" aria-describedby="put-back-another-hint" ${onClick('putBack', String(wish.id), false)}>${t("I want another")}</button>`;
-    html += `<p class="form-hint end-claims-hint" id="put-back-another-hint">${t("It goes back as a new wish anyone can claim.")}</p>`;
+    if(wish.adds_to_wish) {
+        html += `<button type="submit" aria-describedby="put-back-adds-hint">${t("Put back")}</button>`;
+        html += `<p class="form-hint end-claims-hint" id="put-back-adds-hint">${escapeHTML(tPlural(wish.quantity, "The rest of this wish is still on your wishlist. This adds {count} to it.", "The rest of this wish is still on your wishlist. This adds {count} to it."))}</p>`;
+    } else {
+        html += `<button type="submit" aria-describedby="put-back-undo-hint">${t("Marked by mistake")}</button>`;
+        html += `<p class="form-hint end-claims-hint" id="put-back-undo-hint">${t("It goes back as if you hadn't marked it.")}</p>`;
+        html += `<button type="button" aria-describedby="put-back-another-hint" ${onClick('putBack', String(wish.id), false)}>${t("I want another")}</button>`;
+        html += `<p class="form-hint end-claims-hint" id="put-back-another-hint">${t("It goes back as a new wish anyone can claim.")}</p>`;
+    }
     html += `<div class="alert alert-danger form-error" id="put-back-error" role="alert" style="display: none;"></div>`;
     html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>`;
     html += `</form>`;

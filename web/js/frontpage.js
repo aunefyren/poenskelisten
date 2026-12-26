@@ -64,6 +64,11 @@ function load_page(result) {
                                     </div>
                                 </section>
 
+                                <section class="front-list" id="unanswered-front-page" aria-labelledby="unanswered-title" hidden>
+                                    <h2 id="unanswered-title" class="title-two front-list-title">${t("Need an answer")}</h2>
+                                    <div id="unanswered-box" class="front-list-rows"></div>
+                                </section>
+
                                 <section class="front-list" id="claims-front-page" aria-labelledby="claims-title" hidden>
                                     <h2 id="claims-title" class="title-two front-list-title">${t("Gifts to buy")}</h2>
                                     <div id="claims-box" class="front-list-rows"></div>
@@ -113,6 +118,7 @@ function load_page(result) {
         get_news(admin);
         getWishlists();
         getGiftsToBuy();
+        getUnansweredGifts();
 
         if(admin) {
             document.getElementById('new-news').style.display = "flex";
@@ -348,6 +354,33 @@ var GIFTS_TO_BUY_SHOWN = 5;
 // haven't been given yet, soonest first, as GET /claims orders them. The list
 // stays hidden when there are none.
 function getGiftsToBuy() {
+    getClaimsFor("auth/claims", function(result) {
+        placeGiftsToBuy(giftsToBuy(result.claims ? result.claims : []));
+    });
+    return false;
+}
+
+// Links to "My claims" when it asks whether the user gave some gifts, which
+// they wouldn't know otherwise: not everything that ends a claim is e-mailed.
+function getUnansweredGifts() {
+    getClaimsFor("auth/claims/given", function(result) {
+        var count = result.unanswered ? result.unanswered.length : 0;
+        if(count == 0) {
+            return;
+        }
+        document.getElementById("unanswered-box").innerHTML = frontRowHTML(
+            "/claims",
+            "/assets/gift.svg",
+            tPlural(count, "{count} gift", "{count} gifts"),
+            t("Did you give them? Only you know."),
+            ""
+        );
+        document.getElementById("unanswered-front-page").hidden = false;
+    });
+    return false;
+}
+
+function getClaimsFor(path, onDone) {
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
         if (this.readyState == 4) {
@@ -359,12 +392,12 @@ function getGiftsToBuy() {
                 return;
             }
             if(!result.error) {
-                placeGiftsToBuy(giftsToBuy(result.claims ? result.claims : []));
+                onDone(result);
             }
         }
     };
     xhttp.withCredentials = true;
-    xhttp.open("get", api_url + "auth/claims");
+    xhttp.open("get", api_url + path);
     xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
     xhttp.setRequestHeader("Authorization", jwt);
     xhttp.send();

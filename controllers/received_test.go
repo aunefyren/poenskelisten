@@ -70,19 +70,6 @@ func receivedWishesOf(t *testing.T, userID uuid.UUID) (wishes []models.ReceivedW
 	return answer.Wishes, w.Body.String()
 }
 
-// captureWantedAgain turns e-mail on and records who would be told that a wish
-// is wanted again.
-func captureWantedAgain(t *testing.T) chan map[uuid.UUID][]uuid.UUID {
-	t.Helper()
-	restoreConfig(t)
-	config.ConfigFile.SMTPEnabled = true
-	told := make(chan map[uuid.UUID][]uuid.UUID, 4)
-	original := wishWantedAgainNotifier
-	t.Cleanup(func() { wishWantedAgainNotifier = original })
-	wishWantedAgainNotifier = func(buyers map[uuid.UUID][]uuid.UUID) { told <- buyers }
-	return told
-}
-
 var (
 	uuidPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	timePattern = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
@@ -150,6 +137,31 @@ func TestOwnerLearnsNothingAboutClaims(t *testing.T) {
 		record(wishAction(t, GotWish, "POST", wish.ID, owner.ID, "", ""))
 		record(wishAction(t, DeleteReceivedWish, "DELETE", wish.ID, owner.ID, "", ""))
 		received()
+
+		comingDate := time.Now().Add(48 * time.Hour)
+		// Before the date, in part, put back again, and deleted.
+		wishlistTestSave(t, wishlist, func(w *models.Wishlist) { w.Date = &comingDate })
+		third := createTestWish(t, owner.ID, wishlist.ID)
+		if err := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", third.ID).Updates(map[string]interface{}{"name": "Third wish", "quantity": 3}).Error; err != nil {
+			t.Fatal(err)
+		}
+		wish = third
+		claim()
+		record(wishAction(t, GotWish, "POST", wish.ID, owner.ID, "", `{"quantity":1}`))
+		parts, _ := receivedWishesOf(t, owner.ID)
+		received()
+		record(wishAction(t, PutBackWish, "POST", parts[0].ID, owner.ID, "", `{"undo":true}`))
+		list()
+		claim()
+		record(wishAction(t, GotWish, "POST", wish.ID, owner.ID, "", ""))
+		record(wishAction(t, PutBackWish, "POST", wish.ID, owner.ID, "", `{"undo":true}`))
+		list()
+		deleted := wishAction(t, DeleteWish, "DELETE", wish.ID, owner.ID, "", "")
+		if deleted.Code != 201 {
+			t.Fatalf("delete = %d %s", deleted.Code, deleted.Body.String())
+		}
+		answers = append(answers, anonymous(deleted.Body.String(), owner, claimant))
+		list()
 		return answers
 	}
 	claimed, unclaimed := run(true), run(false)
@@ -160,21 +172,37 @@ func TestOwnerLearnsNothingAboutClaims(t *testing.T) {
 	}
 }
 
-// Which of a buyer's claims become given gifts, and which are asked about.
+// Which of a buyer's claims become given gifts, which are asked about, and
+// who is e-mailed.
 func TestGivenGiftsByProgress(t *testing.T) {
+	past, future := time.Now().Add(-48*time.Hour), time.Now().Add(48*time.Hour)
+	const none, again, early = "nobody", "wanted again", "received early"
 	cases := []struct {
 		progress  string
 		got       bool
+		date      time.Time
+		expires   bool
 		wantGiven bool
+		wantMail  string
 	}{
-		{"given", true, true}, {"bought", true, true}, {"planned", true, false},
-		{"given", false, true}, {"bought", false, false}, {"planned", false, false},
+		{"given", true, past, true, true, none},
+		{"bought", true, past, true, true, none},
+		{"planned", true, past, true, false, none},
+		{"given", true, future, true, true, none},
+		{"bought", true, future, true, false, early},
+		{"planned", true, future, true, false, early},
+		// Without an expiry date nothing says the occasion has been.
+		{"bought", true, past, false, false, early},
+		{"given", false, past, true, true, none},
+		{"bought", false, past, true, false, again},
+		{"planned", false, past, true, false, again},
 	}
 	for _, c := range cases {
-		t.Run(fmt.Sprintf("%s got=%v", c.progress, c.got), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s got=%v passed=%v expires=%v", c.progress, c.got, c.date == past, c.expires), func(t *testing.T) {
 			setupControllersDB(t)
-			told := captureWantedAgain(t)
+			told := captureEndedMail(t)
 			owner, buyer, wishlist, wish := claimSetup(t)
+			wishlistTestSave(t, wishlist, func(w *models.Wishlist) { w.Date, w.Expires = &c.date, boolPtr(c.expires) })
 			claimUnits(t, wish, wishlist, buyer.ID, 1)
 			if w := patchPlan(t, wish.ID, buyer.ID, fmt.Sprintf(`{"progress":%q,"note":"Blue one"}`, c.progress)); w.Code != 200 {
 				t.Fatalf("plan = %d %s", w.Code, w.Body.String())
@@ -199,19 +227,291 @@ func TestGivenGiftsByProgress(t *testing.T) {
 			if gift.Wish.Name != wish.Name || gift.Wish.Owner.ID != owner.ID || gift.Wish.WishClaim[0].Plan.Note != "Blue one" || gift.ArchivedAt.IsZero() {
 				t.Errorf("gift = %+v", gift)
 			}
-			if c.got != (gift.Wishlist == nil) {
-				t.Errorf("wishlist = %+v, want a link only when the wish can be claimed again", gift.Wishlist)
+			if c.got != (gift.Wishlist == nil) || gift.CanRestore != (!c.got && !c.wantGiven) {
+				t.Errorf("wishlist = %+v, can restore = %v", gift.Wishlist, gift.CanRestore)
 			}
-			if c.got {
-				select {
-				case <-told:
-					t.Error("someone was e-mailed about a received wish")
-				case <-time.After(20 * time.Millisecond):
+			got := none
+			select {
+			case mail := <-told:
+				if len(mail.people) > 0 {
+					got = mail.kind
 				}
-			} else if buyers := <-told; len(buyers[wish.ID]) != 1 || buyers[wish.ID][0] != buyer.ID {
-				t.Errorf("told = %v, want the buyer once", buyers)
+			case <-time.After(20 * time.Millisecond):
+			}
+			if got != c.wantMail {
+				t.Errorf("e-mail = %s, want %s", got, c.wantMail)
 			}
 		})
+	}
+}
+
+// endedMail is an e-mail that would be sent about claims that ended or came
+// back, and to whom.
+type endedMail struct {
+	kind   string
+	people []uuid.UUID
+}
+
+func captureEndedMail(t *testing.T) chan endedMail {
+	t.Helper()
+	restoreConfig(t)
+	config.ConfigFile.SMTPEnabled = true
+	told := make(chan endedMail, 8)
+	again, early, restored, deleted := wishWantedAgainNotifier, wishReceivedEarlyNotifier, claimRestoredNotifier, deletedWishNotifier
+	t.Cleanup(func() {
+		wishWantedAgainNotifier, wishReceivedEarlyNotifier, claimRestoredNotifier, deletedWishNotifier = again, early, restored, deleted
+	})
+	wishWantedAgainNotifier = func(buyers map[uuid.UUID][]uuid.UUID) {
+		for _, people := range buyers {
+			told <- endedMail{"wanted again", people}
+		}
+	}
+	wishReceivedEarlyNotifier = func(wishes map[uuid.UUID]earlyWish, buyers map[uuid.UUID][]uuid.UUID) {
+		for wishID := range wishes {
+			told <- endedMail{"received early", buyers[wishID]}
+		}
+	}
+	claimRestoredNotifier = func(_ uuid.UUID, people []uuid.UUID) { told <- endedMail{"restored", people} }
+	deletedWishNotifier = func(_ models.Wish, _ []models.Wishlist, _ []models.Wishlist, people []uuid.UUID) {
+		told <- endedMail{"deleted", people}
+	}
+	return told
+}
+
+// What a buyer keeps when the wish, its list or their sight of it goes.
+func TestGivenGiftsOutliveTheWish(t *testing.T) {
+	ways := map[string]func(t *testing.T, owner, buyer models.User, wishlist models.Wishlist, wish models.Wish){
+		"wish deleted": func(t *testing.T, owner, _ models.User, _ models.Wishlist, wish models.Wish) {
+			if w := wishAction(t, DeleteWish, "DELETE", wish.ID, owner.ID, "", ""); w.Code != 201 {
+				t.Fatalf("delete = %d %s", w.Code, w.Body.String())
+			}
+		},
+		"taken off its only list": func(t *testing.T, owner, _ models.User, wishlist models.Wishlist, wish models.Wish) {
+			w := wishTestSend(t, wishTestReq{handler: RemoveWishFromWishlist, method: "DELETE", params: gin.Params{{Key: "wish_id", Value: wish.ID.String()}, {Key: "wishlist_id", Value: wishlist.ID.String()}}}, authHeader(t, owner.ID, false))
+			if w.Code != 200 {
+				t.Fatalf("remove = %d %s", w.Code, w.Body.String())
+			}
+		},
+		"list deleted": func(t *testing.T, owner, _ models.User, wishlist models.Wishlist, _ models.Wish) {
+			w := wishTestSend(t, wishTestReq{handler: DeleteWishlist, method: "DELETE", params: gin.Params{{Key: "wishlist_id", Value: wishlist.ID.String()}}}, authHeader(t, owner.ID, false))
+			if w.Code != 200 && w.Code != 201 {
+				t.Fatalf("delete list = %d %s", w.Code, w.Body.String())
+			}
+		},
+		"group left": func(t *testing.T, _, buyer models.User, wishlist models.Wishlist, _ models.Wish) {
+			if err := database.Instance.Model(&models.GroupMembership{}).Where("member_id = ?", buyer.ID).Update("enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			releaseLostClaimsOnWishlists(wishlist.ID)
+		},
+	}
+	for name, remove := range ways {
+		for _, progress := range []string{"planned", "bought", "given"} {
+			t.Run(name+" "+progress, func(t *testing.T) {
+				setupControllersDB(t)
+				told := captureEndedMail(t)
+				owner, buyer, wishlist, wish := claimSetup(t)
+				claimUnits(t, wish, wishlist, buyer.ID, 1)
+				patchPlan(t, wish.ID, buyer.ID, fmt.Sprintf(`{"progress":%q}`, progress))
+				remove(t, owner, buyer, wishlist, wish)
+
+				gifts := givenGiftsOf(t, buyer.ID)
+				if (len(gifts.Given) == 1) != (progress == "given") || (len(gifts.Unanswered) == 1) != (progress == "bought") {
+					t.Errorf("gifts = %+v", gifts)
+				}
+				for _, gift := range gifts.Unanswered {
+					if gift.Reason != models.WishClaimWishRemoved || gift.Wishlist != nil || gift.CanRestore {
+						t.Errorf("gift = %+v, want one whose wish is gone", gift)
+					}
+				}
+				if isOnClaim(t, wish.ID, buyer.ID) {
+					t.Error("the claim is still live")
+				}
+				if name == "wish deleted" {
+					if mail := <-told; (len(mail.people) == 1) != (progress != "given") {
+						t.Errorf("e-mail = %+v, want one unless the gift was given", mail)
+					}
+				}
+			})
+		}
+	}
+}
+
+func restoreClaim(t *testing.T, wishID, claimID, userID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	return wishAction(t, RestoreWishClaim, "POST", wishID, userID, "", fmt.Sprintf(`{"claim_id":%q}`, claimID))
+}
+
+func TestStillGivingIt(t *testing.T) {
+	setupControllersDB(t)
+	owner, buyer, wishlist, wish := claimSetup(t)
+	claimUnits(t, wish, wishlist, buyer.ID, 1)
+	patchPlan(t, wish.ID, buyer.ID, `{"progress":"bought","note":"Blue one"}`)
+	stillWant := func() uuid.UUID {
+		t.Helper()
+		if w := wishAction(t, StillWantWish, "POST", wish.ID, owner.ID, "", ""); w.Code != 200 {
+			t.Fatalf("still want = %d %s", w.Code, w.Body.String())
+		}
+		return givenGiftsOf(t, buyer.ID).Unanswered[0].Wish.WishClaim[0].ID
+	}
+	claimID := stillWant()
+	if w := wishAction(t, RestoreWishClaim, "POST", wish.ID, buyer.ID, "", `{}`); w.Code != 400 {
+		t.Errorf("restoring no claim = %d, want 400", w.Code)
+	}
+	if w := restoreClaim(t, wish.ID, claimID, owner.ID); w.Code != 400 {
+		t.Errorf("the owner restoring = %d, want 400", w.Code)
+	}
+	if w := restoreClaim(t, wish.ID, claimID, buyer.ID); w.Code != 200 {
+		t.Fatalf("restore = %d %s", w.Code, w.Body.String())
+	}
+	if gifts := givenGiftsOf(t, buyer.ID); !isOnClaim(t, wish.ID, buyer.ID) || len(gifts.Unanswered) != 0 {
+		t.Errorf("gifts = %+v, want the claim live and nothing asked", gifts)
+	}
+
+	// Claiming anew from the list answers the question too.
+	claimID = stillWant()
+	claimUnits(t, wish, wishlist, buyer.ID, 1)
+	if gifts := givenGiftsOf(t, buyer.ID); len(gifts.Unanswered) != 0 {
+		t.Errorf("gifts = %+v, want nothing asked about a wish claimed again", gifts)
+	}
+	if w := restoreClaim(t, wish.ID, claimID, buyer.ID); w.Code != 400 || !strings.Contains(w.Body.String(), "already claimed") {
+		t.Errorf("restoring next to a live claim = %d %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+// Someone who has come to manage the wish isn't told whether others claimed
+// it.
+func TestManagerIsntToldWhetherAGiftCanBeRestored(t *testing.T) {
+	setupControllersDB(t)
+	owner, buyer, wishlist, wish := claimSetup(t)
+	claimUnits(t, wish, wishlist, buyer.ID, 1)
+	wishAction(t, StillWantWish, "POST", wish.ID, owner.ID, "", "")
+	addWishCollaborator(t, wishlist.ID, buyer.ID)
+	if gift := givenGiftsOf(t, buyer.ID).Unanswered[0]; gift.CanRestore || gift.Wishlist != nil {
+		t.Errorf("gift = %+v, want nothing about the wish now", gift)
+	}
+}
+
+func TestGotSomeOfAWish(t *testing.T) {
+	setup := func(t *testing.T) (owner, buyer models.User, wishlist models.Wishlist, wish models.Wish, part models.ReceivedWishObject) {
+		setupControllersDB(t)
+		owner, buyer, wishlist, wish = claimSetup(t)
+		setWishQuantityForTest(t, wish.ID, 3)
+		claimUnits(t, wish, wishlist, buyer.ID, 2)
+		for _, body := range []string{`{"quantity":0}`, `{"quantity":4}`, `{"quantity":-1}`} {
+			if w := wishAction(t, GotWish, "POST", wish.ID, owner.ID, "", body); w.Code != 400 {
+				t.Errorf("got-it with %s = %d, want 400", body, w.Code)
+			}
+		}
+		if w := wishAction(t, GotWish, "POST", wish.ID, owner.ID, "", `{"quantity":1}`); w.Code != 200 {
+			t.Fatalf("got-it = %d %s", w.Code, w.Body.String())
+		}
+		wishes, _ := receivedWishesOf(t, owner.ID)
+		if len(wishes) != 1 || wishes[0].Quantity != 1 || !wishes[0].AddsToWish {
+			t.Fatalf("received = %+v, want 1 that adds to the wish", wishes)
+		}
+		return owner, buyer, wishlist, wish, wishes[0]
+	}
+	quantityOf := func(t *testing.T, wishID uuid.UUID) int {
+		t.Helper()
+		wish, err := database.GetWishByWishID(wishID)
+		if err != nil {
+			t.Fatal(err)
+		} else if wish == nil {
+			return 0
+		}
+		return wish.Quantity
+	}
+
+	t.Run("the rest still wanted", func(t *testing.T) {
+		owner, buyer, _, wish, part := setup(t)
+		if gift := givenGiftsOf(t, buyer.ID).Unanswered; len(gift) != 1 || !gift[0].CanRestore || quantityOf(t, wish.ID) != 2 {
+			t.Errorf("asked = %+v, want the buyer able to go on", gift)
+		}
+		if w := wishAction(t, PutBackWish, "POST", part.ID, owner.ID, "", `{"undo":true}`); w.Code != 200 {
+			t.Fatalf("put back = %d %s", w.Code, w.Body.String())
+		}
+		if wishes, _ := receivedWishesOf(t, owner.ID); len(wishes) != 0 || quantityOf(t, wish.ID) != 3 {
+			t.Errorf("received = %+v, want none and 3 wanted", wishes)
+		}
+	})
+	t.Run("the rest received", func(t *testing.T) {
+		owner, _, _, wish, part := setup(t)
+		gotWish(t, wish.ID, owner.ID)
+		if w := wishAction(t, PutBackWish, "POST", part.ID, owner.ID, "", `{"undo":false}`); w.Code != 200 {
+			t.Fatalf("put back = %d %s", w.Code, w.Body.String())
+		}
+		if quantityOf(t, part.ID) != 1 {
+			t.Error("the part isn't a wish of its own")
+		}
+		// Now the names clash, and the answer says where.
+		if w := wishAction(t, PutBackWish, "POST", wish.ID, owner.ID, "", `{"undo":false}`); w.Code != 400 || !strings.Contains(w.Body.String(), "Rename that one first") || !strings.Contains(w.Body.String(), "Wishlist ") {
+			t.Errorf("put back = %d %s, want the clash explained", w.Code, w.Body.String())
+		}
+	})
+	t.Run("the rest deleted", func(t *testing.T) {
+		owner, _, _, wish, part := setup(t)
+		wishAction(t, DeleteWish, "DELETE", wish.ID, owner.ID, "", "")
+		if w := wishAction(t, PutBackWish, "POST", part.ID, owner.ID, "", `{"undo":true}`); w.Code != 200 || quantityOf(t, part.ID) != 1 {
+			t.Errorf("put back = %d %s, want a wish of its own", w.Code, w.Body.String())
+		}
+	})
+	t.Run("the rest on a list the caller can't change", func(t *testing.T) {
+		owner, _, _, wish, part := setup(t)
+		foreign := createTestWishlist(t, createTestUser(t).ID)
+		if err := database.AddWishToWishlist(wish.ID, foreign.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if w := wishAction(t, PutBackWish, "POST", part.ID, owner.ID, "", `{"undo":true}`); w.Code != 400 || quantityOf(t, wish.ID) != 2 {
+			t.Errorf("put back = %d %s, want it refused", w.Code, w.Body.String())
+		}
+	})
+	t.Run("in the checklist", func(t *testing.T) {
+		setupControllersDB(t)
+		owner, _, wishlist, wish := claimSetup(t)
+		setWishQuantityForTest(t, wish.ID, 3)
+		for _, body := range []string{`{"got":[],"still_want":[%[1]q],"got_quantities":{%[1]q:1}}`, `{"got":[%[1]q],"got_quantities":{%[1]q:0}}`, `{"got":[%[1]q],"got_quantities":{%[1]q:4}}`} {
+			if w := afterOccasion(t, wishlist.ID, owner.ID, fmt.Sprintf(body, wish.ID)); w.Code != 400 {
+				t.Errorf("%s = %d, want 400", body, w.Code)
+			}
+		}
+		if w := afterOccasion(t, wishlist.ID, owner.ID, fmt.Sprintf(`{"got":[%[1]q],"got_quantities":{%[1]q:2}}`, wish.ID)); w.Code != 200 || quantityOf(t, wish.ID) != 1 {
+			t.Errorf("answer = %d %s, want 1 left", w.Code, w.Body.String())
+		}
+	})
+}
+
+// A received wish finds its category again, and a mistaken answer changes
+// nothing for the buyer who had dismissed the question.
+func TestUndoBringsEverythingBack(t *testing.T) {
+	setupControllersDB(t)
+	told := captureEndedMail(t)
+	owner, buyer, wishlist, wish := claimSetup(t)
+	category := models.WishCategory{Name: "Garden", WishlistID: wishlist.ID, OwnerID: owner.ID, Enabled: true}
+	category.ID = uuid.New()
+	if err := database.CreateWishCategoryInDB(category); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Instance.Model(&models.WishlistWish{}).Where("wish_id = ?", wish.ID).Update("category_id", category.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimUnits(t, wish, wishlist, buyer.ID, 1)
+	gotWish(t, wish.ID, owner.ID)
+	claimID := givenGiftsOf(t, buyer.ID).Unanswered[0].Wish.WishClaim[0].ID
+	wishTestSend(t, wishTestReq{handler: RemoveGivenGift, method: "DELETE", params: gin.Params{{Key: "claim_id", Value: claimID.String()}}}, authHeader(t, buyer.ID, false))
+	CleanupWishCategoryIfEmpty(category.ID)
+
+	if w := wishAction(t, PutBackWish, "POST", wish.ID, owner.ID, "", `{"undo":true}`); w.Code != 200 {
+		t.Fatalf("put back = %d %s", w.Code, w.Body.String())
+	}
+	if !isOnClaim(t, wish.ID, buyer.ID) {
+		t.Error("the buyer's claim isn't back")
+	}
+	if placements, err := database.GetWishPlacements(wish.ID); err != nil || placements[0].CategoryID == nil || *placements[0].CategoryID != category.ID {
+		t.Errorf("placements = (%+v, %v), want its category kept", placements, err)
+	}
+	if mail := <-told; mail.kind != "restored" || len(mail.people) != 1 || mail.people[0] != buyer.ID {
+		t.Errorf("e-mail = %+v, want the buyer told their claim is back", mail)
 	}
 }
 
@@ -331,7 +631,7 @@ func TestPutBackWishRefusals(t *testing.T) {
 	}
 
 	namesake := wishTestCreateNamedWish(t, owner.ID, wishlist.ID, wish.Name, time.Now())
-	if code, message := put(owner.ID, `{}`); code != 400 || message != "There is already a wish with that name in that wishlist." {
+	if code, message := put(owner.ID, `{}`); code != 400 || !strings.Contains(message, wishlist.Name+"” already has a wish with that name") {
 		t.Errorf("a taken name = %d %q", code, message)
 	}
 	gotWish(t, namesake.ID, owner.ID)
@@ -522,6 +822,16 @@ func TestNotifyWishWantedAgain(t *testing.T) {
 	notifyWishWantedAgain(map[uuid.UUID][]uuid.UUID{wish.ID: {buyer.ID, outsider.ID}, uuid.New(): {buyer.ID}})
 	if got := server.recipients(); len(got) != 1 || !strings.Contains(got[0], *buyer.Email) {
 		t.Errorf("recipients = %v, want the buyer alone, once", got)
+	}
+
+	wishlists, err := database.GetWishlistsByWishID(wish.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifyWishReceivedEarly(map[uuid.UUID]earlyWish{wish.ID: {name: wish.Name, wishlists: wishlists}}, map[uuid.UUID][]uuid.UUID{wish.ID: {buyer.ID, outsider.ID}})
+	notifyClaimRestored(wish.ID, []uuid.UUID{buyer.ID, outsider.ID})
+	if got := server.recipients(); len(got) != 3 {
+		t.Errorf("recipients = %v, want the buyer told of each", got)
 	}
 }
 

@@ -393,7 +393,7 @@ func UpdateWishInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
 		// claim_version belongs to the claim writes, which bump it while
 		// holding the lock; a stale copy saved here would be harmless but
 		// pointless. received_at belongs to ArchiveWishes and PutBackWish.
-		if err := tx.Omit("wishlist_id", "category_id", "claim_version", "received_at").Save(&wish).Error; err != nil {
+		if err := tx.Omit("wishlist_id", "category_id", "claim_version", "received_at", "received_from_id").Save(&wish).Error; err != nil {
 			return err
 		}
 		// The copy saved may have been read before the wish was marked as
@@ -687,6 +687,12 @@ func unclaimedUnits(tx *gorm.DB, wishID uuid.UUID) (int, error) {
 	return units, nil
 }
 
+// UnclaimedUnitsOfWish is unclaimedUnits outside a transaction, for showing
+// whether a wish can be claimed.
+func UnclaimedUnitsOfWish(wishID uuid.UUID) (int, error) {
+	return unclaimedUnits(Instance, wishID)
+}
+
 // CreateWishClaimInDB stores a claim of Quantity units (at least 1) with its
 // UserID as the organizer and only participant. It refuses with
 // ErrClaimedWishNotFound when the wish is no longer on any list, with
@@ -856,12 +862,13 @@ func GetWishClaimFromWish(wishID uuid.UUID) ([]models.WishClaimObject, error) {
 }
 
 // peopleOnClaims returns the participants of each claim whose accounts are
-// enabled, longest-standing first.
+// enabled, longest-standing first, without those who dismissed an archived
+// one.
 func peopleOnClaims(claimIDs []uuid.UUID) (map[uuid.UUID][]models.UserMinimal, error) {
 	var participants []models.WishClaimParticipant
 	if err := Instance.
 		Joins("JOIN users ON users.id = wish_claim_participants.user_id AND users.enabled = ?", true).
-		Where("wish_claim_participants.claim_id IN ?", claimIDs).
+		Where("wish_claim_participants.claim_id IN ? AND wish_claim_participants.dismissed_at IS NULL", claimIDs).
 		Order("wish_claim_participants.created_at, wish_claim_participants.id").
 		Find(&participants).Error; err != nil {
 		return nil, err
@@ -969,16 +976,7 @@ func LeaveWishClaimsOfUser(userID uuid.UUID) error {
 		}
 	}
 
-	archived, err := GetArchivedClaimsOfUser(userID)
-	if err != nil {
-		return err
-	}
-	for _, claim := range archived {
-		if err := LeaveArchivedClaim(claim.ID, userID); err != nil && !errors.Is(err, ErrArchivedClaimNotFound) {
-			return err
-		}
-	}
-	return nil
+	return leaveArchivedClaims(userID)
 }
 
 // MigrateWishClaims brings wish_claims up to claims of several units and

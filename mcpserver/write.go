@@ -54,6 +54,11 @@ type endWishClaimsArgs struct {
 	WishID string `json:"wish_id" jsonschema:"the ID of the wish (from list_wishes)"`
 }
 
+type gotWishArgs struct {
+	WishID   string `json:"wish_id" jsonschema:"the ID of the wish (from list_wishes)"`
+	Quantity *int   `json:"quantity,omitempty" jsonschema:"how many were received, for a wish that several are wanted of; the rest stay on the wishlist. Left out, all of them were"`
+}
+
 type receivedWishOut struct {
 	ID       string `json:"id"`
 	Received bool   `json:"received"`
@@ -93,7 +98,7 @@ func registerWriteTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "got_wish",
-		Description: "Mark a wish as received, for something the user says they got. Provide the wish_id (from list_wishes). It leaves every wishlist it is on for the user's Received gifts page in the web app, where they can put it back. This works the same whether or not anyone had claimed the wish, and never says which.",
+		Description: "Mark a wish as received, for something the user says they got. Provide the wish_id (from list_wishes). It leaves every wishlist it is on for the user's Received gifts page in the web app, where they can put it back. When several are wanted and only some were received, give the quantity, and the rest stay wanted. This works the same whether or not anyone had claimed the wish, and never says which.",
 	}, gotWish)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -261,8 +266,15 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 }
 
 // gotWish marks a wish as received; see controllers.EndWishClaims.
-func gotWish(ctx context.Context, _ *mcp.CallToolRequest, args endWishClaimsArgs) (*mcp.CallToolResult, any, error) {
-	wish, err := endWishClaims(ctx, args, true)
+func gotWish(ctx context.Context, _ *mcp.CallToolRequest, args gotWishArgs) (*mcp.CallToolResult, any, error) {
+	quantity := 0
+	if args.Quantity != nil {
+		if *args.Quantity < 1 {
+			return nil, nil, errReceivedQuantity
+		}
+		quantity = *args.Quantity
+	}
+	wish, err := endWishClaims(ctx, args.WishID, true, quantity)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,19 +283,22 @@ func gotWish(ctx context.Context, _ *mcp.CallToolRequest, args endWishClaimsArgs
 
 // stillWantWish makes a wish claimable again; see controllers.EndWishClaims.
 func stillWantWish(ctx context.Context, _ *mcp.CallToolRequest, args endWishClaimsArgs) (*mcp.CallToolResult, any, error) {
-	wish, err := endWishClaims(ctx, args, false)
+	wish, err := endWishClaims(ctx, args.WishID, false, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	return jsonResult(newWishOut(*wish)), nil, nil
 }
 
-func endWishClaims(ctx context.Context, args endWishClaimsArgs, got bool) (*models.Wish, error) {
+// errReceivedQuantity refuses to mark that many of a wish as received.
+var errReceivedQuantity = errors.New("quantity must be at least 1 and no more than are wanted")
+
+func endWishClaims(ctx context.Context, id string, got bool, quantity int) (*models.Wish, error) {
 	userID, err := requireScope(ctx, scopeWishlistsWrite)
 	if err != nil {
 		return nil, err
 	}
-	wishID, err := utilities.ParseID(strings.TrimSpace(args.WishID))
+	wishID, err := utilities.ParseID(strings.TrimSpace(id))
 	if err != nil {
 		return nil, errors.New("invalid wish_id")
 	}
@@ -293,12 +308,14 @@ func endWishClaims(ctx context.Context, args endWishClaimsArgs, got bool) (*mode
 	}
 
 	if got {
-		err = controllers.EndWishClaims([]uuid.UUID{wish.ID}, nil)
+		err = controllers.EndWishClaims(map[uuid.UUID]int{wish.ID: quantity}, nil)
 	} else {
 		err = controllers.EndWishClaims(nil, []uuid.UUID{wish.ID})
 	}
 	if errors.Is(err, database.ErrWishNotFound) {
 		return nil, errWishNotAccessible
+	} else if errors.Is(err, database.ErrReceivedQuantity) {
+		return nil, errReceivedQuantity
 	} else if err != nil {
 		logger.Log.Error("Failed to end the claims of a wish. Error: " + err.Error())
 		return nil, errors.New("failed to update the wish")

@@ -97,15 +97,16 @@ func GetNextWishCategorySortOrder(wishlistID uuid.UUID) (int, error) {
 	return *maxOrder + 1, nil
 }
 
-// Count enabled wishes currently assigned to a category. Used to auto-clean up
-// categories that have become empty.
+// Count the wishes currently assigned to a category, received ones too, as
+// they return to it when they are put back. Used to auto-clean up categories
+// that have become empty.
 func CountEnabledWishesInCategory(categoryID uuid.UUID) (int64, error) {
 	var count int64
 
 	record := Instance.
 		Model(&models.WishlistWish{}).
 		Joins("JOIN wishes ON wishes.id = wishlist_wishes.wish_id AND wishes.deleted_at IS NULL").
-		Where("wishes.enabled = ? AND wishlist_wishes.category_id = ?", true, categoryID).
+		Where("(wishes.enabled = ? OR wishes.received_at IS NOT NULL) AND wishlist_wishes.category_id = ?", true, categoryID).
 		Count(&count)
 
 	if record.Error != nil {
