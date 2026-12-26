@@ -124,7 +124,8 @@ build `en.json`, and fails on a call it can't read.
 
 | Where | How |
 |---|---|
-| Frontend script (`web/js`) | `t("Wish claimed.")`, with values in placeholders: `t("Remove {name}?", {name: escapeHTML(user.first_name)})` |
+| Frontend script (`web/js`) | `t("Wish claimed.")`, with values in placeholders: `t("Remove {name}?", {name: isolate(escapeHTML(user.first_name))})` |
+| A name or other user-written text in a sentence | `t("Remove {name}?", {name: isolate(name)})`, so its punctuation stays in place on a page in the other direction; `isolateLTR()` for a price (`formatPrice` and `plainPrice` do it). They add invisible characters: not for codes, links or e-mail addresses, which people copy, nor for values that are sent or compared. Text in an element of its own goes through `userText()` instead |
 | A count | `tPlural(count, "{count} wish", "{count} wishes")`: the English forms for one and for any other count, both literals; the key is the second, and the language's plural rules pick the form. In Go, `i18n.TPlural(lang, count, "{count} wish", "{count} wishes")` (or `i18n.HTMLPlural`). Every message with a `{count}` goes through these, even when its English doesn't change (`tPlural(n, "{count} wanted", "{count} wanted")`): the words around a number change with it in many languages. `{count}` is the number that picks the form; other numbers get other names. `TestCatalogsMatchTheCode` refuses a `{count}` anywhere else |
 | A number | `formatNumber(1234.5)`: "1 234,5" on a French page; English pages write numbers as before translation, "1234.5". `tPlural` formats its `{count}` this way |
 | One English text, several meanings | `t("Open", {context: "verb"})`, the context a literal: the key is `"Open_verb"` |

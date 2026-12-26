@@ -370,7 +370,7 @@ function place_invites(invites_array) {
 
             if(invite.invite_used) {
                 var name = escapeHTML(invite.user.first_name + " " + invite.user.last_name);
-                status = `<a href="#" ${onClick('GetUserData', String(invite.user.id))} title="${t("Show account")}">${t("Used by: {name}", {name: name})}</a>`;
+                status = `<a href="#" ${onClick('GetUserData', String(invite.user.id))} title="${t("Show account")}">${t("Used by: {name}", {name: isolate(name)})}</a>`;
                 action = "";
             }
 
@@ -598,7 +598,7 @@ function place_oauth_clients(clients) {
                     <span class="admin-user-row">
                         <span class="profile-icon"><img class="icon-img" src="/assets/link.svg" alt=""></span>
                         <span class="admin-user-text">
-                            <span>${escapeHTML(name)}</span>
+                            <span>${userText(name)}</span>
                             ${status ? `<span class="admin-user-email">${status}</span>` : ""}
                         </span>
                         ${action}
@@ -731,7 +731,7 @@ function place_users() {
                         <img class="icon-img" src="/assets/user.svg" alt="">
                     </span>
                     <span class="admin-user-text">
-                        <span>${escapeHTML(user_object.first_name + " " + user_object.last_name)}</span>
+                        <span>${userText(user_object.first_name + " " + user_object.last_name)}</span>
                         <span class="admin-user-email">${escapeHTML(user_object.email)}</span>
                     </span>
                 </span>
@@ -792,7 +792,7 @@ function PlaceUserDataInModal(user_object) {
 
     // A deleted account has no e-mail address left: deleting freed it.
     var details = [
-        t("Name: {name}", {name: user_object.first_name + " " + user_object.last_name}),
+        t("Name: {name}", {name: isolate(user_object.first_name + " " + user_object.last_name)}),
     ];
     if(user_object.email) {
         details.push(t("Email: {email}", {email: user_object.email}));

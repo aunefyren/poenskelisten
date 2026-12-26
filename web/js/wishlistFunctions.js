@@ -245,7 +245,7 @@ function placeGroupCheckboxes(groupArray, groupContextID, selectedGroups) {
 
         html = `
             <input class="clickable" style="margin-top: 1em;" type="checkbox" id="addGroup-${group.id}" name="addGroup-${group.id}" value="confirm" ${groupHTML}>
-            <label for="addGroup-${group.id}" style="margin-bottom: 1em;" class="clickable">${escapeHTML(group.name)}</label><br>
+            <label for="addGroup-${group.id}" style="margin-bottom: 1em;" class="clickable">${userText(group.name)}</label><br>
         `;
         groupOfCheckboxes.innerHTML += html;
     });
@@ -721,7 +721,7 @@ function showGroupsInWishlistTwo(groupArray, userID, wishlistID, groupContextID)
                         </div>
 
                         <div class="group-title-text">
-                            ${escapeHTML(groupArray[j].name)}
+                            ${userText(groupArray[j].name)}
                         </div>
                     </div>
 
@@ -942,7 +942,7 @@ function showWishlistCollaboratorsInWishlistTwo(wishlistObject, userID, wishlist
 
                 html += `
                     <div class="group-title-text">
-                        ${escapeHTML(wishlistObject.collaborators[j].user.first_name + " " + wishlistObject.collaborators[j].user.last_name)}
+                        ${userText(wishlistObject.collaborators[j].user.first_name + " " + wishlistObject.collaborators[j].user.last_name)}
                     </div>
                 `;
 
@@ -983,7 +983,7 @@ function removeWishlistCollaborator(wishlistID, collaboratorUserID, userID, coll
         ${modalBackButton('showWishlistCollaboratorsInWishlist', String(wishlistID), String(userID))}
 
         <form action="" ${onSubmit('removeWishlistCollaboratorTwo', String(wishlistID), String(collaboratorUserID), String(userID))}>
-            <p class="text-body">${escapeHTML(t("Remove {name} from the collaborators of your wishlist?", {name: collaboratorName}))}</p>
+            <p class="text-body">${escapeHTML(t("Remove {name} from the collaborators of your wishlist?", {name: isolate(collaboratorName)}))}</p>
             <div class="take-over-option">
                 <input type="checkbox" id="take-over-wishes" name="take-over-wishes" checked>
                 <label for="take-over-wishes">${t("Take over the wishes they added to this wishlist")}</label>
@@ -1268,7 +1268,7 @@ function transferWishlistTwo(wishlistID, userID) {
 
     var select = document.getElementById("transfer-wishlist-user");
     var newOwnerName = select.options[select.selectedIndex].text;
-    if(!confirm(t("Transfer this wishlist to {name}? You will no longer be its owner.", {name: newOwnerName}))) {
+    if(!confirm(t("Transfer this wishlist to {name}? You will no longer be its owner.", {name: isolate(newOwnerName)}))) {
         return false;
     }
     submit.disabled = true;

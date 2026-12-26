@@ -147,9 +147,9 @@ function placeWishlist(wishlist_object) {
         console.log("Error: " + e)
     }
 
-    document.getElementById("wishlist-title").innerHTML = escapeHTML(wishlist_object.name)
-    document.getElementById("wishlist-description").innerHTML = escapeHTML(wishlist_object.description)
-    document.getElementById("wishlist-info").innerHTML += "<br>" + t("By: {name}.", {name: escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name)})
+    document.getElementById("wishlist-title").innerHTML = userText(wishlist_object.name)
+    document.getElementById("wishlist-description").innerHTML = userText(wishlist_object.description)
+    document.getElementById("wishlist-info").innerHTML += "<br>" + t("By: {name}.", {name: isolate(escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name))})
 
     try {
         
@@ -282,7 +282,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     html += '<img class="icon-img " src="/assets/gift.svg">'
     html += '</div>'
 
-    html += '<span class="wish-title-text">' + escapeHTML(wish_object.name) + '</span>'
+    html += '<span class="wish-title-text">' + userText(wish_object.name) + '</span>'
 
     var price = formatPrice(wish_object.price);
     if(price) {
@@ -317,7 +317,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     } else if(wish_object.wishclaim.length > 0 && wish_object.wish_claimable) {
         for(var j = 0; j < wish_object.wishclaim.length; j++) {
             if(user_id !== wish_object.wishclaim[j].user.id) {
-                html += '<div class="profile-icon" title="' + t("Claimed by {name}", {name: escapeHTML(wish_object.wishclaim[j].user.first_name + ' ' + wish_object.wishclaim[j].user.last_name)}) + '">'
+                html += '<div class="profile-icon" title="' + t("Claimed by {name}", {name: isolate(escapeHTML(wish_object.wishclaim[j].user.first_name + ' ' + wish_object.wishclaim[j].user.last_name))}) + '">'
                 html += '<img class="icon-img " src="/assets/lock.svg">'
                 html += '</div>'
             } else {
@@ -352,7 +352,7 @@ function generate_wish_html(wish_object, wishlist_id, group_id, user_id) {
     }
 
     html += '<div class="wish-note-text">'
-    html += escapeHTML(wish_object.note)
+    html += userText(wish_object.note)
     html += '</div>'
 
     html += '</div>'

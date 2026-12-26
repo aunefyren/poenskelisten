@@ -148,7 +148,7 @@ function groupMembersTwo(groupObject, userID) {
 
         html += `
             <div class="group-title-text">
-                ${escapeHTML(groupObject.members[j].first_name + " " + groupObject.members[j].last_name)}
+                ${userText(groupObject.members[j].first_name + " " + groupObject.members[j].last_name)}
             </div>
         `;
 
@@ -727,7 +727,7 @@ function showWishlistsInGroupTwo(wishlistArray, userID, groupID) {
                         </div>
 
                         <div class="group-title-text">
-                            ${escapeHTML(wishlistArray[j].name)}
+                            ${userText(wishlistArray[j].name)}
                         </div>
                     </div>
                     <div class="profile-icon clickable" ${onClick('removeWishlistFromGroup', String(wishlistArray[j].id), String(groupID), String(userID))} title="${t("Remove wishlist from group")}">

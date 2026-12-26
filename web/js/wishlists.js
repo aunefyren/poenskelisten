@@ -173,7 +173,7 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
         html += '<div class="profile-icon">'
         html += '<img class="icon-img" src="/assets/list.svg">'
         html += `</div><b id="wishlistName-${wishlists_array[i].id}">`
-        html += escapeHTML(wishlists_array[i].name)
+        html += userText(wishlists_array[i].name)
         html += '</b></div>'
 
         html += '<div class="profile" title="' + t("Wishlist owner") + '">'
@@ -181,7 +181,7 @@ function placeWishlists(wishlists_array, user_id, showExpired) {
         html += '<div class="profile-wrapper">'
 
         html += '<div class="profile-name">'
-        html += escapeHTML(wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name)
+        html += userText(wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name)
         html += '</div>'
         
 
@@ -352,7 +352,7 @@ function place_groups(group_array, wishlist_id, owner_id, user_id, member_array)
 }
 
 function placeWishlist(wishlistOject, publicURL) {
-    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = escapeHTML(wishlistOject.name)
+    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = userText(wishlistOject.name)
     var wishUpdatedAt = new Date(Date.parse(wishlistOject.wish_updated_at));
     var wishUpdatedAtString = GetDateString(wishUpdatedAt)
     document.getElementById(`wishlistUpdatedAt-${wishlistOject.id}`).innerHTML = wishUpdatedAtString

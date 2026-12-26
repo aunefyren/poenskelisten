@@ -717,6 +717,16 @@ form > .button-grouping {
   transform: scaleX(-1);
 }
 
+/* What someone typed reads in its own direction, so an English name keeps its
+   punctuation in place in an Arabic form. An empty field keeps the page's
+   direction for its placeholder, which dir="auto" would not. */
+[dir="rtl"] input[type="text"]:not(:placeholder-shown),
+[dir="rtl"] input[type="email"]:not(:placeholder-shown),
+[dir="rtl"] input[type="url"]:not(:placeholder-shown),
+[dir="rtl"] textarea:not(:placeholder-shown) {
+  unicode-bidi: plaintext;
+}
+
 .color-invert {
   filter: invert(100%);
 }

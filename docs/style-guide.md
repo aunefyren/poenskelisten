@@ -132,6 +132,10 @@ between a component's parts, 2em between sections and between cards.
   properties (`text-align: start`, `margin-inline-start`, `inset-inline-end`,
   `float: inline-start` after a `left`/`right` fallback), not `left` and
   `right`.
+- **User-written text keeps its own direction.** Put a name, description or
+  note into its element with `userText()` rather than `escapeHTML()`, or an
+  English one loses its punctuation to the wrong end on an Arabic page. Inside
+  a sentence, use `isolate()` (see `docs/translations.md`).
 
 ## Breakpoints and input modes
 

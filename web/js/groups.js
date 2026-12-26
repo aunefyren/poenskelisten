@@ -146,7 +146,7 @@ function placeGroups(group_array, user_id) {
         html += `</div>`
 
         html += `<div id="groupName-${group_array[i].id}">`
-        html += escapeHTML(group_array[i].name)
+        html += userText(group_array[i].name)
         html += '</div>'
 
         html += '</div>'
@@ -306,7 +306,7 @@ function place_users_groups(user_array, group_id, owner_id, user_id, member_arra
 }
 
 function placeGroup(group_object) {
-    document.getElementById("groupName-" + group_object.id).innerHTML = escapeHTML(group_object.name)
+    document.getElementById("groupName-" + group_object.id).innerHTML = userText(group_object.name)
 }
 
 function removeGroup(groupID, userID) {

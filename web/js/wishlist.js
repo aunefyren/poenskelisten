@@ -168,9 +168,9 @@ function placeWishlist(wishlist_object, public_url) {
 
     newWishButton = document.getElementById("register-button")
 
-    document.getElementById("wishlist-title").innerHTML = escapeHTML(wishlist_object.name)
-    document.getElementById("wishlist-description").innerHTML = escapeHTML(wishlist_object.description)
-    document.getElementById("wishlist-info").innerHTML = "<br>" + t("By: {name}.", {name: escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name)})
+    document.getElementById("wishlist-title").innerHTML = userText(wishlist_object.name)
+    document.getElementById("wishlist-description").innerHTML = userText(wishlist_object.description)
+    document.getElementById("wishlist-info").innerHTML = "<br>" + t("By: {name}.", {name: isolate(escapeHTML(wishlist_object.owner.first_name + " " + wishlist_object.owner.last_name))})
 
     try {
         
@@ -390,7 +390,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     html += '<img class="icon-img " src="/assets/gift.svg">'
     html += '</div>'
 
-    html += '<span class="wish-title-text">' + escapeHTML(wish_object.name) + '</span>'
+    html += '<span class="wish-title-text">' + userText(wish_object.name) + '</span>'
 
     var price = formatPrice(wish_object.price);
     if(price) {
@@ -429,7 +429,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
         // collaborator's was added by someone since removed.
         if(user_id == wishlist_ownerID && wish_object.owner_id.id != user_id && !wishOwnerCollaborates(wish_object)) {
             var addedBy = wish_object.owner_id.first_name + " " + wish_object.owner_id.last_name;
-            html += `<button type="button" class="profile-icon clickable icon-button" title="${escapeHTML(t("Added by {name}, who no longer collaborates on this wishlist. Click to take it over.", {name: addedBy}))}" aria-label="${t("Take over this wish")}" ${onClick('takeOverWish', String(wish_object.id), String(wishlist_id), String(user_id), addedBy)}>`;
+            html += `<button type="button" class="profile-icon clickable icon-button" title="${escapeHTML(t("Added by {name}, who no longer collaborates on this wishlist. Click to take it over.", {name: isolate(addedBy)}))}" aria-label="${t("Take over this wish")}" ${onClick('takeOverWish', String(wish_object.id), String(wishlist_id), String(user_id), addedBy)}>`;
             html += '<img class="icon-img " src="/assets/user-plus.svg" alt="">'
             html += '</button>'
         }
@@ -442,7 +442,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
             var otherNames = [];
             for(var k = 0; k < wish_object.wishlists.length; k++) {
                 if(wish_object.wishlists[k].id != wishlist_id) {
-                    otherNames.push(wish_object.wishlists[k].name);
+                    otherNames.push(isolate(wish_object.wishlists[k].name));
                 }
             }
             var unnamed = wishlistCount - 1 - otherNames.length;
@@ -489,7 +489,7 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
     }
 
     html += '<div class="wish-note-text">'
-    html += escapeHTML(wish_object.note)
+    html += userText(wish_object.note)
     html += '</div>'
 
     html += '</div>'
@@ -605,7 +605,7 @@ function claimIconButtonHTML(icon, label, action) {
 // Opens the dialog that claims a wish: how many (when more than one is left),
 // whether others can chip in, and the plan's note and the caller's share.
 function claim_wish(wish_id, wishlist_id, user_id, left, quantity, wish_name, recipient) {
-    var intro = t("“{name}” for {recipient}.", {name: wish_name, recipient: recipient});
+    var intro = t("“{name}” for {recipient}.", {name: isolate(wish_name), recipient: isolate(recipient)});
     if(quantity > 1) {
         intro += " " + tPlural(left, "{count} of {quantity} can still be claimed.", "{count} of {quantity} can still be claimed.", {quantity: quantity});
     }
@@ -636,7 +636,7 @@ function submitClaimWish(wish_id, wishlist_id, user_id) {
 function join_claim(wish_id, claim_id, wishlist_id, user_id, wish_name, recipient, sentence) {
     var html = `<form action="" class="claim-dialog" ${onSubmit('submitJoinClaim', String(wish_id), String(claim_id), String(wishlist_id), String(user_id))}>`;
     html += `<div class="title-two">${t("Chip in")}</div>`;
-    html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish_name, recipient: recipient}) + " " + sentence + " " + t("Join them and buy it together."))}</p>`;
+    html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: isolate(wish_name), recipient: isolate(recipient)}) + " " + sentence + " " + t("Join them and buy it together."))}</p>`;
     html += claimShareHTML(null);
     html += claimDialogButtonsHTML(t("Chip in"));
     html += `</form>`;
@@ -713,7 +713,7 @@ function takeOverWish(wish_id, wishlist_id, user_id, added_by) {
     var html = `
         <form action="" ${onSubmit('takeOverWishTwo', String(wish_id), String(wishlist_id), String(user_id))}>
             <div class="title-two">${t("Take over wish")}</div>
-            <p class="text-body">${escapeHTML(t("You become the owner of this wish, added by {name}. If it is also on a wishlist you don't manage, it is copied onto yours instead.", {name: added_by}))}</p>
+            <p class="text-body">${escapeHTML(t("You become the owner of this wish, added by {name}. If it is also on a wishlist you don't manage, it is copied onto yours instead.", {name: isolate(added_by)}))}</p>
 
             <div class="alert alert-danger form-error" id="take-over-error" role="alert" style="display: none;"></div>
 

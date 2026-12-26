@@ -69,7 +69,7 @@ function plainPrice(amount) {
         return number;
     }
     var space = currency_padding ? " " : "";
-    return currency_left ? currency + space + number : number + space + currency;
+    return isolateLTR(currency_left ? currency + space + number : number + space + currency);
 }
 
 function progressLabel(progress) {
@@ -318,7 +318,7 @@ function openClaimDialog(entry, userID, options) {
 
     var html = `<form action="" class="claim-dialog" ${onSubmit('saveClaimDialog')}>`;
     html += `<div class="title-two">${t("Your claim")}</div>`;
-    html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: wish.name, recipient: recipient}) + " " + claimSentence(claim, quantity, userID))}</p>`;
+    html += `<p class="text-body claim-dialog-intro">${escapeHTML(t("“{name}” for {recipient}.", {name: isolate(wish.name), recipient: isolate(recipient)}) + " " + claimSentence(claim, quantity, userID))}</p>`;
 
     if(settings) {
         html += claimSettingsHTML(settings);
@@ -491,19 +491,19 @@ function claimShareRowsHTML(budget) {
 function claimShareRowHTML(budget, row, index) {
     var name = claimRowName(budget, row);
     var html = `<li class="claim-shares-row${row.editable ? " claim-shares-row-edit" : ""}">`;
-    html += `<span class="claim-shares-name">${escapeHTML(name)}</span>`;
+    html += `<span class="claim-shares-name">${userText(name)}</span>`;
     html += `<span class="claim-shares-fields">`;
     if(row.editable) {
         var own = row.id === budget.userID;
-        var amountLabel = own ? t("Your share") : t("{name}'s share", {name: name});
-        var percentLabel = own ? t("Your share in percent") : t("{name}'s share in percent", {name: name});
+        var amountLabel = own ? t("Your share") : t("{name}'s share", {name: isolate(name)});
+        var percentLabel = own ? t("Your share in percent") : t("{name}'s share in percent", {name: isolate(name)});
         html += `<input type="number" class="claim-share-amount" id="claim-share-amount-${index}" min="0" step="0.01" inputmode="decimal" autocomplete="off" value="${row.amount !== null ? escapeHTML(String(row.amount)) : ""}" aria-label="${escapeHTML(amountLabel)}" ${onInput('changeClaimShareAmount', index)}>`;
         html += `<span class="claim-share-percent">`;
         html += `<input type="number" class="claim-share-percent-input" id="claim-share-percent-${index}" min="0" max="100" step="any" inputmode="decimal" autocomplete="off" aria-label="${escapeHTML(percentLabel)}" ${onInput('changeClaimSharePercent', index)}>`;
         html += `<span class="claim-share-percent-sign" aria-hidden="true">%</span>`;
         html += `</span>`;
         if(row.removable) {
-            var removeLabel = t("Take {name} off this claim", {name: name});
+            var removeLabel = t("Take {name} off this claim", {name: isolate(name)});
             html += `<button type="button" class="icon-button claim-share-remove" title="${escapeHTML(removeLabel)}" aria-label="${escapeHTML(removeLabel)}" ${onClick('removeClaimPerson', index)}><img class="icon-img" src="/assets/user-minus.svg" alt=""></button>`;
         } else if(budget.organizer) {
             html += `<span class="claim-share-remove-spacer" aria-hidden="true"></span>`;
@@ -1018,7 +1018,7 @@ function leaveClaimDialog() {
     }
     var dialog = claimDialog;
     var organizer = ownClaimOf(dialog.entry).user.id === dialog.userID;
-    var question = organizer ? t("Unclaim “{name}”?", {name: dialog.entry.wish.name}) : t("Leave the claim on “{name}”?", {name: dialog.entry.wish.name});
+    var question = organizer ? t("Unclaim “{name}”?", {name: isolate(dialog.entry.wish.name)}) : t("Leave the claim on “{name}”?", {name: isolate(dialog.entry.wish.name)});
     if(!confirm(question)) {
         return false;
     }
