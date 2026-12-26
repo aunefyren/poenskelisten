@@ -580,3 +580,19 @@ func TestSMTPSendersUseTheRecipientsLanguage(t *testing.T) {
 		})
 	}
 }
+
+func TestMailBody(t *testing.T) {
+	cases := []struct {
+		lang string
+		want string
+	}{
+		{"en", "Hello<br><br>Bye"},
+		{"en-GB", "Hello<br><br>Bye"},
+		{"ar", `<div dir="rtl">Hello<br><br>Bye</div>`},
+	}
+	for _, c := range cases {
+		if got := mailBody(c.lang, "Hello", "Bye"); got != c.want {
+			t.Errorf("mailBody(%q) = %q, want %q", c.lang, got, c.want)
+		}
+	}
+}

@@ -275,7 +275,7 @@ function categorySectionHTML(catID, name, innerHTML, count) {
     html += '<div class="wish-category" id="wish_category_' + catID + '">';
     html += '<div class="wish-category-header clickable unselectable" ' + onClick('toggle_category', String(catID)) + ' title="' + t("Collapse/expand") + '">';
     html += '<img id="wish_category_' + catID + '_arrow" class="icon-img wish-category-arrow" src="/assets/chevron-down.svg">';
-    html += '<span class="wish-category-name">' + escapeHTML(name) + '</span>';
+    html += '<span class="wish-category-name">' + userText(name) + '</span>';
     html += '<span class="wish-category-count">(' + count + ')</span>';
     html += '</div>';
     html += '<div class="wish-category-wishes expanded" id="wish_category_' + catID + '_wishes">';

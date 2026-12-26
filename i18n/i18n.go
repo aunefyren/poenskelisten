@@ -308,6 +308,28 @@ func PluralCategory(lang string, count int) string {
 	return pluralCategories[plural.Cardinal.MatchPlural(tag, count, 0, 0, 0, 0)]
 }
 
+// rightToLeftScripts are the scripts written right to left (ISO 15924).
+var rightToLeftScripts = map[string]bool{
+	"Adlm": true, "Arab": true, "Hebr": true, "Mand": true, "Nkoo": true,
+	"Rohg": true, "Samr": true, "Syrc": true, "Thaa": true, "Yezi": true,
+}
+
+// Direction returns "rtl" for a language written right to left, from the
+// script its tag names or, failing that, the script it is most likely written
+// in ("ar" and "fa" are Arabic script, "az-Arab" too, "az" isn't), and "ltr"
+// for any other tag, an unknown one included. Pages set it as <html dir>.
+func Direction(lang string) string {
+	tag, err := language.Parse(lang)
+	if err != nil {
+		return "ltr"
+	}
+	script, confidence := tag.Script()
+	if confidence != language.No && rightToLeftScripts[script.String()] {
+		return "rtl"
+	}
+	return "ltr"
+}
+
 var placeholderPattern = regexp.MustCompile(`\{([A-Za-z][A-Za-z0-9_]*)\}`)
 
 // Fill replaces each {name} in text with its value from params, name/value

@@ -194,7 +194,7 @@ function occasionHTML(occasion) {
 
     var html = `<section class="claim-occasion" aria-labelledby="${escapeHTML(headingID)}">`;
     html += `<div class="claim-occasion-header">`;
-    html += `<h2 class="title-two claim-occasion-title" id="${escapeHTML(headingID)}"><a href="/wishlists/${encodeURIComponent(wishlist.id)}">${escapeHTML(wishlist.name)}</a></h2>`;
+    html += `<h2 class="title-two claim-occasion-title" id="${escapeHTML(headingID)}"><a href="/wishlists/${encodeURIComponent(wishlist.id)}">${userText(wishlist.name)}</a></h2>`;
     html += `<div class="claim-occasion-meta">`;
     html += `<span class="text-body">${escapeHTML(t("For {names}", {names: joinNames(occasionRecipients(occasion))}))}</span>`;
     if(wishlist.expires && wishlist.date) {
@@ -226,7 +226,7 @@ function claimCardHTML(entry) {
 
     html += `<div class="wish-title">`;
     html += `<div class="profile-icon"><img class="icon-img" src="/assets/gift.svg" alt=""></div>`;
-    html += `<span class="wish-title-text">${escapeHTML(wish.name)}</span>`;
+    html += `<span class="wish-title-text">${userText(wish.name)}</span>`;
     // What the claim costs in all: the price the people buying it set, or
     // the wishlist's price for every unit they buy.
     var price = formatPrice(claimTotal(claim, wish));
@@ -247,7 +247,7 @@ function claimCardHTML(entry) {
     html += `<div class="claim-summary">`;
     html += `<p class="claim-summary-line">${escapeHTML(claimSentence(claim, quantity, claimsUserID))}</p>`;
     if(claim.plan.note) {
-        html += `<p class="claim-summary-note">${escapeHTML(claim.plan.note)}</p>`;
+        html += `<p class="claim-summary-note">${userText(claim.plan.note)}</p>`;
     }
     html += `</div>`;
 

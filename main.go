@@ -396,12 +396,15 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	}))
 
 	// load HTML blobs. Pages translate their static text with
-	// {{t .lang "English text"}}; html/template escapes the result. They link
-	// to scripts and stylesheets with asset and localeScript, for URLs that
-	// can be cached; assets is filled below, before any page is served.
+	// {{t .lang "English text"}}; html/template escapes the result. They set
+	// <html dir="{{dir .lang}}">, so a right-to-left language lays them out
+	// right to left. They link to scripts and stylesheets with asset and
+	// localeScript, for URLs that can be cached; assets is filled below,
+	// before any page is served.
 	assets := map[string]*staticfiles.File{}
 	router.SetFuncMap(htmlTemplate.FuncMap{
 		"t":            i18n.T,
+		"dir":          i18n.Direction,
 		"localeScript": controllers.LocaleScriptURL,
 		"navClass":     navClass,
 		"asset": func(path string) string {

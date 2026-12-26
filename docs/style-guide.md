@@ -126,6 +126,16 @@ between a component's parts, 2em between sections and between cards.
 - Wish, wishlist and group cards are a row: meta pill on the left, title in
   the centre, action icons on the right. On phones the title takes the first
   row and the pill and icons share the second.
+- **Left and right are the line's start and end.** Pages in a right-to-left
+  language (`<html dir="rtl">`, set from the language) are laid out mirrored,
+  so "left" above means the start of the line. Write CSS with logical
+  properties (`text-align: start`, `margin-inline-start`, `inset-inline-end`,
+  `float: inline-start` after a `left`/`right` fallback), not `left` and
+  `right`.
+- **User-written text keeps its own direction.** Put a name, description or
+  note into its element with `userText()` rather than `escapeHTML()`, or an
+  English one loses its punctuation to the wrong end on an Arabic page. Inside
+  a sentence, use `isolate()` (see `docs/translations.md`).
 
 ## Breakpoints and input modes
 
@@ -384,6 +394,9 @@ fill `--mediumblue`.
 no fill. They live in `web/assets/` and are used as `<img class="icon-img">`.
 Add a missing one from the Feather set, unchanged. On a dark surface use the
 `-white` file or `.color-invert`.
+Icons that point along the line (back and forward arrows, a collapsed
+section's chevron, log out) are mirrored on right-to-left pages; add a new one
+to that rule in `web/css/main.css`.
 
 ## Motion
 
