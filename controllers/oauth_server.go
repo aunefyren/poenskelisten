@@ -518,7 +518,7 @@ func renderOriginNotAllowedPage(ctx *gin.Context, redirectURI string) {
 	issuer := config.OAuthIssuer()
 	lang := RequestLanguage(ctx)
 
-	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Can't log in here") + `</title></head><body>` +
+	page := `<!doctype html><html lang="` + lang + `" dir="` + i18n.Direction(lang) + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Can't log in here") + `</title></head><body>` +
 		`<h2>` + i18n.HTML(lang, "Can't log in from this address") + `</h2>` +
 		`<p>` + i18n.HTML(lang, "This page was opened on {address}, which isn't set up for logging in.", "address", `<code>`+htmlEscape(origin)+`</code>`) + `</p>` +
 		`<p>` + i18n.HTML(lang, "Open {address} instead.", "address", `<a href="`+htmlEscape(issuer)+`/">`+htmlEscape(issuer)+`</a>`) + `</p>` +
@@ -541,7 +541,7 @@ func renderConsentPage(ctx *gin.Context, client models.OAuthClient, scopes []str
 		items.WriteString("<li>" + htmlEscape(desc) + "</li>")
 	}
 
-	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Authorize") + `</title></head><body>` +
+	page := `<!doctype html><html lang="` + lang + `" dir="` + i18n.Direction(lang) + `"><head><meta charset="utf-8"><title>` + i18n.HTML(lang, "Authorize") + `</title></head><body>` +
 		`<h2>` + i18n.HTML(lang, "{app} wants to access your account", "app", htmlEscape(client.ClientName)) + `</h2>` +
 		`<ul>` + items.String() + `</ul>` +
 		`<form method="post" action="/oauth/consent">` +

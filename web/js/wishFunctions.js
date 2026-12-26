@@ -182,7 +182,7 @@ function wishlistsByOwner(wishlists, userID) {
         if(!byOwner[ownerID]) {
             byOwner[ownerID] = {
                 own: ownerID == userID,
-                title: ownerID == userID ? t("Your wishlists") : (wishlist.owner_name ? t("{name}'s wishlists", {name: wishlist.owner_name}) : t("Someone's wishlists")),
+                title: ownerID == userID ? t("Your wishlists") : (wishlist.owner_name ? t("{name}'s wishlists", {name: isolate(wishlist.owner_name)}) : t("Someone's wishlists")),
                 wishlists: []
             };
             groups.push(byOwner[ownerID]);
@@ -220,7 +220,7 @@ function liveWishlistsFirst(wishlists) {
 }
 
 function wishlistPickerName(wishlist) {
-    var html = escapeHTML(wishlist.name);
+    var html = userText(wishlist.name);
     if(wishlist.expired) {
         html += ' <span class="wish-wishlists-picker-note">' + t("(expired)") + '</span>';
     }
@@ -343,7 +343,7 @@ function updateWishQuantityPreview() {
     }
     var quantity = readWishQuantity();
     if(quantity > 1) {
-        preview.textContent = tPlural(quantity, "Others can buy up to {count} × “{name}”, so the name should describe one of them.", "Others can buy up to {count} × “{name}”, so the name should describe one of them.", {name: nameInput.value.trim()});
+        preview.textContent = tPlural(quantity, "Others can buy up to {count} × “{name}”, so the name should describe one of them.", "Others can buy up to {count} × “{name}”, so the name should describe one of them.", {name: isolate(nameInput.value.trim())});
     } else {
         preview.textContent = "";
     }
@@ -780,8 +780,9 @@ function claimPeople(claim, viewer_id) {
 
 // Joins names the way the page's language lists them: "A", "A and B" or
 // "A, B and C" in English, which keeps the list it had before translation,
-// without a comma before "and".
+// without a comma before "and". Each name keeps its own direction.
 function joinNames(names) {
+    names = names.map(isolate);
     if(I18N_LANGUAGE === "en") {
         return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
     }

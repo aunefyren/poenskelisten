@@ -24,7 +24,7 @@ func SendSMTPVerificationEmail(user models.User) error {
 	m.SetHeader("To", *user.Email)
 	lang := config.LanguageFor(user.Language)
 	m.SetHeader("Subject", i18n.T(lang, "Please verify your {appName} account", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTML(lang, "Someone created a {appName} account using your e-mail. If this wasn't you, please ignore this e-mail.", "appName", htmlAppName()),
 		i18n.HTML(lang, "To verify the new account, visit {appName} and verify the account using this code: {code}.", "appName", htmlAppName(), "code", "<b>"+html.EscapeString(*user.VerificationCode)+"</b>"),
@@ -55,7 +55,7 @@ func SendSMTPResetEmail(user models.User) error {
 	m.SetHeader("To", *user.Email)
 	lang := config.LanguageFor(user.Language)
 	m.SetHeader("Subject", i18n.T(lang, "{appName} password reset request", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTML(lang, "Someone attempted a password change on your {appName} account. If this wasn't you, please ignore this e-mail.", "appName", htmlAppName()),
 		i18n.HTML(lang, "To reset your password, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -95,7 +95,7 @@ func SendSMTPDeletedClaimedWish(user models.User, wish models.WishObject, wishli
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", i18n.T(lang, "The wish you claimed on {appName} has been deleted", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		deleted,
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -131,7 +131,7 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	m.SetHeader("Subject", i18n.T(lang, "A wish you claimed on {appName} now asks for fewer", "appName", config.ConfigFile.PoenskelistenName))
 	// More have been claimed than the wish asks for, which is at least one:
 	// the count of claimed units is always plural.
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTMLPlural(lang, wish.ClaimedQuantity, "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {count} has been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "The wish '{wish}' on the wishlist '{wishlist}' now asks for {quantity}, but {count} have been claimed. We are telling you this because you claimed some of them, so you may want to check with the other claimers before you buy yours.", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name), "quantity", strconv.Itoa(wish.Quantity)),
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -162,7 +162,7 @@ func SendSMTPJoinedClaim(user models.User, wish models.WishObject, wishlist mode
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", i18n.T(lang, "Someone is chipping in on a wish you claimed on {appName}", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		joined,
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -188,7 +188,7 @@ func SendSMTPAddedToClaim(user models.User, wish models.WishObject, wishlist mod
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", i18n.T(lang, "You're buying a gift together with someone on {appName}", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTML(lang, "{name} has added you to their claim on the wish '{wish}' on the wishlist '{wishlist}', so you are buying it together.", "name", "<b>"+html.EscapeString(organizerName)+"</b>", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name)),
 		i18n.HTML(lang, "To see the gift and what each of you pays, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -214,7 +214,7 @@ func SendSMTPRemovedFromClaim(user models.User, wish models.WishObject, wishlist
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", i18n.T(lang, "You're no longer buying a gift together with someone on {appName}", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTML(lang, "{name} has taken you off their claim on the wish '{wish}' on the wishlist '{wishlist}', so you are no longer buying it together.", "name", "<b>"+html.EscapeString(organizerName)+"</b>", "wish", html.EscapeString(wish.Name), "wishlist", html.EscapeString(wishlist.Name)),
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -240,7 +240,7 @@ func SendSMTPWishlistTransferred(user models.User, wishlist models.Wishlist, fro
 	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
 	m.SetHeader("To", *user.Email)
 	m.SetHeader("Subject", i18n.T(lang, "A wishlist on {appName} is now yours", "appName", config.ConfigFile.PoenskelistenName))
-	m.SetBody("text/html", mailBody(
+	m.SetBody("text/html", mailBody(lang,
 		mailGreeting(lang, user),
 		i18n.HTML(lang, "{name} has handed you the wishlist '{wishlist}'. You are now its owner, and they stay on as a collaborator.", "name", "<b>"+html.EscapeString(fromName)+"</b>", "wishlist", html.EscapeString(wishlist.Name)),
 		i18n.HTML(lang, "To see the wishlist, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, link)),
@@ -253,9 +253,15 @@ func SendSMTPWishlistTransferred(user models.User, wishlist models.Wishlist, fro
 // The e-mails are written in the recipient's language: the one saved in
 // their account, or the server's default (config.LanguageFor).
 
-// mailBody joins an e-mail's paragraphs.
-func mailBody(paragraphs ...string) string {
-	return strings.Join(paragraphs, "<br><br>")
+// mailBody joins an e-mail's paragraphs, written in lang. A right-to-left
+// language's are wrapped in a <div dir="rtl">, so mail clients lay them out
+// right to left; others are left as they were.
+func mailBody(lang string, paragraphs ...string) string {
+	body := strings.Join(paragraphs, "<br><br>")
+	if i18n.Direction(lang) == "rtl" {
+		return `<div dir="rtl">` + body + `</div>`
+	}
+	return body
 }
 
 func mailGreeting(lang string, user models.User) string {

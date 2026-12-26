@@ -28,7 +28,7 @@ func TestParseLanguage(t *testing.T) {
 	}
 
 	_, err := ParseLanguage("klingon")
-	if err == nil || !strings.Contains(err.Error(), "available: en, en-GB") {
+	if err == nil || !strings.Contains(err.Error(), "available: ") || !strings.Contains(err.Error(), "en, en-GB") {
 		t.Errorf("error %v should list the available languages", err)
 	}
 }

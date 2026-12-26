@@ -550,6 +550,14 @@ function escapeHTML(value) {
         .replace(/'/g, "&#39;");
 }
 
+// Text a user wrote, escaped, as HTML for an element of its own. <bdi> lays it
+// out in its own direction, so an English name keeps its punctuation in place
+// on an Arabic page, and the other way round. Not for attributes, <option> or
+// <textarea>, which can't hold markup; inside a sentence, use isolate().
+function userText(value) {
+    return "<bdi>" + escapeHTML(value) + "</bdi>";
+}
+
 // A wish's price as HTML, with the admin's currency on the side and with the
 // spacing they chose (the page's currency, currency_padding and
 // currency_left, from the API), or "" for a wish without a price: none, or 0.
@@ -561,9 +569,9 @@ function formatPrice(price) {
     var space = (typeof currency_padding === "undefined" || currency_padding) ? " " : "";
     var amount = escapeHTML(formatNumber(price));
     if(typeof currency_left !== "undefined" && currency_left) {
-        return symbol + space + amount;
+        return isolateLTR(symbol + space + amount);
     }
-    return amount + space + symbol;
+    return isolateLTR(amount + space + symbol);
 }
 
 // Open a user-supplied link in a new tab, but only if it is an absolute http(s)
@@ -1254,7 +1262,7 @@ function addPickedEntryToSelection(inputID, kind) {
                 </div>
 
                 <div class="group-title-text">
-                    ${escapeHTML(name)}
+                    ${userText(name)}
                 </div>
             </div>
 

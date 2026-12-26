@@ -230,9 +230,9 @@ function placeConnectedApps(apps) {
             scopeItems += `<li>${escapeHTML(translateAPIMessage(app.scopes[j].description))}</li>`;
         }
         html += `
-            <div style="border: 1px solid; border-radius: 0.5em; padding: 0.75em; margin-bottom: 0.5em; text-align: left;">
-                <b>${escapeHTML(app.client_name)}</b>
-                <ul style="margin: 0.4em 0; padding-left: 1.2em; font-size: 0.85em;">${scopeItems}</ul>
+            <div style="border: 1px solid; border-radius: 0.5em; padding: 0.75em; margin-bottom: 0.5em; text-align: start;">
+                <b>${userText(app.client_name)}</b>
+                <ul style="margin: 0.4em 0; padding-inline-start: 1.2em; font-size: 0.85em;">${scopeItems}</ul>
                 <button type="button" style="padding: 0.5em 1em;" ${onClick('revokeConnectedApp', String(escapeHTML(app.client_id)))}>${t("Disconnect")}</button>
             </div>
         `;
@@ -687,7 +687,7 @@ function GetUserData(userID) {
 }
 
 function PlaceUserData(user_object) {
-    document.getElementById("user_name").innerHTML = escapeHTML(user_object.first_name + " " + user_object.last_name)
+    document.getElementById("user_name").innerHTML = userText(user_object.first_name + " " + user_object.last_name)
     document.getElementById("email").value = user_object.email
 
     // parse date object

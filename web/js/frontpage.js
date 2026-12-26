@@ -255,11 +255,11 @@ function buildNewsPostHTML(newsPostObject, adminStatus) {
     }
     
     html += '<div id="news-title" class="title">';
-    html += escapeHTML(newsPostObject.title)
+    html += userText(newsPostObject.title)
     html += '</div>';
 
     html += '<div id="news-body" class="text-body">';
-    html += escapeHTML(newsPostObject.body)
+    html += userText(newsPostObject.body)
     html += '</div>';
 
     html += '<div id="news-body" class="text-date">';
@@ -416,7 +416,7 @@ function giftToBuyHTML(gift) {
         "/claims#claim-" + encodeURIComponent(gift.claim.id),
         "/assets/gift.svg",
         gift.wish.name,
-        t("For {names}", {names: owner.first_name + " " + owner.last_name}),
+        t("For {names}", {names: isolate(owner.first_name + " " + owner.last_name)}),
         `<span class="claim-progress claim-progress-${bought ? "bought" : "planned"}">${bought ? t("Bought") : t("Planned")}</span>`
     );
 }
@@ -429,7 +429,7 @@ function frontRowHTML(href, icon, name, detail, pillHTML) {
         <a class="front-row" href="${escapeHTML(href)}">
             <img class="icon-img" src="${icon}" alt="">
             <span class="front-row-text">
-                <span class="front-row-name">${escapeHTML(name)}</span>
+                <span class="front-row-name">${userText(name)}</span>
                 <span class="front-row-detail">${escapeHTML(detail)}</span>
             </span>
             ${pillHTML}

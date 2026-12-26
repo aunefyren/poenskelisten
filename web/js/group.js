@@ -160,9 +160,9 @@ function placeGroup(group_object, showOwnerInput) {
         console.log("Error: " + e)
     }
 
-    document.getElementById("group-title").innerHTML = escapeHTML(group_object.name)
-    document.getElementById("group-description").innerHTML = escapeHTML(group_object.description)
-    document.getElementById("group-info").innerHTML = "<br>" + t("Owner: {name}", {name: escapeHTML(group_object.owner.first_name + " " + group_object.owner.last_name)})
+    document.getElementById("group-title").innerHTML = userText(group_object.name)
+    document.getElementById("group-description").innerHTML = userText(group_object.description)
+    document.getElementById("group-info").innerHTML = "<br>" + t("Owner: {name}", {name: isolate(escapeHTML(group_object.owner.first_name + " " + group_object.owner.last_name))})
     
     if(showOwnerInput) {
         console.log("Showing")
@@ -265,7 +265,7 @@ function placeWishlists(wishlists_array, user_id, group_id, showExpired) {
         html += `<div class="profile-icon">`
         html += '<img class="icon-img " src="/assets/list.svg">'
         html += `</div><b id="wishlistName-${wishlists_array[i].id}">`
-        html += escapeHTML(wishlists_array[i].name)
+        html += userText(wishlists_array[i].name)
         html += '</b></div>'
 
         html += '<div class="profile" title="' + t("Wishlist owner") + '">'
@@ -273,7 +273,7 @@ function placeWishlists(wishlists_array, user_id, group_id, showExpired) {
         html += '<div class="profile-wrapper">'
 
         html += `<div class="profile-name">`
-        html += escapeHTML(wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name)
+        html += userText(wishlists_array[i].owner.first_name + " " + wishlists_array[i].owner.last_name)
         html += '</div>'
         html += `<div class="profile-icon icon-border icon-background" id="group_owner_image_${wishlists_array[i].owner.id}_${wishlists_array[i].id}">`
         html += '<img class="icon-img " src="/assets/user.svg">'
@@ -400,7 +400,7 @@ function remove_member(wishlist_id, group_id, user_id) {
 }
 
 function placeWishlist(wishlistOject, publicURL) {
-    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = escapeHTML(wishlistOject.name)
+    document.getElementById("wishlistName-" + wishlistOject.id).innerHTML = userText(wishlistOject.name)
     var wishUpdatedAt = new Date(Date.parse(wishlistOject.wish_updated_at));
     var wishUpdatedAtString = GetDateString(wishUpdatedAt)
     document.getElementById(`wishlistUpdatedAt-${wishlistOject.id}`).innerHTML = wishUpdatedAtString

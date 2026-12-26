@@ -395,8 +395,10 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 	}))
 
 	// load HTML blobs. Pages translate their static text with
-	// {{t .lang "English text"}}; html/template escapes the result.
-	router.SetFuncMap(htmlTemplate.FuncMap{"t": i18n.T})
+	// {{t .lang "English text"}}; html/template escapes the result. They set
+	// <html dir="{{dir .lang}}">, so a right-to-left language lays them out
+	// right to left.
+	router.SetFuncMap(htmlTemplate.FuncMap{"t": i18n.T, "dir": i18n.Direction})
 	router.LoadHTMLGlob("./web/*/*.html")
 
 	// Static endpoint for different directories

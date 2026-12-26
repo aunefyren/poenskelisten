@@ -18,7 +18,7 @@
 // messages by reading the literals, and fails on a call it can't read.
 // Dynamic parts go in {placeholders}:
 //
-//     error(t("Failed to remove {name}.", {name: escapeHTML(user.name)}));
+//     error(t("Failed to remove {name}.", {name: isolate(escapeHTML(user.name))}));
 //
 // A text whose words depend on a number goes through tPlural, with the
 // English forms for one and for any other count as literals; its catalog key
@@ -154,6 +154,22 @@ function fillPlaceholders(text, params) {
         }
         return params[name] === null ? "" : String(params[name]);
     });
+}
+
+// Text a user wrote (a name, say) for a sentence in the page's language, laid
+// out in its own direction: without this, "Party!" in an Arabic sentence shows
+// as "!Party". The marks are invisible characters (U+2068 and U+2069), which
+// work in attributes and confirm() too, but would be copied along with the
+// text, so leave codes, links and e-mail addresses as they are, and never
+// isolate a value that is sent or compared.
+function isolate(text) {
+    return "\u2068" + text + "\u2069";
+}
+
+// The same for text that always reads left to right, whatever its first
+// letter: a price, with the currency on the side the admin chose.
+function isolateLTR(text) {
+    return "\u2066" + text + "\u2069";
 }
 
 // Format a date in the page's language; options are Intl.DateTimeFormat's.
