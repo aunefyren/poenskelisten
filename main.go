@@ -327,6 +327,7 @@ func initRouter(configFile models.ConfigStruct) *gin.Engine {
 			auth.GET("/claims/given", controllers.GetGivenGifts)
 			auth.POST("/claims/:claim_id/given", controllers.ConfirmGivenGift)
 			auth.DELETE("/claims/:claim_id", controllers.RemoveGivenGift)
+			auth.POST("/claims/:claim_id/undo-answer", controllers.UndoGiftAnswer)
 
 			auth.GET("/wishes", controllers.GetWishesFromWishlist)
 			auth.POST("/wishes", controllers.RegisterWish)

@@ -169,6 +169,25 @@ func SendSMTPWishClaimRestored(user models.User, wish models.WishObject, wishlis
 		i18n.HTML(lang, "The wish '{wish}' on the wishlist '{wishlist}' had been marked as received by mistake. It is wanted after all, and your claim on it is back as it was. If you no longer plan to give it, release your claim so that someone else can.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
 }
 
+// SendSMTPWishClaimResumed tells someone on a shared claim that it is live
+// again, as someone else on it is still giving the gift. That person isn't
+// named: the two may not be shown to each other.
+func SendSMTPWishClaimResumed(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "Your claim on {appName} is back", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone you were buying the wish '{wish}' on the wishlist '{wishlist}' with is still giving it, so the claim you share is back as it was. If you no longer want to take part, leave the claim on My claims.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// SendSMTPBoughtWishRemoved tells someone who had bought a wish that it is
+// gone from the wishlist, and that only they can say whether they gave it.
+func SendSMTPBoughtWishRemoved(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "The wish you claimed on {appName} has been deleted", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has deleted the wish '{wish}'. They don't know that you had claimed and bought it. It is no longer visible on the wishlist. If you gave it already, say so on My claims.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
 // sendAboutClaim sends an e-mail of one paragraph, which is HTML, with a link
 // to the "My claims" page.
 func sendAboutClaim(user models.User, subject string, paragraph string) error {

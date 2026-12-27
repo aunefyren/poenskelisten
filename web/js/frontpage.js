@@ -372,7 +372,7 @@ function getUnansweredGifts() {
             "/claims",
             "/assets/gift.svg",
             tPlural(count, "{count} gift", "{count} gifts"),
-            t("Did you give them? Only you know."),
+            tPlural(count, "Did you give it? Only you know.", "Did you give them? Only you know."),
             ""
         );
         document.getElementById("unanswered-front-page").hidden = false;

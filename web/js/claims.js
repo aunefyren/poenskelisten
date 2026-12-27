@@ -8,7 +8,9 @@ var myClaims = [];
 var claimsUserID = "";
 
 // The user's claims that ended once someone who manages the wish said they
-// got it or still want it, as GET /claims/given last listed them.
+// got it or still want it, as GET /claims/given last listed them. One the user
+// has answered about, or removed, since the page opened stays where it was
+// with "answered" set, which shows what they said with a way to undo it.
 var givenGifts = [];
 var unansweredGifts = [];
 
@@ -87,11 +89,19 @@ function getMyClaims(onShown) {
         loaded();
     });
     sendClaimsRequest("get", "auth/claims/given", function(result) {
-        givenGifts = result.given ? result.given : [];
-        unansweredGifts = result.unanswered ? result.unanswered : [];
+        givenGifts = withAnswered(result.given ? result.given : [], givenGifts);
+        unansweredGifts = withAnswered(result.unanswered ? result.unanswered : [], unansweredGifts);
         loaded();
     });
     return false;
+}
+
+// The gifts just listed, and those of the ones shown that the user can still
+// undo their answer about.
+function withAnswered(listed, shown) {
+    return listed.concat(shown.filter(function(entry) {
+        return entry.answered && !listed.some(function(other) { return ownClaimOf(other).id === ownClaimOf(entry).id; });
+    }));
 }
 
 function sendClaimsRequest(method, path, onDone, body) {
@@ -172,9 +182,9 @@ function placeClaims() {
     var box = document.getElementById("claims-box");
     var occasions = claimOccasions();
     var liveGiven = myClaims.filter(isGiven);
-    var givenCount = liveGiven.length + givenGifts.length;
+    var givenCount = liveGiven.length + givenGifts.filter(function(entry) { return !entry.answered; }).length;
 
-    if(occasions.length + givenCount + unansweredGifts.length == 0) {
+    if(occasions.length + liveGiven.length + givenGifts.length + unansweredGifts.length == 0) {
         box.innerHTML = `<p class="text-body claims-empty">${t("You haven't claimed any wishes yet. Claim one on a wishlist shared with you, and it shows up here.")}</p>`;
         return;
     }
@@ -188,7 +198,7 @@ function placeClaims() {
         html += `<div class="text-body">${t("Only you know whether you gave these. Nobody else is told what you answer, except anyone buying with you.")}</div>`;
         html += `</div>`;
         for(var i = 0; i < unansweredGifts.length; i++) {
-            html += unansweredCardHTML(unansweredGifts[i]);
+            html += unansweredGifts[i].answered ? answeredRowHTML(unansweredGifts[i]) : unansweredCardHTML(unansweredGifts[i]);
         }
         html += `</section>`;
     }
@@ -207,13 +217,13 @@ function placeClaims() {
         html += claimsFoldHTML("claims-past", tPlural(pastCount, "{count} past occasion", "{count} past occasions"), past);
     }
 
-    if(givenCount > 0) {
+    if(liveGiven.length + givenGifts.length > 0) {
         var given = "";
         for(var i = 0; i < liveGiven.length; i++) {
             given += claimCardHTML(liveGiven[i]);
         }
         for(var i = 0; i < givenGifts.length; i++) {
-            given += givenCardHTML(givenGifts[i]);
+            given += givenGifts[i].answered ? answeredRowHTML(givenGifts[i]) : givenCardHTML(givenGifts[i]);
         }
         html += claimsFoldHTML("claims-given", tPlural(givenCount, "{count} given gift", "{count} given gifts"), given);
     }
@@ -390,6 +400,9 @@ function unansweredQuestion(entry) {
     if(entry.reason === "received_early") {
         return t("Marked as received, but it may have come from someone else. Did you give it?");
     }
+    if(entry.reason === "received_in_part") {
+        return entry.can_restore ? t("Some of these were received. Did you give yours, or are you still giving it?") : t("Some of these were received. Did you give yours?");
+    }
     if(entry.wishlist) {
         return entry.can_restore ? t("Back on the list. Did you give it, or are you still giving it?") : t("Back on the list, but others have claimed it since. Did you give yours?");
     }
@@ -422,28 +435,56 @@ function unansweredCardHTML(entry) {
     return html;
 }
 
-// Takes an archived claim out of a list and returns it, or null.
-function takeGift(gifts, claimID) {
-    for(var i = 0; i < gifts.length; i++) {
-        if(ownClaimOf(gifts[i]).id === claimID) {
-            return gifts.splice(i, 1)[0];
-        }
+// What the user said about a gift, where its card was, until they leave the
+// page: a wrong tap is easily undone.
+function answeredRowHTML(entry) {
+    var claimID = ownClaimOf(entry).id;
+    var name = {wish: isolate(entry.wish.name)};
+    var said = t("You removed “{wish}” from your given gifts.", name);
+    if(entry.answered === "given") {
+        said = t("You gave “{wish}”. It is among your given gifts.", name);
+    } else if(entry.answered === "not_given") {
+        said = t("You didn't give “{wish}”.", name);
     }
-    return null;
+    var id = "answered-" + entry.answered + "-" + claimID;
+    var html = `<div class="claim-answered">`;
+    html += `<p class="text-body" id="${escapeHTML(id)}">${escapeHTML(said)}</p>`;
+    html += `<button type="button" class="claim-plan-button" id="undo-${escapeHTML(id)}" aria-describedby="${escapeHTML(id)}" ${onClick('undoGiftAnswer', String(claimID), entry.answered)}>${t("Undo")}</button>`;
+    html += `</div>`;
+    return html;
+}
+
+function findGift(gifts, claimID) {
+    return gifts.find(function(entry) { return ownClaimOf(entry).id === claimID; });
+}
+
+function withoutGift(gifts, claimID) {
+    return gifts.filter(function(entry) { return ownClaimOf(entry).id !== claimID; });
+}
+
+// Shows what the user answered in the place of the gift's card. The focus goes
+// to "Undo" there, which also reads the answer out.
+function showAnswer(gift, claimID, answered) {
+    gift.answered = answered;
+    clearResponse();
+    placeClaims();
+    var undo = document.getElementById("undo-answered-" + answered + "-" + claimID);
+    if(undo) {
+        undo.focus();
+    }
 }
 
 function confirmGift(claimID) {
     sendClaimsRequest("post", "auth/claims/" + claimID + "/given", function() {
-        clearResponse();
-        var gift = takeGift(unansweredGifts, claimID);
-        if(gift) {
-            givenGifts.push(gift);
-            givenGifts.sort(function(a, b) {
-                return Date.parse(b.archived_at) - Date.parse(a.archived_at);
-            });
+        var gift = findGift(unansweredGifts, claimID);
+        if(!gift) {
+            return;
         }
-        placeClaims();
-        focusAfterGift();
+        givenGifts.push(Object.assign({}, gift));
+        givenGifts.sort(function(a, b) {
+            return Date.parse(b.archived_at) - Date.parse(a.archived_at);
+        });
+        showAnswer(gift, claimID, "given");
     });
     return false;
 }
@@ -464,22 +505,49 @@ function keepGiving(claimID) {
     return false;
 }
 
-function removeGift(claimID, ask) {
-    if(ask && !confirm(t("Are you sure you want to remove this gift from your given gifts?"))) {
+// Takes a gift off the page: one the user didn't give, or, once they confirm
+// it, a given one.
+function removeGift(claimID, given) {
+    if(given && !confirm(t("Are you sure you want to remove this gift from your given gifts?"))) {
         return false;
     }
     sendClaimsRequest("delete", "auth/claims/" + claimID, function() {
-        clearResponse();
-        takeGift(unansweredGifts, claimID);
-        takeGift(givenGifts, claimID);
-        placeClaims();
-        focusAfterGift();
+        var gift = findGift(given ? givenGifts : unansweredGifts, claimID);
+        if(!gift) {
+            return;
+        }
+        if(given) {
+            // Their earlier answer about it can't be undone before this.
+            unansweredGifts = withoutGift(unansweredGifts, claimID);
+        }
+        showAnswer(gift, claimID, given ? "removed" : "not_given");
     });
     return false;
 }
 
-// The card that had the focus is gone or has moved, so the focus goes to the
-// next gift that needs an answer, or else to the given gifts.
+function undoGiftAnswer(claimID, answered) {
+    sendClaimsRequest("post", "auth/claims/" + claimID + "/undo-answer", function() {
+        var gift = findGift(answered === "removed" ? givenGifts : unansweredGifts, claimID);
+        if(!gift) {
+            return;
+        }
+        delete gift.answered;
+        if(answered === "given") {
+            givenGifts = withoutGift(givenGifts, claimID);
+        }
+        clearResponse();
+        placeClaims();
+        var card = document.getElementById("claim-" + claimID);
+        var button = card ? card.querySelector("button") : null;
+        if(button) {
+            button.focus();
+        }
+    });
+    return false;
+}
+
+// The card that had the focus has moved, so the focus goes to the next gift
+// that needs an answer, or else to the given gifts.
 function focusAfterGift() {
     var next = document.querySelector("section[aria-labelledby=unanswered-title] button") || document.querySelector("#claims-given > summary");
     if(next) {
@@ -559,5 +627,6 @@ registerActions({
     openClaimPlan,
     confirmGift,
     keepGiving,
-    removeGift
+    removeGift,
+    undoGiftAnswer
 });

@@ -248,9 +248,11 @@ function showPutBack(wish, wishlists) {
         html += `</select>`;
         html += `<p class="form-hint" id="put-back-wishlist-hint">${t("The wishlist it was on is gone, so choose another.")}</p>`;
     }
-    if(wish.adds_to_wish) {
+    if(wish.adds_to_wish || wish.rest_received) {
         html += `<button type="submit" aria-describedby="put-back-adds-hint">${t("Put back")}</button>`;
-        html += `<p class="form-hint end-claims-hint" id="put-back-adds-hint">${escapeHTML(tPlural(wish.quantity, "The rest of this wish is still on your wishlist. This adds {count} to it.", "The rest of this wish is still on your wishlist. This adds {count} to it."))}</p>`;
+        html += `<p class="form-hint end-claims-hint" id="put-back-adds-hint">${escapeHTML(wish.adds_to_wish
+            ? tPlural(wish.quantity, "The rest of this wish is still on your wishlist. This adds {count} to it.", "The rest of this wish is still on your wishlist. This adds {count} to it.")
+            : tPlural(wish.quantity, "You will want {count} again. The rest stay in your received gifts.", "You will want {count} again. The rest stay in your received gifts."))}</p>`;
     } else {
         html += `<button type="submit" aria-describedby="put-back-undo-hint">${t("Marked by mistake")}</button>`;
         html += `<p class="form-hint end-claims-hint" id="put-back-undo-hint">${t("It goes back as if you hadn't marked it.")}</p>`;
@@ -277,7 +279,9 @@ function putBack(wishID, undo) {
     };
     enable(false);
     sendReceivedRequest("post", "auth/wishes/" + wishID + "/put-back", body, function(result) {
-        dropReceived(wishID);
+        // Loaded anew, as the other parts of a wish received in several may
+        // have changed too.
+        getReceivedWishes();
         success(translateAPIMessage(result.message));
     }, function(message) {
         enable(true);

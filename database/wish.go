@@ -386,16 +386,39 @@ func GetWishByWishID(wishID uuid.UUID) (*models.Wish, error) {
 // wishlist in Wish.WishlistID (see GetWishOnWishlist). The mirrored
 // wishes.wishlist_id and wishes.category_id are left to syncWishMirror, so
 // saving a wish read through its second wishlist doesn't point them there.
+//
+// The quantity is left alone too, as some of the wish may have been received
+// since this copy was read, and the wish returned has the one stored.
+// UpdateWishAndQuantityInDB changes it.
 func UpdateWishInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
+	return saveWish(wishOriginal, false)
+}
+
+// UpdateWishAndQuantityInDB is UpdateWishInDB for a change of how many of the
+// wish are wanted.
+func UpdateWishAndQuantityInDB(wishOriginal models.Wish) (wish models.Wish, err error) {
+	return saveWish(wishOriginal, true)
+}
+
+func saveWish(wishOriginal models.Wish, withQuantity bool) (wish models.Wish, err error) {
 	wish = wishOriginal
+	omitted := []string{"wishlist_id", "category_id", "claim_version", "received_at", "received_from_id"}
+	if !withQuantity {
+		omitted = append(omitted, "quantity")
+	}
 
 	err = Instance.Transaction(func(tx *gorm.DB) error {
 		// claim_version belongs to the claim writes, which bump it while
 		// holding the lock; a stale copy saved here would be harmless but
 		// pointless. received_at belongs to ArchiveWishes and PutBackWish.
-		if err := tx.Omit("wishlist_id", "category_id", "claim_version", "received_at", "received_from_id").Save(&wish).Error; err != nil {
+		if err := tx.Omit(omitted...).Save(&wish).Error; err != nil {
 			return err
 		}
+		var stored models.Wish
+		if err := tx.Select("wishes.id", "wishes.quantity").Where("wishes.id = ?", wish.ID).Limit(1).Find(&stored).Error; err != nil {
+			return err
+		}
+		wish.Quantity = stored.Quantity
 		// The copy saved may have been read before the wish was marked as
 		// received, and mustn't put it back on its lists.
 		if err := tx.Model(&models.Wish{}).
@@ -738,7 +761,10 @@ func CreateWishClaimInDB(wishClaimDB models.WishClaim, contribution *float64) (m
 		}
 		participant := models.WishClaimParticipant{ClaimID: wishClaimDB.ID, UserID: wishClaimDB.UserID, Contribution: contribution}
 		participant.ID = uuid.New()
-		return tx.Create(&participant).Error
+		if err := tx.Create(&participant).Error; err != nil {
+			return err
+		}
+		return settleOldClaims(tx, wishClaimDB.WishID, wishClaimDB.UserID)
 	})
 	if err != nil {
 		return models.WishClaim{}, err
@@ -823,7 +849,10 @@ func JoinWishClaim(wishID uuid.UUID, claimID uuid.UUID, userID uuid.UUID, contri
 
 		participant := models.WishClaimParticipant{ClaimID: claim.ID, UserID: userID, Contribution: contribution}
 		participant.ID = uuid.New()
-		return tx.Create(&participant).Error
+		if err := tx.Create(&participant).Error; err != nil {
+			return err
+		}
+		return settleOldClaims(tx, wishID, userID)
 	})
 }
 
@@ -907,6 +936,7 @@ func wishClaimObject(claim models.WishClaim, people []models.UserMinimal) models
 		Quantity:     claim.Quantity,
 		Enabled:      claim.Enabled,
 		OpenToJoin:   claim.OpenToJoin,
+		Since:        claim.Since(),
 	}
 }
 

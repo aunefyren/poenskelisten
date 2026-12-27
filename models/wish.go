@@ -113,7 +113,22 @@ type WishObject struct {
 	Wishlists          []WishlistMinimal `json:"wishlists"`
 	WishlistCount      int               `json:"wishlist_count"`
 	EditableEverywhere bool              `json:"editable_everywhere"`
+	// Occasion is one of the WishOccasion values, for someone who may change
+	// the wish on all its wishlists, and empty for anyone else.
+	Occasion string `json:"occasion"`
 }
+
+// Where a wish stands against the dates of all the wishlists it is on, which
+// decides what saying it was received or is still wanted may do to someone
+// about to give it. It says nothing about claims.
+const (
+	// WishOccasionComing is a wish on a list whose date is still to come.
+	WishOccasionComing = "coming"
+	// WishOccasionPast is one on a list past its date, with none to come.
+	WishOccasionPast = "past"
+	// WishOccasionNone is one whose lists have no date.
+	WishOccasionNone = "none"
+)
 
 type WishlistMinimal struct {
 	ID   uuid.UUID `json:"id"`
@@ -168,14 +183,16 @@ const (
 )
 
 // Why a WishClaim was archived. A wish received early was marked as received
-// before the date of its lists, or on lists without one, so nothing says the
-// gift its people bought is the one that was received. A removed one was
+// when the occasion its people were buying it for hadn't been, or nothing says
+// it had, so theirs may not be the one that was received. One received in part
+// is still wanted, and nobody knows whose were received. A removed one was
 // deleted, or left the sight of everyone on the claim.
 const (
-	WishClaimWishReceived      = "received"
-	WishClaimWishReceivedEarly = "received_early"
-	WishClaimWishWantedAgain   = "wanted_again"
-	WishClaimWishRemoved       = "removed"
+	WishClaimWishReceived       = "received"
+	WishClaimWishReceivedEarly  = "received_early"
+	WishClaimWishReceivedInPart = "received_in_part"
+	WishClaimWishWantedAgain    = "wanted_again"
+	WishClaimWishRemoved        = "removed"
 )
 
 // The progress of a WishClaim, which the people on it track for themselves:
@@ -232,6 +249,38 @@ type WishClaim struct {
 	ArchiveReason string     `json:"-" gorm:"type:varchar(20)"`
 	WishName      string     `json:"-"`
 	WishPrice     *float64   `json:"-" gorm:"default:null"`
+	// ResumedAt is when one of its people last said they were still giving
+	// the gift, which made the claim live again, or nil; see Since.
+	ResumedAt *time.Time `json:"-" gorm:"default:null"`
+	// ProgressBefore is what Progress was before one of its people answered
+	// that they gave the gift, so they can take it back, or empty.
+	ProgressBefore string `json:"-" gorm:"type:varchar(20)"`
+}
+
+// Since is when its people last took on giving the gift.
+func (claim WishClaim) Since() time.Time {
+	if claim.ResumedAt != nil {
+		return *claim.ResumedAt
+	}
+	return claim.CreatedAt
+}
+
+// CanResume reports whether an archived claim can be live again when one of
+// its people is still giving the gift: its wish may still be wanted, and they
+// haven't given it.
+func (claim WishClaim) CanResume() bool {
+	switch claim.ArchiveReason {
+	case WishClaimWishWantedAgain, WishClaimWishReceivedInPart, WishClaimWishRemoved:
+		return claim.State == WishClaimArchived && !claim.CountsAsGiven()
+	}
+	return false
+}
+
+// EndsWithNewClaim reports whether an archived claim is a question that its
+// people settle by claiming the wish again. One about a wish received in part
+// isn't: they may have given one, and be claiming another.
+func (claim WishClaim) EndsWithNewClaim() bool {
+	return claim.State == WishClaimArchived && claim.ArchiveReason != WishClaimWishReceivedInPart && !claim.CountsAsGiven()
 }
 
 // CountsAsGiven reports whether a claim is a gift its people have given: they
@@ -273,6 +322,8 @@ type WishClaimObject struct {
 	// list the viewer's claims (GET /claims) or change a plan; everywhere
 	// else it is left out.
 	Plan *WishClaimPlan `json:"plan,omitempty"`
+	// Since is WishClaim.Since, for working out which occasion it was for.
+	Since time.Time `json:"-"`
 }
 
 // WishClaimPlan is how the people on a claim plan the gift: how far they've
@@ -350,7 +401,8 @@ type ArchivedClaimObject struct {
 // about claims. CanChange is set for someone who may put it back or delete
 // it, and NeedsWishlist when every list it was on is gone, so putting it back
 // takes picking one. AddsToWish is set when the rest of the wish is still on
-// its lists, which putting this back adds to.
+// its lists, which putting this back adds to, and RestReceived when the rest was
+// received too, and stays so when this is put back.
 type ReceivedWishObject struct {
 	ID              uuid.UUID         `json:"id"`
 	Name            string            `json:"name"`
@@ -365,6 +417,7 @@ type ReceivedWishObject struct {
 	CanChange       bool              `json:"can_change"`
 	NeedsWishlist   bool              `json:"needs_wishlist"`
 	AddsToWish      bool              `json:"adds_to_wish"`
+	RestReceived    bool              `json:"rest_received"`
 	Currency        string            `json:"currency"`
 	CurrencyPadding bool              `json:"currency_padding"`
 	CurrencyLeft    bool              `json:"currency_left"`

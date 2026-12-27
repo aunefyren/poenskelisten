@@ -1430,6 +1430,23 @@ button.claim-plan-button:focus-visible {
   row-gap: 0.5em;
 }
 
+/* What the user answered about a gift, in the place of its card, with a way to
+   undo it. */
+.claim-answered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em 1em;
+  margin: 0 0.5em 1em;
+}
+
+.claim-answered .text-body {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The way between "Wishlists" and "Received gifts". */
 .received-link {
   display: block;

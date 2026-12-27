@@ -103,7 +103,7 @@ func registerWriteTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "still_want_wish",
-		Description: "Make a wish claimable again once an occasion is over, for something the user didn't get or wants again. Provide the wish_id (from list_wishes). The wish stays on its wishlists. Anyone who had claimed it loses their claim, so only use it when the user asks. This works the same whether or not anyone had claimed the wish, and never says which. Returns the wish.",
+		Description: "Make a wish claimable again once an occasion is over, for something the user didn't get or wants again. Provide the wish_id (from list_wishes). The wish stays on its wishlists. Anyone who had claimed it loses their claim, which can't be undone and may make two people buy it. So only use it when the user asks for exactly this, and before the occasion has been, or when the wishlist has no date, warn them and get a clear yes first. Never use it only to confirm that a wish is still wanted: it already is. This works the same whether or not anyone had claimed the wish, and never says which. Returns the wish.",
 	}, stillWantWish)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -250,16 +250,19 @@ func updateWish(ctx context.Context, _ *mcp.CallToolRequest, args updateWishArgs
 	// As in the web app, a quantity below what is claimed is accepted, and
 	// the claimers are told rather than the caller.
 	previousQuantity := wish.Quantity
-	if args.Quantity != nil {
+	save := database.UpdateWishInDB
+	changesQuantity := args.Quantity != nil && *args.Quantity != wish.Quantity
+	if changesQuantity {
 		wish.Quantity = *args.Quantity
+		save = database.UpdateWishAndQuantityInDB
 	}
 
-	updated, err := database.UpdateWishInDB(*wish)
+	updated, err := save(*wish)
 	if err != nil {
 		logger.Log.Error("Failed to update wish. Error: " + err.Error())
 		return nil, nil, errors.New("failed to save the wish")
 	}
-	if updated.Quantity < previousQuantity {
+	if changesQuantity && updated.Quantity < previousQuantity {
 		quantityLoweredNotifier(updated)
 	}
 	return jsonResult(newWishOut(updated)), nil, nil

@@ -26,14 +26,15 @@ import (
 // holds how many of each wish were received, 0 for all of them; the rest stay
 // wanted. database.ErrReceivedQuantity is returned for more than are wanted.
 //
-// The buyers of a wish still wanted are told by e-mail, and so are those of
-// one received before its occasion, who may be about to buy it. The web app
+// The buyers of a wish still wanted are told by e-mail, and so are those who
+// were buying one received for an occasion that hasn't been (see
+// claimsOnOccasion), as they may be about to buy it. The web app
 // and the MCP server's got_wish and still_want_wish all go through it;
 // checking that the caller may change the wishes is up to them.
 func EndWishClaims(got map[uuid.UUID]int, stillWant []uuid.UUID) error {
 	received := make([]database.ReceivedWish, 0, len(got))
-	// The wishes received early, with the lists they were on until now.
-	early := map[uuid.UUID]earlyWish{}
+	// The wishes received in full, with the lists they were on until now.
+	gone := map[uuid.UUID]receivedWish{}
 	for wishID, quantity := range got {
 		wish, err := database.GetWishByWishID(wishID)
 		if err != nil {
@@ -49,12 +50,15 @@ func EndWishClaims(got map[uuid.UUID]int, stillWant []uuid.UUID) error {
 		if err != nil {
 			return err
 		}
-		entry := database.ReceivedWish{WishID: wishID, Early: !slices.ContainsFunc(wishlists, wishlistExpired)}
+		entry := database.ReceivedWish{WishID: wishID}
 		if quantity > 0 && quantity < wanted {
 			entry.Quantity = quantity
 			entry.PartID = uuid.New()
-		} else if entry.Early {
-			early[wishID] = earlyWish{name: wish.Name, wishlists: wishlists}
+		} else {
+			if entry.OnOccasion, err = claimsOnOccasion(wishID, wishlists); err != nil {
+				return err
+			}
+			gone[wishID] = receivedWish{name: wish.Name, wishlists: wishlists}
 		}
 		received = append(received, entry)
 	}
@@ -78,7 +82,7 @@ func EndWishClaims(got map[uuid.UUID]int, stillWant []uuid.UUID) error {
 		copied = append(copied, entry.PartID)
 	}
 
-	buyers, err := database.ArchiveWishes(received, stillWant)
+	ended, err := database.ArchiveWishes(received, stillWant)
 	if err != nil {
 		dropImages()
 		return err
@@ -86,40 +90,68 @@ func EndWishClaims(got map[uuid.UUID]int, stillWant []uuid.UUID) error {
 	// In the background and whether or not anyone is told, so how long the
 	// answer takes says nothing about it.
 	if config.ConfigFile.SMTPEnabled {
-		wantedAgain := map[uuid.UUID][]uuid.UUID{}
-		for wishID, people := range buyers {
-			if _, isGot := got[wishID]; !isGot {
-				wantedAgain[wishID] = people
-			}
+		if len(ended.WantedAgain) > 0 {
+			go wishWantedAgainNotifier(ended.WantedAgain)
 		}
-		for _, entry := range received {
-			if entry.Quantity > 0 {
-				wantedAgain[entry.WishID] = buyers[entry.WishID]
-			}
-		}
-		if len(wantedAgain) > 0 {
-			go wishWantedAgainNotifier(wantedAgain)
-		}
-		if len(early) > 0 {
-			go wishReceivedEarlyNotifier(early, buyers)
+		if len(gone) > 0 {
+			go wishReceivedEarlyNotifier(gone, ended.ReceivedEarly)
 		}
 	}
 	return nil
 }
 
-// earlyWish is a wish received before its occasion, as its buyers knew it.
-type earlyWish struct {
+// claimsOnOccasion returns the live claims of a wish that were made for an
+// occasion that has been: of its wishlists that someone on the claim can see,
+// one has passed its date, the claim was made before that, and none is still
+// to come. What its people bought is then taken to be what was received.
+// Nothing says so of any other claim: a wish can be on last year's list and
+// on this year's, or be claimed on a list long after its date.
+func claimsOnOccasion(wishID uuid.UUID, wishlists []models.Wishlist) ([]uuid.UUID, error) {
+	if !slices.ContainsFunc(wishlists, wishlistExpired) {
+		return nil, nil
+	}
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil {
+		return nil, err
+	}
+	onOccasion := []uuid.UUID{}
+	for _, claim := range claims {
+		seen := []models.Wishlist{}
+		for _, wishlist := range wishlists {
+			for _, participant := range claim.Participants {
+				canView, err := userCanViewWishlist(participant.ID, wishlist.ID)
+				if err != nil {
+					return nil, err
+				} else if canView {
+					seen = append(seen, wishlist)
+					break
+				}
+			}
+		}
+		madeBefore := func(wishlist models.Wishlist) bool {
+			return wishlistExpired(wishlist) && claim.Since.Before(*wishlist.Date)
+		}
+		if wishOccasion(seen) == models.WishOccasionPast && slices.ContainsFunc(seen, madeBefore) {
+			onOccasion = append(onOccasion, claim.ID)
+		}
+	}
+	return onOccasion, nil
+}
+
+// receivedWish is a wish that was received, as its buyers knew it.
+type receivedWish struct {
 	name      string
 	wishlists []models.Wishlist
 }
 
-// wishWantedAgainNotifier, wishReceivedEarlyNotifier and
-// claimRestoredNotifier are called once a wish's claims have ended or come
+// wishWantedAgainNotifier, wishReceivedEarlyNotifier, claimRestoredNotifier
+// and claimResumedNotifier are called once a wish's claims have ended or come
 // back; tests replace them.
 var (
 	wishWantedAgainNotifier   = notifyWishWantedAgain
 	wishReceivedEarlyNotifier = notifyWishReceivedEarly
 	claimRestoredNotifier     = notifyClaimRestored
+	claimResumedNotifier      = notifyClaimResumed
 )
 
 // notifyWishWantedAgain e-mails the people who were on the claims of wishes
@@ -134,7 +166,7 @@ func notifyWishWantedAgain(buyers map[uuid.UUID][]uuid.UUID) {
 // wishes received before their occasion, so they don't buy them too. Nobody
 // is told when a wish is received on its occasion: the e-mail would only make
 // them wonder whether theirs arrived.
-func notifyWishReceivedEarly(wishes map[uuid.UUID]earlyWish, buyers map[uuid.UUID][]uuid.UUID) {
+func notifyWishReceivedEarly(wishes map[uuid.UUID]receivedWish, buyers map[uuid.UUID][]uuid.UUID) {
 	for wishID, wish := range wishes {
 		sendToWishBuyers(wish.name, wish.wishlists, buyers[wishID], utilities.SendSMTPWishReceivedEarly)
 	}
@@ -144,6 +176,12 @@ func notifyWishReceivedEarly(wishes map[uuid.UUID]earlyWish, buyers map[uuid.UUI
 // was marked as received by mistake.
 func notifyClaimRestored(wishID uuid.UUID, people []uuid.UUID) {
 	notifyWishBuyers(wishID, people, utilities.SendSMTPWishClaimRestored)
+}
+
+// notifyClaimResumed e-mails the others on a shared claim that is live again,
+// as one of them is still giving the gift.
+func notifyClaimResumed(wishID uuid.UUID, people []uuid.UUID) {
+	notifyWishBuyers(wishID, people, utilities.SendSMTPWishClaimResumed)
 }
 
 // notifyWishBuyers is sendToWishBuyers for a wish on its lists.
@@ -458,7 +496,7 @@ func receivedWishObject(userID uuid.UUID, wish models.Wish) (models.ReceivedWish
 	if err != nil {
 		return models.ReceivedWishObject{}, err
 	}
-	rest, err := restOfReceivedWish(wish)
+	rest, _, err := restOfReceivedWish(wish)
 	if err != nil {
 		return models.ReceivedWishObject{}, err
 	}
@@ -481,7 +519,8 @@ func receivedWishObject(userID uuid.UUID, wish models.Wish) (models.ReceivedWish
 		Wishlists:       []models.WishlistMinimal{},
 		CanChange:       canChange,
 		NeedsWishlist:   len(wishlists) == 0 && rest == nil,
-		AddsToWish:      rest != nil,
+		AddsToWish:      rest != nil && rest.Enabled,
+		RestReceived:    rest != nil && !rest.Enabled,
 		Currency:        config.ConfigFile.PoenskelistenCurrency,
 		CurrencyPadding: config.ConfigFile.PoenskelistenCurrencyPad,
 		CurrencyLeft:    config.ConfigFile.PoenskelistenCurrencyLeft,
@@ -497,21 +536,35 @@ func receivedWishObject(userID uuid.UUID, wish models.Wish) (models.ReceivedWish
 	return object, nil
 }
 
-// restOfReceivedWish returns the wish a received one was only some of, while
-// that is on a list, or nil.
-func restOfReceivedWish(wish models.Wish) (*models.Wish, error) {
+// restOfReceivedWish returns the wish a received one was only some of and the
+// live wishlists it is on, or was on when it was received itself. It returns
+// nil when that wish, or every one of its lists, was deleted.
+func restOfReceivedWish(wish models.Wish) (*models.Wish, []models.Wishlist, error) {
 	if wish.ReceivedFromID == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rest, err := database.GetWishByWishID(*wish.ReceivedFromID)
-	if err != nil || rest == nil {
-		return nil, err
+	if err != nil {
+		return nil, nil, err
 	}
-	wishlists, err := database.GetWishlistsByWishID(rest.ID)
+	var wishlists []models.Wishlist
+	if rest != nil {
+		wishlists, err = database.GetWishlistsByWishID(rest.ID)
+	} else {
+		var received models.Wish
+		received, err = database.GetReceivedWish(*wish.ReceivedFromID)
+		if errors.Is(err, database.ErrReceivedWishNotFound) {
+			return nil, nil, nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		rest = &received
+		wishlists, err = database.GetWishlistsOfReceivedWish(rest.ID)
+	}
 	if err != nil || len(wishlists) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
-	return rest, nil
+	return rest, wishlists, nil
 }
 
 // personName returns a user's ID and name, or "Hidden User" for someone whose
@@ -564,7 +617,8 @@ func loadChangeableReceivedWish(context *gin.Context) (userID uuid.UUID, wish mo
 
 // PutBackWish puts a received wish back on its wishlists
 // (POST /wishes/:id/put-back), or adds it to the rest of the wish it was some
-// of. A name another wish has taken since is refused.
+// of (see returnReceivedPart). A name another wish has taken since is
+// refused.
 func PutBackWish(context *gin.Context) {
 	var request models.PutBackWishRequest
 	if !bindJSON(context, &request) {
@@ -575,14 +629,14 @@ func PutBackWish(context *gin.Context) {
 		return
 	}
 
-	rest, err := restOfReceivedWish(wish)
+	rest, restWishlists, err := restOfReceivedWish(wish)
 	if err != nil {
 		logger.Log.Error("Failed to get the rest of a received wish. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wish."})
 		context.Abort()
 		return
 	} else if rest != nil {
-		returnReceivedPart(context, userID, wish, *rest)
+		returnReceivedPart(context, userID, wish, *rest, restWishlists)
 		return
 	}
 
@@ -610,21 +664,11 @@ func PutBackWish(context *gin.Context) {
 		wishlists = []models.Wishlist{{GormModel: models.GormModel{ID: *newWishlistID}}}
 	}
 
-	for _, wishlist := range wishlists {
-		unique, err := database.VerifyUniqueWishNameInWishlistExcludingWish(wish.Name, wishlist.ID, wish.ID)
-		if err != nil {
-			logger.Log.Error("Failed to verify wish name. Error: " + err.Error())
-			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wish name."})
-			context.Abort()
-			return
-		} else if !unique {
-			context.JSON(http.StatusBadRequest, gin.H{"error": nameTakenMessage(context, userID, wishlist.ID)})
-			context.Abort()
-			return
-		}
+	if !requireNameFree(context, userID, wish, wishlists) {
+		return
 	}
 
-	restored, err := database.PutBackWish(wish.ID, request.Undo, newWishlistID)
+	tell, err := database.PutBackWish(wish.ID, request.Undo, newWishlistID)
 	if errors.Is(err, database.ErrReceivedWishNotFound) || errors.Is(err, database.ErrWishAlreadyOnWishlist) {
 		// Someone else put it back just now.
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wish."})
@@ -638,11 +682,34 @@ func PutBackWish(context *gin.Context) {
 	}
 	// Those on a restored claim may have lost sight of the wish meanwhile.
 	releaseLostClaims(wish.ID)
-	if config.ConfigFile.SMTPEnabled && request.Undo {
-		go claimRestoredNotifier(wish.ID, restored)
+	if config.ConfigFile.SMTPEnabled {
+		if request.Undo {
+			go claimRestoredNotifier(wish.ID, tell)
+		} else {
+			go wishWantedAgainNotifier(map[uuid.UUID][]uuid.UUID{wish.ID: tell})
+		}
 	}
 
 	context.JSON(http.StatusOK, gin.H{"message": "The wish is back on your wishlist.", "wishlist_id": wishlists[0].ID})
+}
+
+// requireNameFree checks that no other wish has taken the name of one about to
+// be back on wishlists. Otherwise it answers the request and returns false.
+func requireNameFree(context *gin.Context, userID uuid.UUID, wish models.Wish, wishlists []models.Wishlist) bool {
+	for _, wishlist := range wishlists {
+		unique, err := database.VerifyUniqueWishNameInWishlistExcludingWish(wish.Name, wishlist.ID, wish.ID)
+		if err != nil {
+			logger.Log.Error("Failed to verify wish name. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wish name."})
+			context.Abort()
+			return false
+		} else if !unique {
+			context.JSON(http.StatusBadRequest, gin.H{"error": nameTakenMessage(context, userID, wishlist.ID)})
+			context.Abort()
+			return false
+		}
+	}
+	return true
 }
 
 // nameTakenMessage says which wishlist has another wish by the name of one to
@@ -660,14 +727,26 @@ func nameTakenMessage(context *gin.Context, userID uuid.UUID, wishlistID uuid.UU
 	return i18n.N("There is already a wish with that name in that wishlist.")
 }
 
-// returnReceivedPart puts back a received wish that is some of rest, which is
-// still on its lists, by wanting that many more of rest.
-func returnReceivedPart(context *gin.Context, userID uuid.UUID, part models.Wish, rest models.Wish) {
-	wishlists, ok := wishlistsOfChangeableWish(context, userID, rest.ID)
-	if !ok {
+// returnReceivedPart puts back a received wish that is some of rest, by
+// wanting that many more of rest. When rest was received too, it is back on
+// wishlists for that many alone; see database.ReturnReceivedPart. Either way
+// one wish stands for them all, so its name never clashes with a part's.
+func returnReceivedPart(context *gin.Context, userID uuid.UUID, part models.Wish, rest models.Wish, wishlists []models.Wishlist) {
+	editsAll, _, err := wishEditRights(userID, wishlists)
+	if err != nil {
+		logger.Log.Error("Failed to verify wishlist access. Error: " + err.Error())
+		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist access."})
+		context.Abort()
+		return
+	} else if !editsAll {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "This wish is also on wishlists you can't change."})
+		context.Abort()
 		return
 	}
-	err := database.ReturnReceivedPart(part.ID, rest.ID, MaxWishQuantity)
+	if !rest.Enabled && !requireNameFree(context, userID, rest, wishlists) {
+		return
+	}
+	tell, err := database.ReturnReceivedPart(part.ID, rest.ID, MaxWishQuantity)
 	if errors.Is(err, database.ErrReceivedWishNotFound) || errors.Is(err, database.ErrWishNotFound) {
 		// Someone else changed one of them just now.
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wish."})
@@ -679,7 +758,11 @@ func returnReceivedPart(context *gin.Context, userID uuid.UUID, part models.Wish
 		context.Abort()
 		return
 	}
-	cleanUpAfterReceivedWish(part.ID)
+	if rest.Enabled {
+		cleanUpAfterReceivedWish(part.ID)
+	} else if config.ConfigFile.SMTPEnabled {
+		go wishWantedAgainNotifier(map[uuid.UUID][]uuid.UUID{rest.ID: tell})
+	}
 	context.JSON(http.StatusOK, gin.H{"message": "The wish is back on your wishlist.", "wishlist_id": wishlists[0].ID})
 }
 
@@ -724,8 +807,7 @@ func DeleteReceivedWish(context *gin.Context) {
 
 // GetGivenGifts lists the caller's archived claims (GET /claims/given),
 // latest first: the gifts they gave, and those only they can say about (see
-// models.WishClaim.CountsAsGiven). Nothing is asked about a wish still wanted
-// that they have claimed again since.
+// models.WishClaim.CountsAsGiven).
 func GetGivenGifts(context *gin.Context) {
 	userID, ok := callerID(context)
 	if !ok {
@@ -753,15 +835,6 @@ func GetGivenGifts(context *gin.Context) {
 		claimObject, found := claimObjects[claim.ID]
 		if !found {
 			continue
-		}
-		if claim.ArchiveReason == models.WishClaimWishWantedAgain && !claim.CountsAsGiven() {
-			live, err := database.GetLiveClaimOfUser(claim.WishID, userID)
-			if err != nil {
-				fail(err)
-				return
-			} else if live != nil {
-				continue
-			}
 		}
 		object, err := archivedClaimObject(userID, claim, claimObject)
 		if err != nil {
@@ -848,7 +921,7 @@ func archivedClaimObject(userID uuid.UUID, claim models.WishClaim, claimObject m
 	// Only a wish still wanted, on a list the user sees, can be claimed again,
 	// and not by someone who has come to manage it: they mustn't learn from
 	// this whether others have claimed it.
-	if claim.ArchiveReason != models.WishClaimWishWantedAgain {
+	if !claim.CanResume() {
 		return object, nil
 	}
 	manages, err := database.UserManagesAnyWishlistOfWish(userID, claim.WishID)
@@ -873,13 +946,15 @@ func archivedClaimObject(userID uuid.UUID, claim models.WishClaim, claimObject m
 		Date:    wishlist.Date,
 		Expires: wishlist.Expires == nil || *wishlist.Expires,
 	}
-	if !claim.CountsAsGiven() {
-		left, err := database.UnclaimedUnitsOfWish(claim.WishID)
-		if err != nil {
-			return models.ArchivedClaimObject{}, err
-		}
-		object.CanRestore = left > 0
+	left, err := database.UnclaimedUnitsOfWish(claim.WishID)
+	if err != nil {
+		return models.ArchivedClaimObject{}, err
 	}
+	live, err := database.GetLiveClaimOfUser(claim.WishID, userID)
+	if err != nil {
+		return models.ArchivedClaimObject{}, err
+	}
+	object.CanRestore = left > 0 && live == nil
 	return object, nil
 }
 
@@ -887,7 +962,7 @@ func archivedClaimObject(userID uuid.UUID, claim models.WishClaim, claimObject m
 // body's "claim_id", live again with its plan
 // (POST /wishes/:id/claim/restore), for a gift they are still giving. The
 // caller must be able to claim the wish, so every check RegisterWishClaim
-// makes applies.
+// makes applies. Anyone buying it with them is told by e-mail.
 func RestoreWishClaim(context *gin.Context) {
 	userID, wishID, request, wishlistObject, ok := checkClaimRequest(context)
 	if !ok {
@@ -898,7 +973,7 @@ func RestoreWishClaim(context *gin.Context) {
 		return
 	}
 
-	err := database.RestoreWishClaim(wishID, *request.ClaimID, userID)
+	others, err := database.RestoreWishClaim(wishID, *request.ClaimID, userID)
 	if errors.Is(err, database.ErrAlreadyOnWishClaim) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "You have already claimed this wish."})
 		context.Abort()
@@ -919,6 +994,17 @@ func RestoreWishClaim(context *gin.Context) {
 	}
 	// Those buying it with the caller may have lost sight of the wish.
 	releaseLostClaims(wishID)
+	if config.ConfigFile.SMTPEnabled && len(others) > 0 {
+		back := []uuid.UUID{}
+		for _, personID := range others {
+			if live, err := database.GetLiveClaimOfUser(wishID, personID); err != nil {
+				logger.Log.Error("Failed to check who is back on a claim. Error: " + err.Error())
+			} else if live != nil && live.ID == *request.ClaimID {
+				back = append(back, personID)
+			}
+		}
+		go claimResumedNotifier(wishID, back)
+	}
 
 	respondToClaimChange(context, http.StatusOK, i18n.N("The gift is back among your claims."), request, wishlistObject.ID, userID)
 }
@@ -935,6 +1021,13 @@ func RemoveGivenGift(context *gin.Context) {
 	answerForArchivedClaim(context, database.DismissArchivedClaim, i18n.N("Gift removed."))
 }
 
+// UndoGiftAnswer takes back the caller's last answer about one of their
+// archived claims, ConfirmGivenGift or RemoveGivenGift
+// (POST /claims/:id/undo-answer).
+func UndoGiftAnswer(context *gin.Context) {
+	answerForArchivedClaim(context, database.UndoArchivedClaimAnswer, i18n.N("Your answer was undone."))
+}
+
 func answerForArchivedClaim(context *gin.Context, change func(claimID uuid.UUID, userID uuid.UUID) error, message string) {
 	userID, ok := callerID(context)
 	if !ok {
@@ -944,7 +1037,11 @@ func answerForArchivedClaim(context *gin.Context, change func(claimID uuid.UUID,
 	if !ok {
 		return
 	}
-	if err := change(claimID, userID); errors.Is(err, database.ErrArchivedClaimNotFound) {
+	if err := change(claimID, userID); errors.Is(err, database.ErrAlreadyOnWishClaim) {
+		context.JSON(http.StatusBadRequest, gin.H{"error": "You have already claimed this wish."})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrArchivedClaimNotFound) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find that gift. Reload the page and try again."})
 		context.Abort()
 		return

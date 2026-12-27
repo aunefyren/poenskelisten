@@ -445,8 +445,14 @@ Keep state transitions at 0.3s or less, and disable new animations under
   want it**. A wish they got is on their **Received gifts** page, from where it
   can be **put back**; the buyer sees it among their **given gifts**. A buyer
   who is asked answers **I gave this**, **Still giving it** or **I didn't give
-  it**. Only say a gift was given when its buyer said so, or had bought it and
-  the occasion has passed.
+  it**. Only say a gift was given when its buyer said so, or had bought it for
+  an occasion that has passed.
+- Offer **Still want it** only when no wishlist the wish is on has its date to
+  come: it ends any claim, and someone may be about to give the gift. Without
+  a date, say what it does and `confirm()` it.
+- An answer about a gift takes one tap, and shows what was answered in the
+  place of the card with an **Undo** button (`.claim-answered`) that gets the
+  focus. Prefer this to a `confirm()` where the answer can be taken back.
 - **Never hint to whoever manages a wish that it was, or wasn't, claimed.**
   Offer the same actions with the same words on every wish, and give the same
   answer. Where a claim has to be mentioned, say "in case someone had claimed

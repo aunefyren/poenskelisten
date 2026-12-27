@@ -913,7 +913,7 @@ func TestUpdateWishClaimPlanRefusesToAddWhoCant(t *testing.T) {
 	silenceAddedMail(t)
 	owner, claimant, wishlist, wish := claimSetup(t)
 	wish.Quantity = 2
-	if _, err := database.UpdateWishInDB(wish); err != nil {
+	if _, err := database.UpdateWishAndQuantityInDB(wish); err != nil {
 		t.Fatalf("failed to raise the quantity: %v", err)
 	}
 	buyer := secondClaimant(t, wishlist)
@@ -962,7 +962,7 @@ func TestClaimAddingClosesWhileHiddenClaimersBuy(t *testing.T) {
 	silenceAddedMail(t)
 	_, claimant, wishlist, wish := claimSetup(t)
 	wish.Quantity = 2
-	if _, err := database.UpdateWishInDB(wish); err != nil {
+	if _, err := database.UpdateWishAndQuantityInDB(wish); err != nil {
 		t.Fatalf("failed to raise the quantity: %v", err)
 	}
 	wishlist.HideClaimers = boolPtr(true)

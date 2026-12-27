@@ -54,9 +54,9 @@ func TestArchiveWishesReceived(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	buyers, err := ArchiveWishes(gotAll(wish.ID), nil)
-	if err != nil || len(buyers[wish.ID]) != 2 {
-		t.Fatalf("ArchiveWishes = (%v, %v), want both buyers", buyers, err)
+	ended, err := ArchiveWishes(gotAll(wish.ID), nil)
+	if err != nil || len(ended.ReceivedEarly[wish.ID])+len(ended.WantedAgain[wish.ID]) != 0 {
+		t.Fatalf("ArchiveWishes = (%v, %v), want nobody told about a wish received on its occasion", ended, err)
 	}
 	if found, err := GetWishByWishID(wish.ID); err != nil || found != nil {
 		t.Errorf("GetWishByWishID = (%v, %v), want the wish off every list", found, err)
@@ -96,12 +96,12 @@ func TestArchiveWishesWantedAgain(t *testing.T) {
 	wish, organizer, partner, claimID := sharedClaimSetup(t)
 	unclaimed := createWishForOwner(t, wish.WishlistID, wish.OwnerID, "Wool socks")
 
-	buyers, err := ArchiveWishes(nil, []uuid.UUID{wish.ID, unclaimed.ID})
+	ended, err := ArchiveWishes(nil, []uuid.UUID{wish.ID, unclaimed.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := buyers[wish.ID]; len(got) != 2 || got[0] != organizer.ID || got[1] != partner.ID || len(buyers[unclaimed.ID]) != 0 {
-		t.Errorf("buyers = %v, want both people on the claim and nobody for the other wish", buyers)
+	if got := ended.WantedAgain[wish.ID]; len(got) != 2 || got[0] != organizer.ID || got[1] != partner.ID || len(ended.WantedAgain[unclaimed.ID]) != 0 {
+		t.Errorf("buyers = %v, want both people on the claim and nobody for the other wish", ended)
 	}
 	if claim := claimState(t, claimID); claim.State != models.WishClaimArchived || claim.ArchiveReason != models.WishClaimWishWantedAgain {
 		t.Errorf("claim = %+v, want archived as wanted again", claim)
@@ -239,7 +239,9 @@ func TestDismissArchivedClaim(t *testing.T) {
 func gotAll(wishIDs ...uuid.UUID) []ReceivedWish {
 	got := []ReceivedWish{}
 	for _, wishID := range wishIDs {
-		got = append(got, ReceivedWish{WishID: wishID})
+		var claims []uuid.UUID
+		_ = Instance.Model(&models.WishClaim{}).Where("wish_id = ? AND state = ?", wishID, models.WishClaimActive).Pluck("id", &claims).Error
+		got = append(got, ReceivedWish{WishID: wishID, OnOccasion: claims})
 	}
 	return got
 }
@@ -265,7 +267,11 @@ func TestPutBackWishSaysWhomToTell(t *testing.T) {
 			if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: &c.progress}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Early: c.early}}, nil); err != nil {
+			got := gotAll(wish.ID)
+			if c.early {
+				got[0].OnOccasion = nil
+			}
+			if _, err := ArchiveWishes(got, nil); err != nil {
 				t.Fatal(err)
 			}
 			if c.dismiss {
@@ -283,7 +289,7 @@ func TestPutBackWishSaysWhomToTell(t *testing.T) {
 func TestRestoreWishClaim(t *testing.T) {
 	setupTestDB(t)
 	wish, organizer, partner, claimID := sharedClaimSetup(t)
-	if err := RestoreWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrArchivedClaimNotFound) {
+	if _, err := RestoreWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrArchivedClaimNotFound) {
 		t.Errorf("restoring a live claim = %v, want ErrArchivedClaimNotFound", err)
 	}
 	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: stringPtr(models.WishClaimBought), Contribution: floatPtr(80)}); err != nil {
@@ -296,7 +302,7 @@ func TestRestoreWishClaim(t *testing.T) {
 		}
 	}
 	again()
-	if err := RestoreWishClaim(wish.ID, claimID, createTestUser(t).ID); !errors.Is(err, ErrArchivedClaimNotFound) {
+	if _, err := RestoreWishClaim(wish.ID, claimID, createTestUser(t).ID); !errors.Is(err, ErrArchivedClaimNotFound) {
 		t.Errorf("restoring someone else's claim = %v, want ErrArchivedClaimNotFound", err)
 	}
 	// Someone else has every unit now.
@@ -304,7 +310,7 @@ func TestRestoreWishClaim(t *testing.T) {
 	if err := claimWish(wish.ID, other.ID, wish.Quantity); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrWishAlreadyClaimed) {
+	if _, err := RestoreWishClaim(wish.ID, claimID, organizer.ID); !errors.Is(err, ErrWishAlreadyClaimed) {
 		t.Errorf("restoring with none left = %v, want ErrWishAlreadyClaimed", err)
 	}
 	if err := LeaveWishClaim(wish.ID, other.ID); err != nil {
@@ -315,8 +321,8 @@ func TestRestoreWishClaim(t *testing.T) {
 	if err := DismissArchivedClaim(claimID, organizer.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreWishClaim(wish.ID, claimID, partner.ID); err != nil {
-		t.Fatal(err)
+	if others, err := RestoreWishClaim(wish.ID, claimID, partner.ID); err != nil || len(others) != 0 {
+		t.Fatalf("RestoreWishClaim = (%v, %v), want the partner alone", others, err)
 	}
 	claim := claimState(t, claimID)
 	if claim.State != models.WishClaimActive || !claim.Enabled || claim.UserID != partner.ID || claim.Progress != models.WishClaimBought || claim.ArchivedAt != nil {
@@ -330,16 +336,19 @@ func TestRestoreWishClaim(t *testing.T) {
 	if err := claimWish(wish.ID, partner.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
+	if _, err := RestoreWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrAlreadyOnWishClaim) {
 		t.Errorf("restoring while on a live claim = %v, want ErrAlreadyOnWishClaim", err)
 	}
 	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := UndoArchivedClaimAnswer(claimID, partner.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := ConfirmClaimGiven(claimID, partner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrArchivedClaimNotFound) {
+	if _, err := RestoreWishClaim(wish.ID, claimID, partner.ID); !errors.Is(err, ErrArchivedClaimNotFound) {
 		t.Errorf("restoring a gift already given = %v, want ErrArchivedClaimNotFound", err)
 	}
 }
@@ -374,7 +383,7 @@ func TestRestoreWishClaimUnits(t *testing.T) {
 	var wait sync.WaitGroup
 	for i := range users {
 		wait.Add(1)
-		go func() { defer wait.Done(); errs[i] = RestoreWishClaim(wish.ID, claims[i], users[i].ID) }()
+		go func() { defer wait.Done(); _, errs[i] = RestoreWishClaim(wish.ID, claims[i], users[i].ID) }()
 	}
 	wait.Wait()
 	if (errs[0] == nil) == (errs[1] == nil) {
@@ -405,9 +414,9 @@ func TestReceivedPart(t *testing.T) {
 	}
 
 	partID := uuid.New()
-	buyers, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Early: true, Quantity: 1, PartID: partID}}, nil)
-	if err != nil || len(buyers[wish.ID]) != 2 {
-		t.Fatalf("ArchiveWishes = (%v, %v), want both buyers", buyers, err)
+	ended, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Quantity: 1, PartID: partID}}, nil)
+	if err != nil || len(ended.WantedAgain[wish.ID]) != 2 {
+		t.Fatalf("ArchiveWishes = (%v, %v), want both buyers told", ended, err)
 	}
 	if rest, _ := GetWishByWishID(wish.ID); rest == nil || rest.Quantity != 2 {
 		t.Errorf("the rest = %+v, want 2 still wanted", rest)
@@ -419,14 +428,14 @@ func TestReceivedPart(t *testing.T) {
 	if wishlists, err := GetWishlistsOfReceivedWish(partID); err != nil || len(wishlists) != 1 || wishlists[0].ID != wish.WishlistID {
 		t.Errorf("lists of the part = (%v, %v), want the wish's", wishlists, err)
 	}
-	if claim := claimState(t, claimID); claim.ArchiveReason != models.WishClaimWishWantedAgain {
-		t.Errorf("claim = %+v, want archived as wanted again", claim)
+	if claim := claimState(t, claimID); claim.ArchiveReason != models.WishClaimWishReceivedInPart {
+		t.Errorf("claim = %+v, want archived as received in part", claim)
 	}
 
-	if err := ReturnReceivedPart(partID, uuid.New(), 99); !errors.Is(err, ErrWishNotFound) {
+	if _, err := ReturnReceivedPart(partID, uuid.New(), 99); !errors.Is(err, ErrWishNotFound) {
 		t.Errorf("returning it to an unknown wish = %v, want ErrWishNotFound", err)
 	}
-	if err := ReturnReceivedPart(partID, wish.ID, 99); err != nil {
+	if _, err := ReturnReceivedPart(partID, wish.ID, 99); err != nil {
 		t.Fatal(err)
 	}
 	if whole, _ := GetWishByWishID(wish.ID); whole == nil || whole.Quantity != 3 {
@@ -435,7 +444,7 @@ func TestReceivedPart(t *testing.T) {
 	if _, err := GetReceivedWish(partID); !errors.Is(err, ErrReceivedWishNotFound) {
 		t.Errorf("the part = %v, want it gone", err)
 	}
-	if err := ReturnReceivedPart(partID, wish.ID, 99); !errors.Is(err, ErrReceivedWishNotFound) {
+	if _, err := ReturnReceivedPart(partID, wish.ID, 99); !errors.Is(err, ErrReceivedWishNotFound) {
 		t.Errorf("returning it twice = %v, want ErrReceivedWishNotFound", err)
 	}
 }
@@ -555,8 +564,8 @@ func TestReceivedFailsOnDatabaseErrors(t *testing.T) {
 	runClosedDBCases(t, map[string]func() error{
 		"ArchiveWishes":              func() error { _, err := ArchiveWishes(gotAll(id), nil); return err },
 		"PutBackWish":                func() error { _, err := PutBackWish(id, true, nil); return err },
-		"RestoreWishClaim":           func() error { return RestoreWishClaim(id, id, id) },
-		"ReturnReceivedPart":         func() error { return ReturnReceivedPart(id, id, 99) },
+		"RestoreWishClaim":           func() error { _, err := RestoreWishClaim(id, id, id); return err },
+		"ReturnReceivedPart":         func() error { _, err := ReturnReceivedPart(id, id, 99); return err },
 		"ArchiveClaimOfRemovedWish":  func() error { _, err := ArchiveClaimOfRemovedWish(id, id, []uuid.UUID{id}); return err },
 		"DismissArchivedClaim":       func() error { return DismissArchivedClaim(id, id) },
 		"leaveArchivedClaims":        func() error { return leaveArchivedClaims(id) },
@@ -568,5 +577,275 @@ func TestReceivedFailsOnDatabaseErrors(t *testing.T) {
 		"GetWishClaimObjects":        func() error { _, err := GetWishClaimObjects([]models.WishClaim{{}}); return err },
 		"GetOwnerIDOfWish":           func() error { _, err := GetOwnerIDOfWish(id); return err },
 		"ConfirmClaimGiven":          func() error { return ConfirmClaimGiven(id, id) },
+		"UndoArchivedClaimAnswer":    func() error { return UndoArchivedClaimAnswer(id, id) },
 	})
+}
+
+// archivedReasons are the reasons of the archived claims still on a user's
+// page, latest first.
+func archivedReasons(t *testing.T, userID uuid.UUID) []string {
+	t.Helper()
+	claims, err := GetArchivedClaimsOfUser(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := []string{}
+	for _, claim := range claims {
+		reasons = append(reasons, claim.ArchiveReason+" "+claim.Progress)
+	}
+	return reasons
+}
+
+// Being on a live claim of the wish again settles the older questions about
+// it, but not gifts given, nor a wish received in part.
+func TestNewClaimSettlesOldQuestions(t *testing.T) {
+	ways := map[string]func(t *testing.T, wishID, oldClaim, userID uuid.UUID) error{
+		"claiming": func(_ *testing.T, wishID, _, userID uuid.UUID) error { return claimWish(wishID, userID, 1) },
+		"joining": func(t *testing.T, wishID, _, userID uuid.UUID) error {
+			other, open := createTestUser(t), true
+			if err := claimWish(wishID, other.ID, 1); err != nil {
+				return err
+			}
+			if err := UpdateWishClaim(wishID, other.ID, nil, &open); err != nil {
+				return err
+			}
+			return JoinWishClaim(wishID, liveClaimOf(t, wishID, other.ID), userID, nil)
+		},
+	}
+	for name, claimAgain := range ways {
+		for _, c := range []struct {
+			progress string
+			part     bool
+			left     int
+		}{{models.WishClaimPlanned, false, 0}, {models.WishClaimBought, false, 0}, {models.WishClaimGiven, false, 1}, {models.WishClaimBought, true, 1}} {
+			t.Run(name+" "+c.progress, func(t *testing.T) {
+				setupTestDB(t)
+				wish, organizer, partner, claimID := sharedClaimSetup(t)
+				if err := Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 3).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: &c.progress}); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if c.part {
+					_, err = ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Quantity: 1, PartID: uuid.New()}}, nil)
+				} else {
+					_, err = ArchiveWishes(nil, []uuid.UUID{wish.ID})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := claimAgain(t, wish.ID, claimID, organizer.ID); err != nil {
+					t.Fatal(err)
+				}
+				if left := archivedReasons(t, organizer.ID); len(left) != c.left {
+					t.Errorf("left on the page = %v, want %d", left, c.left)
+				}
+				if left := archivedReasons(t, partner.ID); len(left) != 1 {
+					t.Errorf("left to the partner = %v, want their question", left)
+				}
+			})
+		}
+	}
+}
+
+// Resuming a claim brings back everyone on it, says who else, dates it anew
+// and settles their other questions about the wish.
+func TestResumedClaim(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, first := sharedClaimSetup(t)
+	again := func() {
+		t.Helper()
+		if _, err := ArchiveWishes(nil, []uuid.UUID{wish.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again()
+	if err := claimWish(wish.ID, organizer.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	second := liveClaimOf(t, wish.ID, organizer.ID)
+	again()
+	if left := archivedReasons(t, organizer.ID); len(left) != 1 {
+		t.Fatalf("asked = %v, want the last claim alone", left)
+	}
+	before := claimState(t, first).Since()
+	if others, err := RestoreWishClaim(wish.ID, first, partner.ID); err != nil || len(others) != 0 {
+		t.Fatalf("RestoreWishClaim = (%v, %v), want nobody else: the organizer moved on", others, err)
+	}
+	if claim := claimState(t, first); !claim.Since().After(before) {
+		t.Errorf("since = %v, want after %v", claim.Since(), before)
+	}
+	if err := LeaveWishClaim(wish.ID, partner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if others, err := RestoreWishClaim(wish.ID, second, organizer.ID); err != nil || len(others) != 0 {
+		t.Fatalf("RestoreWishClaim = (%v, %v)", others, err)
+	}
+
+	setupTestDB(t)
+	wish, organizer, partner, first = sharedClaimSetup(t)
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: stringPtr(models.WishClaimBought)}); err != nil {
+		t.Fatal(err)
+	}
+	if archived, err := ArchiveClaimOfRemovedWish(wish.ID, first, []uuid.UUID{organizer.ID, partner.ID}); err != nil || !archived {
+		t.Fatalf("ArchiveClaimOfRemovedWish = (%v, %v)", archived, err)
+	}
+	if others, err := RestoreWishClaim(wish.ID, first, organizer.ID); err != nil || len(others) != 1 || others[0] != partner.ID {
+		t.Errorf("resuming the claim of a wish back in sight = (%v, %v), want the partner back too", others, err)
+	}
+}
+
+// Wanting another gives those whose claims ended with the last receipt the
+// answers of a wish still wanted.
+func TestPutBackWishReopensClaims(t *testing.T) {
+	cases := []struct {
+		progress   string
+		onOccasion bool
+		confirm    bool
+		reason     string
+		tell       int
+	}{
+		{models.WishClaimBought, false, false, models.WishClaimWishWantedAgain, 2},
+		{models.WishClaimPlanned, false, false, models.WishClaimWishWantedAgain, 2},
+		{models.WishClaimPlanned, true, false, models.WishClaimWishWantedAgain, 2},
+		{models.WishClaimBought, true, false, models.WishClaimWishReceived, 0},
+		{models.WishClaimBought, false, true, models.WishClaimWishWantedAgain, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.progress, func(t *testing.T) {
+			setupTestDB(t)
+			wish, organizer, _, claimID := sharedClaimSetup(t)
+			if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: &c.progress}); err != nil {
+				t.Fatal(err)
+			}
+			got := gotAll(wish.ID)
+			if !c.onOccasion {
+				got[0].OnOccasion = nil
+			}
+			if _, err := ArchiveWishes(got, nil); err != nil {
+				t.Fatal(err)
+			}
+			if c.confirm {
+				if err := ConfirmClaimGiven(claimID, organizer.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tell, err := PutBackWish(wish.ID, false, nil)
+			if err != nil || len(tell) != c.tell {
+				t.Errorf("PutBackWish = (%v, %v), want %d to tell", tell, err, c.tell)
+			}
+			if claim := claimState(t, claimID); claim.ArchiveReason != c.reason || claim.State != models.WishClaimArchived {
+				t.Errorf("claim = %s %s, want archived as %s", claim.State, claim.ArchiveReason, c.reason)
+			}
+		})
+	}
+}
+
+func TestUndoArchivedClaimAnswer(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, partner, claimID := sharedClaimSetup(t)
+	undo := func(userID uuid.UUID, want error) {
+		t.Helper()
+		if err := UndoArchivedClaimAnswer(claimID, userID); !errors.Is(err, want) {
+			t.Errorf("undo = %v, want %v", err, want)
+		}
+	}
+	undo(organizer.ID, ErrArchivedClaimNotFound)
+	if err := UpdateWishClaimPlan(wish.ID, organizer.ID, WishClaimPlanChange{Progress: stringPtr(models.WishClaimBought)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ArchiveWishes(nil, []uuid.UUID{wish.ID}); err != nil {
+		t.Fatal(err)
+	}
+	undo(organizer.ID, ErrArchivedClaimNotFound)
+	undo(createTestUser(t).ID, ErrArchivedClaimNotFound)
+
+	// Given twice, and then taken off the page: undone in turn.
+	for i := 0; i < 2; i++ {
+		if err := ConfirmClaimGiven(claimID, organizer.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := DismissArchivedClaim(claimID, organizer.ID); err != nil {
+		t.Fatal(err)
+	}
+	undo(organizer.ID, nil)
+	if left := archivedReasons(t, organizer.ID); len(left) != 1 || left[0] != "wanted_again given" {
+		t.Errorf("after undoing the removal = %v, want the given gift", left)
+	}
+	undo(organizer.ID, nil)
+	for _, user := range []uuid.UUID{organizer.ID, partner.ID} {
+		if left := archivedReasons(t, user); len(left) != 1 || left[0] != "wanted_again bought" {
+			t.Errorf("after undoing the answer = %v, want the question back", left)
+		}
+	}
+	undo(organizer.ID, ErrArchivedClaimNotFound)
+
+	// Claiming the wish again answers for good.
+	if err := claimWish(wish.ID, organizer.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	undo(organizer.ID, ErrAlreadyOnWishClaim)
+}
+
+// Parts of a wish can be put back in any order, and the quantities add up.
+func TestReturnReceivedPartOfReceivedWish(t *testing.T) {
+	setupTestDB(t)
+	wish, organizer, _, claimID := sharedClaimSetup(t)
+	if err := Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	partID := uuid.New()
+	if _, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Quantity: 1, PartID: partID}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreWishClaim(wish.ID, claimID, organizer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	tell, err := ReturnReceivedPart(partID, wish.ID, 99)
+	if err != nil || len(tell) != 2 {
+		t.Fatalf("ReturnReceivedPart = (%v, %v), want both buyers told", tell, err)
+	}
+	if back, _ := GetWishByWishID(wish.ID); back == nil || back.Quantity != 1 || back.ReceivedAt != nil {
+		t.Errorf("wish = %+v, want 1 wanted", back)
+	}
+	if part, err := GetReceivedWish(partID); err != nil || part.Quantity != 2 {
+		t.Errorf("part = (%+v, %v), want 2 still received", part, err)
+	}
+	if claim := claimState(t, claimID); claim.ArchiveReason != models.WishClaimWishReceivedInPart {
+		t.Errorf("claim = %s, want received in part", claim.ArchiveReason)
+	}
+	if _, err := ReturnReceivedPart(partID, wish.ID, 99); err != nil {
+		t.Fatal(err)
+	}
+	if whole, _ := GetWishByWishID(wish.ID); whole == nil || whole.Quantity != 3 {
+		t.Errorf("wish = %+v, want all 3 wanted", whole)
+	}
+}
+
+// Saving a copy of a wish read before some of it was received doesn't want
+// those again.
+func TestStaleEditKeepsTheQuantity(t *testing.T) {
+	setupTestDB(t)
+	wish, _, _, _ := sharedClaimSetup(t)
+	wish.Quantity = 3
+	if saved, err := UpdateWishAndQuantityInDB(wish); err != nil || saved.Quantity != 3 {
+		t.Fatalf("UpdateWishAndQuantityInDB = (%+v, %v), want 3", saved, err)
+	}
+	if _, err := ArchiveWishes([]ReceivedWish{{WishID: wish.ID, Quantity: 2, PartID: uuid.New()}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	wish.Note = "The blue one"
+	if saved, err := UpdateWishInDB(wish); err != nil || saved.Quantity != 1 {
+		t.Errorf("UpdateWishInDB = (%+v, %v), want 1 left", saved, err)
+	}
+	if found, _ := GetWishByWishID(wish.ID); found == nil || found.Quantity != 1 || found.Note != "The blue one" {
+		t.Errorf("wish = %+v, want the note saved and 1 left", found)
+	}
 }

@@ -48,7 +48,7 @@ func setupMCPDB(t *testing.T) {
 		t.Fatalf("failed to open gorm: %v", err)
 	}
 	if err := instance.AutoMigrate(
-		&models.User{}, &models.Wishlist{}, &models.Wish{}, &models.WishlistWish{},
+		&models.User{}, &models.Wishlist{}, &models.Wish{}, &models.WishlistWish{}, &models.WishlistMembership{},
 		&models.Group{}, &models.GroupMembership{},
 		&models.WishlistCollaborator{}, &models.WishCategory{}, models.WishlistCollaborator{}, &models.WishCategory{},
 		&models.WishClaim{}, &models.WishClaimParticipant{},
