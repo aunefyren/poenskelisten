@@ -10,14 +10,14 @@
         <title>{{.appName}}</title>
 
         <!-- Custom CSS -->
-        <link rel="stylesheet" type="text/css" href="/css/main.css">
+        <link rel="stylesheet" type="text/css" href="{{asset "/css/main.css"}}">
         <link rel="manifest" href="/manifest.json" />
-        <script src="/js/vendor/i18next.min.js"></script>
-        <script src="/locales/{{.lang}}.js"></script>
-        <script src="/js/i18n.js"></script>
-        <script src="/js/actions.js"></script>
-        <script src="/js/admin.js"></script>
-        <script src="/js/functions.js"></script>
+        <script defer src="{{asset "/js/vendor/i18next.min.js"}}"></script>
+        <script defer src="{{localeScript .lang}}"></script>
+        <script defer src="{{asset "/js/i18n.js"}}"></script>
+        <script defer src="{{asset "/js/actions.js"}}"></script>
+        <script defer src="{{asset "/js/admin.js"}}"></script>
+        <script defer src="{{asset "/js/functions.js"}}"></script>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300&display=swap" rel="stylesheet"> 
@@ -50,35 +50,7 @@
     </head>
     <body>
 
-        <!-- navbar -->
-        <div id="nav">
-            <nav class="navbar" id="navbar">
-                <div class="nav-logo color-invert" id="nav-logo">
-                    <a href="/"><img src="/assets/gift.svg" style="box-sizing: border-box; height: 4em;padding: 0.5em; margin: auto;"></img></a>
-                </div>
-
-                <a class="nav-title" id="nav-title" href="/" id='home'>
-                    <b>{{.appName}}</b>
-                </a>
-
-                <a class="nav-icon" href="#" class="icon" data-on-click="toggle_navbar" style="padding: 0;">
-                    <img src="/assets/tab.png" class="color-invert" style="box-sizing: border-box;height: 4em;padding: 1em;margin: auto;"></img>
-                </a>
-
-                <a class="nav-item disabled" href="/wishlists" id='wishlists'>{{t .lang "My wishlists"}}</a>
-                <a class="nav-item disabled" href="/claims" id='claims'>{{t .lang "My claims"}}</a>
-                <a class="nav-item disabled" href="/groups" id='groups'>{{t .lang "Groups"}}</a>
-
-                <a class="nav-item disabled" href="/admin" id='admin'>{{t .lang "Admin"}}</a>
-       
-                <a class="nav-item disabled" href="/account" id='account'>{{t .lang "Account"}}</a>
-                <a class="nav-item enabled" href="/login" id='login'>{{t .lang "Log in"}}</a>
-                <a class="nav-item enabled" href="/register" id='register'>{{t .lang "Register"}}</a>
-                <a class="nav-item disabled" href="#" data-on-click="logout" id='logout'>{{t .lang "Log out"}}</a>
-            
-            </nav>
-        </div>
-        <!-- /navbar -->
+        {{template "nav.html" .}}
 
         <!-- container -->
         <main role="main" class="container starter-template">
@@ -98,7 +70,7 @@
         </main> 
         <!-- /container -->
       
-        <script src="/js/adminInit.js"></script>
+        <script defer src="{{asset "/js/adminInit.js"}}"></script>
 
         <noscript>
             <h3>{{t .lang "You need JavaScript to use this website."}}</h3>

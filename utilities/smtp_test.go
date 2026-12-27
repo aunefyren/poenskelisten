@@ -268,6 +268,21 @@ func TestSendSMTPOverclaimedWish(t *testing.T) {
 	}
 }
 
+func TestSendSMTPWishWantedAgain(t *testing.T) {
+	srv := startFakeSMTPServer(t)
+	configureTestSMTP(t, srv)
+
+	if err := SendSMTPWishWantedAgain(testUserForSMTP(), models.WishObject{Name: "Set of <socks>"}, models.WishlistUser{Name: "Birthday list"}); err != nil {
+		t.Fatalf("SendSMTPWishWantedAgain returned error: %v", err)
+	}
+	_, body := decodeSentMail(t, srv.lastMessage())
+	for _, want := range []string{"Set of &lt;socks&gt;", "Birthday list", "If you gave it already", "/claims"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("e-mail body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestSendSMTPJoinedClaim(t *testing.T) {
 	srv := startFakeSMTPServer(t)
 	configureTestSMTP(t, srv)
@@ -594,5 +609,32 @@ func TestMailBody(t *testing.T) {
 		if got := mailBody(c.lang, "Hello", "Bye"); got != c.want {
 			t.Errorf("mailBody(%q) = %q, want %q", c.lang, got, c.want)
 		}
+	}
+}
+
+// The e-mails about a claim that came back, and about a bought gift whose wish
+// is gone, link to "My claims", where there is something to do.
+func TestSendSMTPAboutClaims(t *testing.T) {
+	cases := map[string]struct {
+		send func(models.User, models.WishObject, models.WishlistUser) error
+		want string
+	}{
+		"resumed": {SendSMTPWishClaimResumed, "leave the claim on My claims"},
+		"bought":  {SendSMTPBoughtWishRemoved, "If you gave it already"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := startFakeSMTPServer(t)
+			configureTestSMTP(t, srv)
+			if err := c.send(testUserForSMTP(), models.WishObject{Name: "Set of <socks>"}, models.WishlistUser{Name: "Birthday list"}); err != nil {
+				t.Fatal(err)
+			}
+			_, body := decodeSentMail(t, srv.lastMessage())
+			for _, want := range []string{"Set of &lt;socks&gt;", "Birthday list", c.want, "/claims"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("e-mail body lacks %q:\n%s", want, body)
+				}
+			}
+		})
 	}
 }

@@ -141,6 +141,76 @@ func SendSMTPOverclaimedWish(user models.User, wish models.WishObject, wishlist 
 	return d.DialAndSend(m)
 }
 
+// SendSMTPWishWantedAgain tells someone who was on a claim of a wish that it
+// can be claimed again. Whoever manages the wish doesn't know it was claimed,
+// so the e-mail doesn't read as if they missed the gift.
+func SendSMTPWishWantedAgain(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "A wish you claimed on {appName} can be claimed again", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has put the wish '{wish}' back on it, so it can be claimed again. They don't know that you had claimed it. If you are still giving it, choose “Still giving it” on My claims before someone else claims it. If you gave it already, say so there.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// SendSMTPWishReceivedEarly tells someone who was on a claim of a wish that it
+// was marked as received before its occasion, so they don't buy it too.
+func SendSMTPWishReceivedEarly(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "A wish you claimed on {appName} has been received", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has marked the wish '{wish}' as received. They don't know that you had claimed it. If you haven't bought it yet, you no longer need to. If you gave it already, say so on My claims.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// SendSMTPWishClaimRestored tells someone that their claim of a wish is back,
+// as the wish was marked as received by mistake.
+func SendSMTPWishClaimRestored(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "Your claim on {appName} is back", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "The wish '{wish}' on the wishlist '{wishlist}' had been marked as received by mistake. It is wanted after all, and your claim on it is back as it was. If you no longer plan to give it, release your claim so that someone else can.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// SendSMTPWishClaimResumed tells someone on a shared claim that it is live
+// again, as someone else on it is still giving the gift. That person isn't
+// named: the two may not be shown to each other.
+func SendSMTPWishClaimResumed(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "Your claim on {appName} is back", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone you were buying the wish '{wish}' on the wishlist '{wishlist}' with is still giving it, so the claim you share is back as it was. If you no longer want to take part, leave the claim on My claims.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// SendSMTPBoughtWishRemoved tells someone who had bought a wish that it is
+// gone from the wishlist, and that only they can say whether they gave it.
+func SendSMTPBoughtWishRemoved(user models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	lang := config.LanguageFor(user.Language)
+	return sendAboutClaim(user,
+		i18n.T(lang, "The wish you claimed on {appName} has been deleted", "appName", config.ConfigFile.PoenskelistenName),
+		i18n.HTML(lang, "Someone who manages the wishlist '{wishlist}' has deleted the wish '{wish}'. They don't know that you had claimed and bought it. It is no longer visible on the wishlist. If you gave it already, say so on My claims.", "wishlist", html.EscapeString(wishlist.Name), "wish", html.EscapeString(wish.Name)))
+}
+
+// sendAboutClaim sends an e-mail of one paragraph, which is HTML, with a link
+// to the "My claims" page.
+func sendAboutClaim(user models.User, subject string, paragraph string) error {
+	if strings.ToLower(config.ConfigFile.PoenskelistenEnvironment) == "test" {
+		user.Email = &config.ConfigFile.PoenskelistenTestEmail
+	}
+	logger.Log.Debug("sending e-mail to: " + *user.Email + ".")
+
+	lang := config.LanguageFor(user.Language)
+	m := mail.NewMessage()
+	m.SetAddressHeader("From", config.ConfigFile.SMTPFrom, config.ConfigFile.PoenskelistenName)
+	m.SetHeader("To", *user.Email)
+	m.SetHeader("Subject", subject)
+	m.SetBody("text/html", mailBody(lang,
+		mailGreeting(lang, user),
+		paragraph,
+		i18n.HTML(lang, "To see your claims, visit {appName} using {link}.", "appName", htmlAppName(), "link", mailLink(lang, config.ConfigFile.PoenskelistenExternalURL+"/claims")),
+	))
+
+	d := mail.NewDialer(config.ConfigFile.SMTPHost, config.ConfigFile.SMTPPort, config.ConfigFile.SMTPUsername, config.ConfigFile.SMTPPassword)
+	return d.DialAndSend(m)
+}
+
 // SendSMTPJoinedClaim tells the organizer of a shared claim that someone
 // joined it. joinerName is empty when the joiner mustn't be named to the
 // organizer (they can't see the wishlist named here).

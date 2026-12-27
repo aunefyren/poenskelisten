@@ -2014,7 +2014,7 @@ func TestDeleteWish_InjectedFailures(t *testing.T) {
 		{name: "ownership check", fixture: fixture, op: "query", table: "wishlists", skip: 1, want: 500, wantErr: "Failed to verify wishlist access."},
 		{name: "placements lookup", fixture: fixture, op: "query", table: "wishlist_wishes", want: 500, wantErr: "Failed to delete wish."},
 		{name: "disable wish", fixture: fixture, op: "update", table: "wishes", want: 500, wantErr: "Failed to delete wish."},
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -2068,7 +2068,7 @@ func TestDeleteWish_NotifiesClaimersAfterAnsweringWhateverTheClaims(t *testing.T
 	release := make(chan struct{})
 	original := deletedWishNotifier
 	t.Cleanup(func() { deletedWishNotifier = original })
-	deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist) {
+	deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist, _ lostClaims) {
 		started <- wish.ID
 		<-release
 	}
@@ -2091,6 +2091,22 @@ func TestDeleteWish_NotifiesClaimersAfterAnsweringWhateverTheClaims(t *testing.T
 	}
 }
 
+// claimersOf returns everyone on a live claim of a wish.
+func claimersOf(t *testing.T, wishID uuid.UUID) lostClaims {
+	t.Helper()
+	claims, err := database.GetWishClaimFromWish(wishID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	people := []uuid.UUID{}
+	for _, claim := range claims {
+		for _, participant := range claim.Participants {
+			people = append(people, participant.ID)
+		}
+	}
+	return lostClaims{released: people}
+}
+
 // Only the claimer of a deleted wish is e-mailed, hidden claimers included.
 func TestNotifyDeletedWishClaimersEmailsTheClaimer(t *testing.T) {
 	setupControllersDB(t)
@@ -2101,11 +2117,11 @@ func TestNotifyDeletedWishClaimersEmailsTheClaimer(t *testing.T) {
 	free := createTestWish(t, owner.ID, wishlist.ID)
 	wishTestSeedClaim(t, claimed.ID, claimant.ID)
 
-	notifyDeletedWishClaimers(free, wishlistsOfWish(t, free.ID), nil)
+	notifyDeletedWishClaimers(free, wishlistsOfWish(t, free.ID), nil, claimersOf(t, free.ID))
 	if got := srv.messageCount(); got != 0 {
 		t.Errorf("a free wish sent %d e-mails, want none", got)
 	}
-	notifyDeletedWishClaimers(claimed, wishlistsOfWish(t, claimed.ID), nil)
+	notifyDeletedWishClaimers(claimed, wishlistsOfWish(t, claimed.ID), nil, claimersOf(t, claimed.ID))
 	if got := srv.messageCount(); got != 1 {
 		t.Errorf("a claimed wish sent %d e-mails, want one to its claimer", got)
 	}
@@ -2120,10 +2136,8 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 		table string
 		skip  int
 	}{
-		{name: "claims lookup", op: "query", table: "wish_claims"},
 		{name: "access check", op: "query", table: "wishlists"},
 		{name: "participant lookup", op: "query", table: "users"},
-		// The claims read looks the participant up first.
 		{name: "claimant lookup", op: "query", table: "users", skip: 1},
 		{name: "list check", op: "query", table: "wishlists", skip: 1},
 	}
@@ -2132,9 +2146,9 @@ func TestNotifyDeletedWishClaimersFailuresAreNotFatal(t *testing.T) {
 			setupControllersDB(t)
 			_, claimant, _, wish := claimSetup(t)
 			wishTestSeedClaim(t, wish.ID, claimant.ID)
-			wishlists := wishlistsOfWish(t, wish.ID)
+			wishlists, claimers := wishlistsOfWish(t, wish.ID), claimersOf(t, wish.ID)
 			failDBOperation(t, c.op, c.table, c.skip)
-			notifyDeletedWishClaimers(wish, wishlists, nil)
+			notifyDeletedWishClaimers(wish, wishlists, nil, claimers)
 		})
 	}
 }
@@ -2154,7 +2168,7 @@ func TestRegisterWishClaim_InjectedFailures(t *testing.T) {
 		{name: "create claim", fixture: fixture, op: "create", table: "wish_claims", want: 500, wantErr: "Failed to create claim."},
 		// The first query of wishes is the claim reading the wish's quantity.
 		{name: "read quantity", fixture: fixture, op: "query", table: "wishes", want: 500, wantErr: "Failed to create claim."},
-		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		{name: "list wishes", fixture: fixture, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -2268,7 +2282,7 @@ func TestAPIUpdateWish_InjectedFailures(t *testing.T) {
 		{name: "category resolution", fixture: wishTestUpdateFixture(`{"name":%q,"category_name":"Books"}`), op: "query", table: "wish_categories", want: 500, wantErr: "Failed to resolve wish category."},
 		{name: "save wish", fixture: same, op: "update", table: "wishes", want: 500, wantErr: "Failed to update wish in database."},
 		{name: "convert wish", fixture: same, op: "query", table: "users", want: 500, wantErr: "Failed to convert wish to wish object."},
-		{name: "list wishes", fixture: same, op: "query", table: "wishes", skip: 1, want: 500, wantErr: "Failed to get wishes from database."},
+		{name: "list wishes", fixture: same, op: "query", table: "wishes", skip: 2, want: 500, wantErr: "Failed to get wishes from database."},
 	})
 }
 
@@ -2400,6 +2414,7 @@ func TestAPIGetWish_WishDisappearsMidRequest(t *testing.T) {
 // NotifyWishDeleted is shared by the web app and the MCP server's delete_wish,
 // and only tells claimers when e-mail is set up.
 func TestNotifyWishDeletedOnlyWithSMTP(t *testing.T) {
+	setupControllersDB(t)
 	for _, smtpEnabled := range []bool{false, true} {
 		restoreConfig(t)
 		config.ConfigFile.SMTPEnabled = smtpEnabled
@@ -2407,7 +2422,7 @@ func TestNotifyWishDeletedOnlyWithSMTP(t *testing.T) {
 		started := make(chan uuid.UUID, 1)
 		original := deletedWishNotifier
 		t.Cleanup(func() { deletedWishNotifier = original })
-		deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist) { started <- wish.ID }
+		deletedWishNotifier = func(wish models.Wish, _ []models.Wishlist, _ []models.Wishlist, _ lostClaims) { started <- wish.ID }
 
 		wish := models.Wish{}
 		wish.ID = uuid.New()
@@ -2884,11 +2899,11 @@ func TestNotifyDeletedWishClaimersOnlyTellsClaimersWhoLostTheWish(t *testing.T) 
 	f := sharedWishSetup(t)
 	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
 
-	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listB}, []models.Wishlist{f.listA})
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listB}, []models.Wishlist{f.listA}, claimersOf(t, f.wish.ID))
 	if got := srv.messageCount(); got != 0 {
 		t.Errorf("removal from a list the claimer can't see sent %d e-mails, want none", got)
 	}
-	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA}, []models.Wishlist{f.listB})
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA}, []models.Wishlist{f.listB}, claimersOf(t, f.wish.ID))
 	if got := srv.messageCount(); got != 1 {
 		t.Errorf("removal from the claimer's only list sent %d e-mails, want one", got)
 	}
@@ -2956,7 +2971,7 @@ func TestNotifyDeletedWishClaimersTellsEveryParticipant(t *testing.T) {
 	wishTestSeedClaim(t, f.wish.ID, f.memberA.ID)
 	joinClaimForTest(t, f.wish.ID, f.memberB.ID)
 
-	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA, f.listB}, nil)
+	notifyDeletedWishClaimers(f.wish, []models.Wishlist{f.listA, f.listB}, nil, claimersOf(t, f.wish.ID))
 	if got := srv.messageCount(); got != 2 {
 		t.Errorf("deleting a wish two people claimed sent %d e-mails, want two", got)
 	}
@@ -3681,9 +3696,9 @@ func TestMoveWishToASharedWishlist(t *testing.T) {
 	original := claimsReleasedNotifier
 	t.Cleanup(func() { claimsReleasedNotifier = original })
 	notified := make(chan []uuid.UUID, 1)
-	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
-		notifyReleasedWishClaimers(wish, from, remaining, released)
-		notified <- released
+	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+		notifyReleasedWishClaimers(wish, from, remaining, lost)
+		notified <- lost.released
 	}
 
 	f := sharedListSetup(t)
@@ -4148,7 +4163,7 @@ func TestReleaseClaimsOfThoseWhoLostSight(t *testing.T) {
 	setupControllersDB(t)
 	f := lostSightSetup(t)
 
-	if released, err := releaseClaimsOfThoseWhoLostSight(f.wish.ID); err != nil || len(released) != 0 {
+	if released, err := releaseClaimsOfThoseWhoLostSight(f.wish.ID); err != nil || len(released.released)+len(released.asked) != 0 {
 		t.Fatalf("released (%v, %v) while everyone sees the wish, want nobody", released, err)
 	}
 
@@ -4157,7 +4172,7 @@ func TestReleaseClaimsOfThoseWhoLostSight(t *testing.T) {
 		t.Fatal(err)
 	}
 	released, err := releaseClaimsOfThoseWhoLostSight(f.wish.ID)
-	if err != nil || len(released) != 1 || released[0] != f.memberA.ID {
+	if err != nil || len(released.released) != 1 || released.released[0] != f.memberA.ID || len(released.asked) != 0 {
 		t.Fatalf("released (%v, %v), want member A", released, err)
 	}
 	if on := onClaimOfWish(t, f.wish.ID); on[f.memberA.ID] || !on[f.memberB.ID] || !on[f.both.ID] {
@@ -4173,7 +4188,7 @@ func TestReleaseClaimsOfThoseWhoLostSight(t *testing.T) {
 	if err := database.Instance.Model(&models.Wish{}).Where("id = ?", f.wish.ID).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if released, err := releaseClaimsOfThoseWhoLostSight(f.wish.ID); err != nil || len(released) != 2 {
+	if released, err := releaseClaimsOfThoseWhoLostSight(f.wish.ID); err != nil || len(released.released) != 2 {
 		t.Errorf("released (%v, %v) from a deleted wish, want both left", released, err)
 	}
 }
@@ -4282,7 +4297,7 @@ func silenceReleaseMail(t *testing.T) {
 	t.Helper()
 	original := claimsReleasedNotifier
 	t.Cleanup(func() { claimsReleasedNotifier = original })
-	claimsReleasedNotifier = func(models.Wish, []models.Wishlist, []models.Wishlist, []uuid.UUID) {}
+	claimsReleasedNotifier = func(models.Wish, []models.Wishlist, []models.Wishlist, lostClaims) {}
 }
 
 // Taking a wish off a list e-mails only those whose claims it released.
@@ -4293,8 +4308,8 @@ func TestRemovingAWishTellsOnlyThoseReleased(t *testing.T) {
 	original := claimsReleasedNotifier
 	t.Cleanup(func() { claimsReleasedNotifier = original })
 	notified := make(chan struct{}, 1)
-	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
-		notifyReleasedWishClaimers(wish, from, remaining, released)
+	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+		notifyReleasedWishClaimers(wish, from, remaining, lost)
 		notified <- struct{}{}
 	}
 	f := lostSightSetup(t)
@@ -4312,7 +4327,7 @@ func TestRemovingAWishTellsOnlyThoseReleased(t *testing.T) {
 	}
 
 	// Nothing to release, nothing sent.
-	NotifyClaimsReleased(f.wish, []models.Wishlist{f.listA}, nil, nil)
+	NotifyClaimsReleased(f.wish, []models.Wishlist{f.listA}, nil, lostClaims{})
 	select {
 	case <-notified:
 		t.Error("notified with nobody released")
@@ -4515,8 +4530,8 @@ func TestTakeOverWish_SplitsASharedClaim(t *testing.T) {
 	original := claimsReleasedNotifier
 	t.Cleanup(func() { claimsReleasedNotifier = original })
 	notified := make(chan []uuid.UUID, 1)
-	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
-		notified <- released
+	claimsReleasedNotifier = func(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+		notified <- lost.released
 	}
 
 	owner, former, claimant, wishlist, wish := takeOverSetup(t)

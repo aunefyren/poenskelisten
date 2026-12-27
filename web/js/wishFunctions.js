@@ -247,7 +247,7 @@ function changeWishWishlist(wishID, targetWishlistID, currentWishlistID, userID,
                 manageWishWishlists(wishID, currentWishlistID, userID);
             } else {
                 onDone(result);
-                get_wishes(currentWishlistID, group_id, userID, true);
+                get_wishes(currentWishlistID, group_id, userID);
                 refreshCategories(currentWishlistID);
             }
         }
@@ -653,12 +653,17 @@ function submitEditWish(wishID, wishlistID, userID) {
             "note" : wishObject.note,
             "url": wishObject.url,
             "price": wishObject.price,
-            "quantity": wishObject.quantity,
             "image_data": imageData,
             "image_delete": imageDelete,
             "category_id": wishObject.category_id ? wishObject.category_id : null,
             "category_name": wishObject.category_name ? wishObject.category_name : ""
         };
+        // Left out unless it was changed here: some of the wish may have been
+        // received since the form was opened.
+        var quantityInput = document.getElementById("wish_quantity");
+        if(quantityInput && quantityInput.value !== quantityInput.defaultValue) {
+            form_obj.quantity = wishObject.quantity;
+        }
 
         sendWishForm(api_url + "auth/wishes/" + wishID + "?wishlist=" + wishlistID, JSON.stringify(form_obj), wishlistID, userID);
     });

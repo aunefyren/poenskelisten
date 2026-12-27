@@ -5,6 +5,7 @@ import (
 	"aunefyren/poenskelisten/models"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -803,7 +804,7 @@ func TestBuildServerRegistersWriteTools(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"list_wishlists", "list_wishes", "list_groups", "add_wish", "update_wish", "delete_wish"} {
+	for _, want := range []string{"list_wishlists", "list_wishes", "list_groups", "add_wish", "update_wish", "delete_wish", "got_wish", "still_want_wish"} {
 		if !names[want] {
 			t.Errorf("tool %q is not registered; got %v", want, names)
 		}
@@ -915,5 +916,97 @@ func TestWishToolsSetTheQuantity(t *testing.T) {
 	// Left out, a new wish wants one.
 	if got := decodeWishOut(t, callMCPTool(t, session, "add_wish", map[string]any{"wishlist_id": wishlist.ID.String(), "name": "Headphones"})); got.Quantity != 1 {
 		t.Errorf("default quantity = %d, want 1", got.Quantity)
+	}
+}
+
+// got_wish and still_want_wish end the claims of a wish, and answer the same
+// whether or not there were any.
+func TestEndWishClaimsTools(t *testing.T) {
+	setupMCPDB(t)
+	owner, claimer := createMCPTestUser(t, "Ada"), createMCPTestUser(t, "Bob")
+	wishlist := createMCPTestWishlist(t, owner.ID)
+	session := startMCPTestServer(t, owner.ID, writeScope)
+
+	for _, tool := range []string{"got_wish", "still_want_wish"} {
+		answers := []string{}
+		for _, isClaimed := range []bool{true, false} {
+			wish := createMCPTestWish(t, owner.ID, wishlist.ID, "Headphones")
+			if isClaimed {
+				claim := models.WishClaim{WishID: wish.ID, UserID: claimer.ID}
+				claim.ID = uuid.New()
+				if _, err := database.CreateWishClaimInDB(claim, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := callMCPTool(t, session, tool, map[string]any{"wish_id": wish.ID.String()})
+			if result.IsError {
+				t.Fatalf("%s failed: %s", tool, firstText(t, result))
+			}
+			answers = append(answers, strings.ReplaceAll(firstText(t, result), wish.ID.String(), "ID"))
+			if claims, err := database.GetWishClaimFromWish(wish.ID); err != nil || len(claims) != 0 {
+				t.Errorf("%s left claims (%v, %v)", tool, claims, err)
+			}
+			found, err := database.GetWishByWishID(wish.ID)
+			if err != nil || (found == nil) != (tool == "got_wish") {
+				t.Errorf("%s: wish = (%v, %v)", tool, found, err)
+			}
+			if found == nil {
+				if again := callMCPTool(t, session, tool, map[string]any{"wish_id": wish.ID.String()}); !again.IsError {
+					t.Errorf("%s worked twice", tool)
+				}
+			}
+		}
+		if answers[0] != answers[1] {
+			t.Errorf("%s answers differ for a claimed and an unclaimed wish:\n%s\n%s", tool, answers[0], answers[1])
+		}
+	}
+}
+
+// got_wish can receive some of a wish for several, and leaves the rest.
+func TestGotWishToolTakesAQuantity(t *testing.T) {
+	setupMCPDB(t)
+	owner := createMCPTestUser(t, "Ada")
+	wish := createMCPTestWish(t, owner.ID, createMCPTestWishlist(t, owner.ID).ID, "Wool socks")
+	if err := database.Instance.Model(&models.Wish{}).Where("wishes.id = ?", wish.ID).Update("quantity", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	session := startMCPTestServer(t, owner.ID, writeScope)
+	for _, quantity := range []int{0, 4} {
+		if result := callMCPTool(t, session, "got_wish", map[string]any{"wish_id": wish.ID.String(), "quantity": quantity}); !result.IsError {
+			t.Errorf("receiving %d out of 3 worked", quantity)
+		}
+	}
+	if result := callMCPTool(t, session, "got_wish", map[string]any{"wish_id": wish.ID.String(), "quantity": 1}); result.IsError {
+		t.Fatalf("got_wish failed: %s", firstText(t, result))
+	}
+	rest, err := database.GetWishByWishID(wish.ID)
+	received, receivedErr := database.GetReceivedWishes(owner.ID)
+	if err != nil || receivedErr != nil || rest == nil || rest.Quantity != 2 || len(received) != 1 || received[0].Quantity != 1 {
+		t.Errorf("left = (%+v, %v), received = (%+v, %v), want 2 and 1", rest, err, received, receivedErr)
+	}
+}
+
+func TestEndWishClaimsToolsRefuse(t *testing.T) {
+	setupMCPDB(t)
+	owner, collaborator, _, _, wish := sharedMCPTestWish(t)
+	tools := []string{"got_wish", "still_want_wish"}
+	// One session at a time: each server signs tokens with a key of its own.
+	readOnly := startMCPTestServer(t, owner.ID, "mcp:wishlists.read")
+	for _, tool := range tools {
+		if result := callMCPTool(t, readOnly, tool, map[string]any{"wish_id": wish.ID.String()}); !result.IsError {
+			t.Errorf("%s worked without the write scope", tool)
+		}
+	}
+	partial := startMCPTestServer(t, collaborator.ID, writeScope)
+	for _, tool := range tools {
+		if result := callMCPTool(t, partial, tool, map[string]any{"wish_id": wish.ID.String()}); !result.IsError {
+			t.Errorf("%s worked for a collaborator on one of two lists", tool)
+		}
+		if result := callMCPTool(t, partial, tool, map[string]any{"wish_id": "nonsense"}); !result.IsError {
+			t.Errorf("%s accepted a malformed ID", tool)
+		}
+	}
+	if found, _ := database.GetWishByWishID(wish.ID); found == nil {
+		t.Error("a refused call took the wish off its lists")
 	}
 }

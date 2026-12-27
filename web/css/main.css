@@ -1375,6 +1375,103 @@ button.claim-plan-button:focus-visible {
   outline-offset: 0.15em;
 }
 
+/* What each choice of a dialog does, under its button. */
+.form-hint.end-claims-hint {
+  margin-top: -0.25em;
+  margin-bottom: 1em;
+  text-align: center;
+}
+
+/* The checklist of a wishlist's wishes once its occasion is over: a wish and
+   what became of it on one line, or two where they don't fit. */
+.after-occasion {
+  text-align: center;
+}
+
+.after-occasion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 1em;
+  margin: 0.25em 0.5em;
+}
+
+.after-occasion-row label {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.after-occasion-row select {
+  flex: 0 1 12em;
+  width: auto;
+  margin: 0;
+}
+
+.after-occasion-quantity {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 0.25em 1em;
+}
+
+.after-occasion-quantity input[type=number] {
+  flex: 0 1 12em;
+  min-width: 0;
+  margin: 0;
+}
+
+/* The answers to a question about a gift, on more lines where they don't
+   fit. */
+.profile.claim-answers {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 0.5em;
+}
+
+/* What the user answered about a gift, in the place of its card, with a way to
+   undo it. */
+.claim-answered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em 1em;
+  margin: 0 0.5em 1em;
+}
+
+.claim-answered .text-body {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The way between "Wishlists" and "Received gifts". */
+.received-link {
+  display: block;
+  margin: 0.5em auto;
+  color: var(--darkblue);
+  text-align: center;
+}
+
+.received-link:focus-visible {
+  outline: 0.15em solid var(--mediumblue);
+  outline-offset: 0.15em;
+}
+
+/* A thumbnail that is a real button keeps the thumbnail's size. */
+button.received-thumbnail {
+  width: clamp(6em, 18vw, 11em);
+  padding: 0;
+}
+
+.received-thumbnail .wish-image-thumbnail-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .claim-dialog-intro {
   margin: 0 0.5em 0.5em 0.5em;
   width: auto;

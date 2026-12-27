@@ -6,6 +6,7 @@ import (
 	"aunefyren/poenskelisten/i18n"
 	"aunefyren/poenskelisten/logger"
 	"aunefyren/poenskelisten/middlewares"
+	"aunefyren/poenskelisten/models"
 	"aunefyren/poenskelisten/utilities"
 	"bytes"
 	stdcontext "context"
@@ -128,10 +129,25 @@ func APIGetWishImage(context *gin.Context) {
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wishlist."})
 		context.Abort()
 		return
-	} else if len(wishlists) == 0 {
-		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist for wish."})
-		context.Abort()
-		return
+	}
+
+	// A received wish is on no list any more. Its image is for whoever has it
+	// on their "Received gifts" page, never for the public, whatever its
+	// lists are.
+	var received *models.Wish
+	if len(wishlists) == 0 {
+		wish, err := database.GetReceivedWish(wishID)
+		if errors.Is(err, database.ErrReceivedWishNotFound) {
+			context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wishlist for wish."})
+			context.Abort()
+			return
+		} else if err != nil {
+			logger.Log.Error("Failed to get received wish. Error: " + err.Error())
+			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get wish."})
+			context.Abort()
+			return
+		}
+		received = &wish
 	}
 
 	// The image is the wish's, so anyone who may see the wish on one of its
@@ -161,8 +177,14 @@ func APIGetWishImage(context *gin.Context) {
 			return
 		}
 
-		viewable, err := firstWishlistUserCanView(userID, wishlists, false)
-		canView := viewable != nil
+		var canView bool
+		if received != nil {
+			canView, _, _, err = receivedWishAccess(userID, *received)
+		} else {
+			var viewable *models.Wishlist
+			viewable, err = firstWishlistUserCanView(userID, wishlists, false)
+			canView = viewable != nil
+		}
 		if err != nil {
 			logger.Log.Error("Failed to verify wishlist access. Error: " + err.Error())
 			context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify wishlist access."})

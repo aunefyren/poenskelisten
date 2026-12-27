@@ -311,7 +311,7 @@ func convertWishToWishObject(wish models.Wish, requestUserID *uuid.UUID, withPla
 
 	wishObject.Wishlists = []models.WishlistMinimal{}
 	if requesterCanEdit {
-		wishObject.Wishlists, wishObject.WishlistCount, wishObject.EditableEverywhere, err = describeWishPlacements(wish.ID, *requestUserID)
+		wishObject.Wishlists, wishObject.WishlistCount, wishObject.EditableEverywhere, wishObject.Occasion, err = describeWishPlacements(wish.ID, *requestUserID)
 		if err != nil {
 			logger.Log.Error("Failed to get the wishlists of wish '" + wish.ID.String() + "'. Returning. Error: " + err.Error())
 			return models.WishObject{}, err
@@ -750,8 +750,7 @@ func DeleteWishEverywhere(wish *models.Wish) error {
 		return err
 	}
 
-	// Deleting disables the wish, so its claims and history stay behind for
-	// the claimer notification.
+	// Deleting disables the wish; NotifyWishDeleted ends its claims.
 	wish.Enabled = false
 	*wish, err = database.UpdateWishInDB(*wish)
 	if err != nil {
@@ -1214,15 +1213,16 @@ func takeOverWish(userID uuid.UUID, wish models.Wish, wishlist models.Wishlist) 
 	// Those left on a claim of either wish that they can't see are released:
 	// on the original, whoever only saw it on this list; on the copy,
 	// whoever came along with a claim that moved but can't see this list.
-	released := []uuid.UUID{}
+	lost := lostClaims{}
 	for _, id := range []uuid.UUID{wish.ID, split.ID} {
 		off, err := releaseClaimsOfThoseWhoLostSight(id)
 		if err != nil {
 			logger.Log.Error("Failed to release the claims of those who lost sight of wish '" + id.String() + "'. Error: " + err.Error())
 		}
-		released = append(released, off...)
+		lost.released = append(lost.released, off.released...)
+		lost.asked = append(lost.asked, off.asked...)
 	}
-	NotifyClaimsReleased(wish, []models.Wishlist{wishlist}, remaining, released)
+	NotifyClaimsReleased(wish, []models.Wishlist{wishlist}, remaining, lost)
 	return split, nil
 }
 
@@ -1376,13 +1376,28 @@ func wishlistExpired(wishlist models.Wishlist) bool {
 	return wishlist.Expires != nil && *wishlist.Expires && wishlist.Date != nil && wishlist.Date.Before(time.Now())
 }
 
+// wishOccasion is where a wish on these wishlists stands against their dates:
+// one of the models.WishOccasion values.
+func wishOccasion(wishlists []models.Wishlist) string {
+	occasion := models.WishOccasionNone
+	for _, wishlist := range wishlists {
+		if wishlistExpired(wishlist) {
+			occasion = models.WishOccasionPast
+		} else if wishlist.Expires != nil && *wishlist.Expires && wishlist.Date != nil {
+			return models.WishOccasionComing
+		}
+	}
+	return occasion
+}
+
 // describeWishPlacements is what a wish shows someone who may change it on
 // the list it is shown on: the wish's wishlists they can see, how many it
-// is on in all, and whether they may change it on every one of them.
-func describeWishPlacements(wishID uuid.UUID, userID uuid.UUID) (visible []models.WishlistMinimal, count int, editsAll bool, err error) {
+// is on in all, whether they may change it on every one of them, and then its
+// occasion.
+func describeWishPlacements(wishID uuid.UUID, userID uuid.UUID) (visible []models.WishlistMinimal, count int, editsAll bool, occasion string, err error) {
 	wishlists, err := database.GetWishlistsByWishID(wishID)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, false, "", err
 	}
 
 	visible = []models.WishlistMinimal{}
@@ -1390,14 +1405,14 @@ func describeWishPlacements(wishID uuid.UUID, userID uuid.UUID) (visible []model
 	for _, wishlist := range wishlists {
 		canEdit, err := userCanEditWishlist(userID, wishlist.ID)
 		if err != nil {
-			return nil, 0, false, err
+			return nil, 0, false, "", err
 		}
 		canView := canEdit
 		if !canView {
 			editsAll = false
 			canView, err = userCanViewWishlist(userID, wishlist.ID)
 			if err != nil {
-				return nil, 0, false, err
+				return nil, 0, false, "", err
 			}
 		}
 		if canView {
@@ -1405,7 +1420,12 @@ func describeWishPlacements(wishID uuid.UUID, userID uuid.UUID) (visible []model
 		}
 	}
 
-	return visible, len(wishlists), editsAll, nil
+	// Someone who can't change every list may not even see them all, and
+	// mustn't learn anything about the others.
+	if editsAll {
+		occasion = wishOccasion(wishlists)
+	}
+	return visible, len(wishlists), editsAll, occasion, nil
 }
 
 // userCanEditWishlist is who may change the wishes on a live wishlist: its
@@ -1498,46 +1518,58 @@ func wishesOnWishlistForResponse(context *gin.Context, wishlistID uuid.UUID, use
 	return wishObjects, true
 }
 
-// NotifyWishDeleted e-mails, in the background and only when e-mail is set
-// up, whoever claimed a wish that was taken off the wishlists in from and is
-// no longer on any of remaining that they can see. Every way of deleting a
-// wish or taking it off a list (the web app and the MCP server's
-// delete_wish) calls it, so claimers are always told.
+// NotifyWishDeleted ends the claims of a wish that was deleted from the
+// wishlists in from, keeping the gifts already given or bought in their
+// buyers' history (see releaseClaimsOfThoseWhoLostSight), and e-mails, in the
+// background and only when e-mail is set up, those who hadn't given it. Every
+// way of deleting a wish (the web app and the MCP server's delete_wish) calls
+// it, so claimers are always told.
 func NotifyWishDeleted(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist) {
+	lost, err := releaseClaimsOfThoseWhoLostSight(wish.ID)
+	if err != nil {
+		logger.Log.Error("Failed to end the claims of deleted wish '" + wish.ID.String() + "'. Error: " + err.Error())
+	}
 	if config.ConfigFile.SMTPEnabled {
-		go deletedWishNotifier(wish, from, remaining)
+		go deletedWishNotifier(wish, from, remaining, lost)
 	}
 }
 
 // deletedWishNotifier is called once a wish is deleted; tests replace it.
 var deletedWishNotifier = notifyDeletedWishClaimers
 
-// notifyDeletedWishClaimers e-mails everyone on a claim of a deleted wish. It reads
-// the claims itself: a wish converted for no one in particular hides the
-// claimers of a list with hidden claimers. Each claimer is told about a
-// claimable list in from that they can see, so the e-mail never names a
-// list they can't, and nobody who still sees the wish elsewhere is told.
-func notifyDeletedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist) {
-	claims, err := database.GetWishClaimFromWish(wish.ID)
-	if err != nil {
-		logger.Log.Error("Failed to get the claims of a deleted wish. Error: " + err.Error())
-		return
-	} else if len(claims) == 0 {
-		return
+// notifyDeletedWishClaimers e-mails those who were on a claim of a deleted
+// wish. Each is told about a claimable list in from that they can see, so the
+// e-mail never names a list they can't, and nobody who still sees the wish
+// elsewhere is told.
+func notifyDeletedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+	for _, claimerID := range lost.released {
+		notifyDeletedWishClaimer(claimerID, models.WishObject{Name: wish.Name}, from, remaining, sendDeletedWish)
 	}
+	notifyAskedWishClaimers(wish, from, remaining, lost)
+}
 
-	wishObject := models.WishObject{Name: wish.Name}
-	for _, wishClaim := range claims {
-		for _, participant := range wishClaim.Participants {
-			notifyDeletedWishClaimer(participant.ID, wishObject, from, remaining, false)
-		}
+// notifyAskedWishClaimers e-mails those who had bought a wish they can no
+// longer see that "My claims" asks whether they gave it.
+func notifyAskedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+	for _, claimerID := range lost.asked {
+		notifyDeletedWishClaimer(claimerID, models.WishObject{Name: wish.Name}, from, remaining, utilities.SendSMTPBoughtWishRemoved)
 	}
+}
+
+// sendDeletedWish and sendReleasedWish are the two texts of the e-mail about
+// a wish that is gone, for someone who hadn't bought it yet.
+func sendDeletedWish(claimer models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	return utilities.SendSMTPDeletedClaimedWish(claimer, wish, wishlist, false)
+}
+
+func sendReleasedWish(claimer models.User, wish models.WishObject, wishlist models.WishlistUser) error {
+	return utilities.SendSMTPDeletedClaimedWish(claimer, wish, wishlist, true)
 }
 
 // notifyDeletedWishClaimer e-mails one person on a claim of a deleted wish,
 // unless they still see it on a list in remaining. released says their claim
 // was released.
-func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject, from []models.Wishlist, remaining []models.Wishlist, released bool) {
+func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject, from []models.Wishlist, remaining []models.Wishlist, send func(models.User, models.WishObject, models.WishlistUser) error) {
 	stillSeen, err := firstWishlistUserCanView(claimerID, remaining, false)
 	if err != nil {
 		logger.Log.Error("Failed to check what the claimer of a deleted wish can see. Error: " + err.Error())
@@ -1560,7 +1592,7 @@ func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject,
 		return
 	}
 	wishlistObject := models.WishlistUser{GormModel: models.GormModel{ID: wishlist.ID}, Name: wishlist.Name}
-	if err := utilities.SendSMTPDeletedClaimedWish(claimer, wishObject, wishlistObject, released); err != nil {
+	if err := send(claimer, wishObject, wishlistObject); err != nil {
 		logger.Log.Error("Failed to e-mail the claimer of a deleted wish. Error: " + err.Error())
 	}
 }
@@ -1568,11 +1600,12 @@ func notifyDeletedWishClaimer(claimerID uuid.UUID, wishObject models.WishObject,
 // NotifyClaimsReleased e-mails, in the background and only when e-mail is
 // set up, the people releaseClaimsOfThoseWhoLostSight took off their claims
 // of a wish when it left the wishlists in from, as the deleted-wish e-mail
-// does, adding that their claim was released. Anyone who still sees the wish
-// on a list in remaining isn't told.
-func NotifyClaimsReleased(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
-	if config.ConfigFile.SMTPEnabled && len(released) > 0 {
-		go claimsReleasedNotifier(wish, from, remaining, released)
+// does, adding that their claim was released, or that they are asked whether
+// they gave a gift they had bought. Anyone who still sees the wish on a list
+// in remaining isn't told.
+func NotifyClaimsReleased(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+	if config.ConfigFile.SMTPEnabled && len(lost.released)+len(lost.asked) > 0 {
+		go claimsReleasedNotifier(wish, from, remaining, lost)
 	}
 }
 
@@ -1580,11 +1613,20 @@ func NotifyClaimsReleased(wish models.Wish, from []models.Wishlist, remaining []
 // replace it.
 var claimsReleasedNotifier = notifyReleasedWishClaimers
 
-func notifyReleasedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, released []uuid.UUID) {
-	wishObject := models.WishObject{Name: wish.Name}
-	for _, claimerID := range released {
-		notifyDeletedWishClaimer(claimerID, wishObject, from, remaining, true)
+func notifyReleasedWishClaimers(wish models.Wish, from []models.Wishlist, remaining []models.Wishlist, lost lostClaims) {
+	for _, claimerID := range lost.released {
+		notifyDeletedWishClaimer(claimerID, models.WishObject{Name: wish.Name}, from, remaining, sendReleasedWish)
 	}
+	notifyAskedWishClaimers(wish, from, remaining, lost)
+}
+
+// lostClaims are the people no longer on a claim of a wish they can't see any
+// more, for telling them: released had their claim end, and asked had bought
+// the gift, so "My claims" asks whether they gave it. Those who had given it
+// are in neither, as nothing changes for them.
+type lostClaims struct {
+	released []uuid.UUID
+	asked    []uuid.UUID
 }
 
 // releaseClaimsOfThoseWhoLostSight takes everyone off their live claim of a
@@ -1592,10 +1634,12 @@ func notifyReleasedWishClaimers(wish models.Wish, from []models.Wishlist, remain
 // collaborate on one of them (#205). Either way the claim would go on holding
 // units on the lists the wish is still on while its claimer can't release
 // it, having no list to see it through, or isn't shown it, managing the wish.
-// It returns who was taken off. A deleted wish has no wishlists, so everyone
-// on its claims is.
-func releaseClaimsOfThoseWhoLostSight(wishID uuid.UUID) ([]uuid.UUID, error) {
-	released := []uuid.UUID{}
+// A deleted wish has no wishlists, so everyone on its claims is.
+//
+// A claim nobody on it can see any more is archived instead when they had
+// bought or given the gift, which keeps it on their "My claims" page.
+func releaseClaimsOfThoseWhoLostSight(wishID uuid.UUID) (lostClaims, error) {
+	released := lostClaims{}
 	claims, err := database.GetWishClaimFromWish(wishID)
 	if err != nil {
 		return released, err
@@ -1608,6 +1652,7 @@ func releaseClaimsOfThoseWhoLostSight(wishID uuid.UUID) ([]uuid.UUID, error) {
 	}
 
 	for _, claim := range claims {
+		lost := []uuid.UUID{}
 		for _, participant := range claim.Participants {
 			manages, err := database.UserManagesAnyWishlistOfWish(participant.ID, wishID)
 			if err != nil {
@@ -1621,12 +1666,33 @@ func releaseClaimsOfThoseWhoLostSight(wishID uuid.UUID) ([]uuid.UUID, error) {
 					continue
 				}
 			}
-			if err := database.LeaveWishClaim(wishID, participant.ID); errors.Is(err, database.ErrWishClaimNotFound) {
-				continue
-			} else if err != nil {
-				return released, err
+			lost = append(lost, participant.ID)
+		}
+		if len(lost) == 0 {
+			continue
+		}
+
+		plan, err := database.GetWishClaimPlan(claim.ID)
+		if errors.Is(err, database.ErrJoinedClaimNotFound) {
+			continue
+		} else if err != nil {
+			return released, err
+		}
+		archived, err := database.ArchiveClaimOfRemovedWish(wishID, claim.ID, lost)
+		if err != nil {
+			return released, err
+		}
+		if !archived {
+			for _, userID := range lost {
+				if err := database.LeaveWishClaim(wishID, userID); errors.Is(err, database.ErrWishClaimNotFound) {
+					continue
+				} else if err != nil {
+					return released, err
+				}
+				released.released = append(released.released, userID)
 			}
-			released = append(released, participant.ID)
+		} else if plan.Progress != models.WishClaimGiven {
+			released.asked = append(released.asked, lost...)
 		}
 	}
 	return released, nil
@@ -1802,6 +1868,11 @@ func RegisterWishClaim(context *gin.Context) {
 		return
 	} else if errors.Is(err, database.ErrWishAlreadyClaimed) {
 		context.JSON(http.StatusBadRequest, gin.H{"error": unitsUnavailableMessage(context, err)})
+		context.Abort()
+		return
+	} else if errors.Is(err, database.ErrClaimedWishNotFound) {
+		// Deleted, or marked as received, just now.
+		context.JSON(http.StatusBadRequest, gin.H{"error": "Failed to find wish."})
 		context.Abort()
 		return
 	} else if err != nil {
@@ -2446,7 +2517,11 @@ func APIUpdateWish(context *gin.Context) {
 		}
 	}
 
-	*wishOriginal, err = database.UpdateWishInDB(*wishOriginal)
+	if changesQuantity {
+		*wishOriginal, err = database.UpdateWishAndQuantityInDB(*wishOriginal)
+	} else {
+		*wishOriginal, err = database.UpdateWishInDB(*wishOriginal)
+	}
 	if err != nil {
 		logger.Log.Error("Failed to update wish in database. Error: " + err.Error())
 		context.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update wish in database."})
@@ -2454,7 +2529,7 @@ func APIUpdateWish(context *gin.Context) {
 		return
 	}
 
-	if wishOriginal.Quantity < previousQuantity {
+	if changesQuantity && wishOriginal.Quantity < previousQuantity {
 		NotifyWishQuantityLowered(*wishOriginal)
 	}
 

@@ -4,7 +4,6 @@
 var ignoreNav = document.getElementById('nav');
 var jwt = "";
 var admin = false;
-showLoggedOutMenu();
 // Reached only when the login (SSO) session needs email verification;
 // the form submits with the SSO cookie.
 load_verify_account();

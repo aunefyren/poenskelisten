@@ -9,14 +9,14 @@
         <title>{{.appName}}</title>
 
         <!-- Custom CSS -->
-        <link rel="stylesheet" type="text/css" href="/css/main.css">
+        <link rel="stylesheet" type="text/css" href="{{asset "/css/main.css"}}">
         <link rel="manifest" href="/manifest.json" />
-        <script src="/js/vendor/i18next.min.js"></script>
-        <script src="/locales/{{.lang}}.js"></script>
-        <script src="/js/i18n.js"></script>
-        <script src="/js/actions.js"></script>
-        <script src="/js/enroll.js"></script>
-        <script src="/js/functions.js"></script>
+        <script defer src="{{asset "/js/vendor/i18next.min.js"}}"></script>
+        <script defer src="{{localeScript .lang}}"></script>
+        <script defer src="{{asset "/js/i18n.js"}}"></script>
+        <script defer src="{{asset "/js/actions.js"}}"></script>
+        <script defer src="{{asset "/js/enroll.js"}}"></script>
+        <script defer src="{{asset "/js/functions.js"}}"></script>
 
         <link rel="icon" type="image/png" href="/assets/favicons/favicon-32x32.png" sizes="32x32" />
         <link rel="shortcut icon" type="image/x-icon" href="/assets/favicons/favicon.ico" />
@@ -39,7 +39,7 @@
         </main>
         <!-- /container -->
 
-        <script src="/js/enrollInit.js"></script>
+        <script defer src="{{asset "/js/enrollInit.js"}}"></script>
 
         <noscript>
             <h3>{{t .lang "You need JavaScript to use this website."}}</h3>

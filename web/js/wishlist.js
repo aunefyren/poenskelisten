@@ -95,6 +95,10 @@ function load_page(result) {
                             </div>
                         </div>
 
+                        <div id="after-occasion" class="after-occasion" hidden>
+                            <button type="button" class="button-secondary" ${onClick('openAfterOccasion')}>${t("After the occasion")}</button>
+                        </div>
+
                         <div id="wish-input" class="wish-input">
                             <button id="register-button" ${onClick('createWish', String(wishlist_id), String(user_id), '{{.currency}}')} type="" href="/">${t("Create wish")}</button>
                         </div>
@@ -160,6 +164,9 @@ function get_wishlist(wishlist_id){
 
 function placeWishlist(wishlist_object, public_url) {
 
+    shownWishlist = wishlist_object;
+    showAfterOccasionButton();
+
     try {
         document.getElementById("loading-icon-wrapper-wishlist").style.display = "none"
     } catch(e) {
@@ -218,10 +225,8 @@ function placeWishlist(wishlist_object, public_url) {
 
 }
 
-// Loads and draws the wishes of a wishlist. Quiet skips the "Loading
-// wishes..." notice, which scrolls the page to the top: for a refresh behind
-// an open modal.
-function get_wishes(wishlist_id, group_id, user_id, quiet){
+// Loads and draws the wishes of a wishlist.
+function get_wishes(wishlist_id, group_id, user_id){
 
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function() {
@@ -274,8 +279,6 @@ function get_wishes(wishlist_id, group_id, user_id, quiet){
 
             }
 
-        } else if(!quiet) {
-            info(t("Loading wishes..."));
         }
     };
     xhttp.withCredentials = true;
@@ -303,6 +306,7 @@ function placeWishes(wishes_array, wishlist_id, user_id) {
     lastWishlistId = wishlist_id;
     lastUserId = user_id;
     renderSortControls(wishes_array);
+    showAfterOccasionButton();
 
     var wish_id_array = []
 
@@ -458,6 +462,9 @@ function generateWishHtml(wish_object, wishlist_id, user_id) {
             html += '<span class="wish-wishlists-count unselectable">' + wishlistCount + '</span>'
         }
         html += '</div>'
+
+        var endClaimsLabel = wish_object.occasion === "coming" ? t("Did you get this?") : t("Got it, or still want it?");
+        html += claimIconButtonHTML("/assets/check.svg", endClaimsLabel, onClick('openEndClaims', String(wish_object.id)));
 
         html += `<div class="profile-icon clickable" title="${t("Edit wish")}" ${onClick('editWish', String(wish_object.id), String(wishlist_id), String(group_id), String(user_id))}>`;
         html += '<img class="icon-img " src="/assets/edit.svg">'
@@ -684,7 +691,7 @@ function change_claim(wish_id, wishlist_id, group_id, user_id) {
         openClaimDialog(result.claim, user_id, {
             wishlistID: wishlist_id,
             onSaved: function() {
-                get_wishes(wishlist_id, group_id, user_id, true);
+                get_wishes(wishlist_id, group_id, user_id);
             },
             onLeft: function(result) {
                 placeWishes(result.wishes, wishlist_id, user_id);
@@ -872,8 +879,263 @@ function removeWishlist(wishlistID, userID) {
     window.location.href = "/wishlists";
 }
 
+// Whether the signed-in user may change a listed wish on every wishlist it is
+// on, as ending its claims takes.
+function canEndClaims(wish_object) {
+    if(wish_object.editable_everywhere === false) {
+        return false;
+    }
+    if(wish_object.wishlist_owner.id == lastUserId) {
+        return true;
+    }
+    for(var i = 0; i < wish_object.collaborators.length; i++) {
+        if(wish_object.collaborators[i].user.id == lastUserId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The wishlist being shown, once it has loaded.
+var shownWishlist = null;
+
+// Whether the wishlist's date is still to come. One that doesn't expire has
+// no occasion to wait for.
+function occasionToCome() {
+    return shownWishlist !== null && shownWishlist.expires && new Date(Date.parse(shownWishlist.date)) > new Date();
+}
+
+// The wishlist and its wishes load side by side, so this runs after each.
+function showAfterOccasionButton() {
+    var box = document.getElementById("after-occasion");
+    if(box) {
+        box.hidden = shownWishlist === null || occasionToCome() || !lastWishes.some(canEndClaims);
+    }
+}
+
+// The field for how many of a wish were received, for one wanted several of.
+function gotQuantityHTML(id, quantity) {
+    return `<input type="number" id="${escapeHTML(id)}" min="1" max="${quantity}" step="1" value="${quantity}" inputmode="numeric" autocomplete="off">`;
+}
+
+// The number in such a field, or null after saying what is wrong with it.
+function readGotQuantity(id) {
+    var input = document.getElementById(id);
+    var quantity = Number(input.value);
+    if(Number.isInteger(quantity) && quantity >= 1 && quantity <= Number(input.max)) {
+        return quantity;
+    }
+    showClaimDialogError(tPlural(Number(input.max), "Write how many you got, from 1 to {count}.", "Write how many you got, from 1 to {count}."));
+    input.focus();
+    return null;
+}
+
+// What to know before marking a wish as received while someone may be about
+// to give it, by its occasion (see models.WishOccasionComing), or "".
+function gotItWarning(wish) {
+    if(wish.occasion === "coming") {
+        return occasionToCome()
+            ? t("The date of this wishlist hasn't passed. In case someone had claimed it, they'll see that you have it.")
+            : t("It is also on a wishlist whose date hasn't passed. In case someone had claimed it, they'll see that you have it.");
+    }
+    return wish.occasion === "none" ? t("This wishlist has no date. In case someone had claimed it, they'll see that you have it.") : "";
+}
+
+// Asks whether whoever manages a wish got it or still wants it. The dialog
+// and the answer only depend on the dates of the wish's wishlists, never on
+// whether it is claimed: they mustn't learn that. Before the date there is no
+// "Still want it", as it would let a second person buy the wish.
+function openEndClaims(wish_id) {
+    var wish = lastWishes.find(function(wish) { return wish.id === wish_id; });
+    if(!wish) {
+        return false;
+    }
+    var quantity = wish.quantity ? wish.quantity : 1;
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitEndClaims', String(wish_id), "got-it")}>`;
+    html += `<div class="title-two">${t("Did you get this?")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${userText(wish.name)}</p>`;
+    if(wish.editable_everywhere === false) {
+        html += `<p class="text-body">${t("It is also on wishlists you can't change, so only someone who can change them all can answer.")}</p>`;
+        html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Close")}</button>`;
+        html += `</form>`;
+        toggleModal(html);
+        return false;
+    }
+    var warning = gotItWarning(wish);
+    if(warning) {
+        html += `<p class="form-hint end-claims-hint">${warning}</p>`;
+    }
+    if(quantity > 1) {
+        html += `<label class="form-label" for="got-quantity">${t("How many did you get?")}</label>`;
+        html += gotQuantityHTML("got-quantity", quantity);
+    }
+    html += `<button type="submit" aria-describedby="end-claims-got-hint">${t("Got it")}</button>`;
+    html += `<p class="form-hint end-claims-hint" id="end-claims-got-hint">${quantity > 1 ? t("They move to your received gifts. If you got fewer than you want, the rest stay, and can be claimed again.") : t("It moves from your wishlists to your received gifts.")}</p>`;
+    if(wish.occasion !== "coming") {
+        html += `<button type="button" aria-describedby="end-claims-want-hint" ${onClick('submitEndClaims', String(wish_id), "still-want")}>${t("Still want it")}</button>`;
+        html += `<p class="form-hint end-claims-hint" id="end-claims-want-hint">${wish.occasion === "none"
+            ? t("It stays. In case someone had claimed it, their claim ends and someone else can claim it.")
+            : t("It stays, and can be claimed again in case someone had claimed it.")}</p>`;
+    }
+    html += `<div class="alert alert-danger form-error" id="claim-dialog-error" role="alert" style="display: none;"></div>`;
+    html += `<button type="button" class="button-secondary" data-on-click="toggleModal">${t("Cancel")}</button>`;
+    html += `</form>`;
+    toggleModal(html);
+    return false;
+}
+
+function submitEndClaims(wish_id, answer) {
+    var body = null;
+    var wish = lastWishes.find(function(wish) { return wish.id === wish_id; });
+    if(answer === "still-want" && wish && wish.occasion === "none" && !confirm(t("Can this wish be claimed again? In case someone had claimed it, their claim ends, even if they have bought it. You can't undo this."))) {
+        return false;
+    }
+    if(answer === "got-it" && document.getElementById("got-quantity")) {
+        var quantity = readGotQuantity("got-quantity");
+        if(quantity === null) {
+            return false;
+        }
+        body = {quantity: quantity};
+    }
+    return sendEndClaims("auth/wishes/" + wish_id + "/" + answer + "?wishlist=" + lastWishlistId, body);
+}
+
+// A checklist of the wishlist's wishes for once its occasion is over: what
+// became of each, saved together.
+function openAfterOccasion() {
+    var html = `<form action="" class="claim-dialog" ${onSubmit('submitAfterOccasion')}>`;
+    html += `<div class="title-two">${t("After the occasion")}</div>`;
+    html += `<p class="text-body claim-dialog-intro">${t("What became of each wish? Those you got move to your received gifts. Those you still want can be claimed again.")}</p>`;
+    var skipped = 0;
+    var coming = 0;
+    for(var i = 0; i < lastWishes.length; i++) {
+        var wish = lastWishes[i];
+        if(!canEndClaims(wish)) {
+            skipped++;
+            continue;
+        }
+        var id = "after-occasion-" + wish.id;
+        html += `<div class="after-occasion-row">`;
+        html += `<label for="${escapeHTML(id)}">${userText(wish.name)}</label>`;
+        html += `<select id="${escapeHTML(id)}" data-wish="${escapeHTML(wish.id)}" autocomplete="off" ${onChange('showGotQuantity', String(wish.id))}>`;
+        html += `<option value="" selected>${t("Leave as is")}</option>`;
+        html += `<option value="got">${t("Got it")}</option>`;
+        if(wish.occasion === "coming") {
+            coming++;
+        } else {
+            html += `<option value="still_want">${t("Still want it")}</option>`;
+        }
+        html += `</select>`;
+        if(wish.quantity > 1) {
+            html += `<div class="after-occasion-quantity" id="got-quantity-box-${escapeHTML(wish.id)}" hidden>`;
+            html += `<label for="got-quantity-${escapeHTML(wish.id)}">${t("How many did you get?")}</label>`;
+            html += gotQuantityHTML("got-quantity-" + wish.id, wish.quantity);
+            html += `</div>`;
+        }
+        html += `</div>`;
+    }
+    if(skipped > 0) {
+        html += `<p class="form-hint">${escapeHTML(tPlural(skipped, "{count} wish is left out, as it is also on wishlists you can't change.", "{count} wishes are left out, as they are also on wishlists you can't change."))}</p>`;
+    }
+    if(coming > 0) {
+        html += `<p class="form-hint">${escapeHTML(tPlural(coming, "{count} wish is also on a wishlist whose date hasn't passed, so you can only say that you got it.", "{count} wishes are also on wishlists whose date hasn't passed, so you can only say that you got them."))}</p>`;
+    }
+    html += claimDialogButtonsHTML(t("Save answers"));
+    html += `</form>`;
+    toggleModal(html);
+    return false;
+}
+
+// Asks how many were received once "Got it" is picked for a wish that several
+// are wanted of.
+function showGotQuantity(wish_id) {
+    var box = document.getElementById("got-quantity-box-" + wish_id);
+    if(box) {
+        box.hidden = document.getElementById("after-occasion-" + wish_id).value !== "got";
+    }
+}
+
+function submitAfterOccasion() {
+    var body = {got: [], got_quantities: {}, still_want: []};
+    var answers = document.querySelectorAll(".after-occasion-row select");
+    for(var i = 0; i < answers.length; i++) {
+        if(answers[i].value) {
+            var wish_id = answers[i].getAttribute("data-wish");
+            body[answers[i].value].push(wish_id);
+            if(answers[i].value === "got" && document.getElementById("got-quantity-" + wish_id)) {
+                var quantity = readGotQuantity("got-quantity-" + wish_id);
+                if(quantity === null) {
+                    return false;
+                }
+                body.got_quantities[wish_id] = quantity;
+            }
+        }
+    }
+    if(body.got.length + body.still_want.length == 0) {
+        showClaimDialogError(t("Choose what became of at least one wish."));
+        if(answers.length > 0) {
+            answers[0].focus();
+        }
+        return false;
+    }
+    var undated = lastWishes.some(function(wish) { return wish.occasion === "none" && body.still_want.indexOf(wish.id) !== -1; });
+    if(undated && !confirm(t("Can the wishes you still want be claimed again? In case someone had claimed them, their claims end, even if they have bought them. You can't undo this."))) {
+        return false;
+    }
+    return sendEndClaims("auth/wishlists/" + lastWishlistId + "/after-occasion", body);
+}
+
+// Sends either dialog's answer, and draws the wishes left. Errors stay in the
+// open dialog.
+function sendEndClaims(path, body) {
+    var buttons = document.querySelectorAll("#modalContent button");
+    var enable = function(enabled) {
+        for(var i = 0; i < buttons.length; i++) {
+            buttons[i].disabled = !enabled;
+        }
+    };
+    enable(false);
+
+    var wishlist_id = lastWishlistId;
+    var xhttp = new XMLHttpRequest();
+    xhttp.onreadystatechange = function() {
+        if (this.readyState != 4) {
+            return;
+        }
+        var result;
+        try {
+            result = JSON.parse(this.responseText);
+        } catch(e) {
+            console.log(e +' - Response: ' + this.responseText);
+            showClaimDialogError(t("Could not reach API."));
+            enable(true);
+            return;
+        }
+
+        if(result.error) {
+            showClaimDialogError(translateAPIMessage(result.error));
+            enable(true);
+        } else {
+            placeWishes(result.wishes, wishlist_id, lastUserId);
+            refreshCategories(wishlist_id);
+            success(translateAPIMessage(result.message));
+        }
+    };
+    xhttp.withCredentials = true;
+    xhttp.open("post", api_url + path);
+    xhttp.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+    xhttp.setRequestHeader("Authorization", jwt);
+    xhttp.send(body ? JSON.stringify(body) : null);
+    return false;
+}
+
 // Functions this file's markup may invoke (see registerActions in actions.js).
 registerActions({
+    openEndClaims,
+    submitEndClaims,
+    openAfterOccasion,
+    submitAfterOccasion,
+    showGotQuantity,
     toggle_wish,
     claim_wish,
     submitClaimWish,

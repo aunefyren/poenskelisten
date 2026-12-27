@@ -52,6 +52,8 @@ function load_page(result) {
                             ${t("My Wishlists:")}
                         </div>
 
+                        <a class="received-link" href="/received">${t("Received gifts")}</a>
+
                         <div class="profile-icon top-left-button" style="">
                             <input class="clickable" data-on-click="toggleExpiredWishlists" title="${t("Toggle showing expired wishlists")}" style="" type="checkbox" id="toggle_expired_wishlists" name="toggle_expired_wishlists" value="confirm">
                             <label for="toggle_expired_wishlists" style="" class="clickable">${t("Show expired wishlists")}</label><br>
@@ -105,8 +107,6 @@ function get_wishlists(user_id){
                 wishlists = result.wishlists;
                 placeWishlists(wishlists, user_id, false);
             }
-        } else {
-            info(t("Loading wishlists..."));
         }
     };
     xhttp.withCredentials = true;

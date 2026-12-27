@@ -25,6 +25,17 @@ const (
 	ssoCookieName   = "poenskelisten_sso"
 	ssoCookieMaxAge = 12 * 3600
 	ssoCookiePath   = "/"
+
+	// Which navbar the server draws; see MenuState.
+	menuCookieName = "poenskelisten_menu"
+	menuCookiePath = "/"
+)
+
+// The menus a signed-in browser can be drawn with, as the menu cookie holds
+// them.
+const (
+	MenuUser  = "user"
+	MenuAdmin = "admin"
 )
 
 func setRefreshCookie(ctx *gin.Context, token string) {
@@ -32,9 +43,40 @@ func setRefreshCookie(ctx *gin.Context, token string) {
 	ctx.SetCookie(refreshCookieName, token, int(config.RefreshTokenLifetime().Seconds()), refreshCookiePath, "", cookieSecure(ctx), true)
 }
 
+// clearRefreshCookie ends the web client's session in this browser, and with
+// it the signed-in menu.
 func clearRefreshCookie(ctx *gin.Context) {
 	ctx.SetSameSite(http.SameSiteLaxMode)
 	ctx.SetCookie(refreshCookieName, "", -1, refreshCookiePath, "", cookieSecure(ctx), true)
+	ctx.SetCookie(menuCookieName, "", -1, menuCookiePath, "", cookieSecure(ctx), true)
+}
+
+// setMenuCookie remembers which menu to draw for this browser, for as long as
+// a refresh cookie set now would last. It is set on every refresh, so it
+// follows a change of administrator rights.
+func setMenuCookie(ctx *gin.Context, admin bool) {
+	menu := MenuUser
+	if admin {
+		menu = MenuAdmin
+	}
+	ctx.SetSameSite(http.SameSiteLaxMode)
+	ctx.SetCookie(menuCookieName, menu, int(config.RefreshTokenLifetime().Seconds()), menuCookiePath, "", cookieSecure(ctx), true)
+}
+
+// MenuState is the menu to draw a page with: MenuUser, MenuAdmin, or "" for a
+// signed-out visitor. The page itself can't tell who is asking, as it only
+// gets its access token later, so without this every page would first show
+// the signed-out menu.
+//
+// It is a hint about looks and nothing else: the cookie isn't signed, and
+// anyone can write "admin" in it to see the link. Never use it to decide what
+// someone may do or read; the API checks the access token for that.
+func MenuState(ctx *gin.Context) string {
+	menu, _ := ctx.Cookie(menuCookieName)
+	if menu != MenuUser && menu != MenuAdmin {
+		return ""
+	}
+	return menu
 }
 
 func setSSOCookie(ctx *gin.Context, token string) {
